@@ -11,16 +11,14 @@
   Drop-in wire-compatible with <code>bunqueue</code>.
 </p>
 
----
-
 ## Features
 
-- **Low memory, high throughput** — built in Rust for predictable latency and minimal RAM footprint.
-- **Full protocol parity** — TCP, TLS, Unix sockets, HTTP REST, SSE, WebSockets, and Prometheus metrics.
-- **Flexible storage** — run in-memory, durable SQLite WAL (with S3 backups), or multi-broker PostgreSQL HA.
-- **Advanced queueing** — priorities, delays, retries with backoff/jitter, DLQ, rate limits, concurrency, groups, flows/DAGs, crons, webhooks, and live job streaming.
-- **Workflows & Relay** — deterministic saga workflows with compensation and NATS-style wildcard pub/sub relay.
-- **MCP & CLI included** — built-in MCP server (`stdio` and HTTP), CLI tools, diagnostics (`doctor`), and live terminal dashboard (`top`).
+- **Low memory and high throughput:** Written in Rust for minimal RAM usage and predictable latency.
+- **Full protocol compatibility:** TCP, TLS, Unix sockets, HTTP REST, SSE, WebSockets, and Prometheus metrics.
+- **Flexible storage:** Run in memory, with SQLite WAL (plus S3 backups), or with multi-broker PostgreSQL HA.
+- **Complete queue primitives:** Priorities, delays, retries with backoff and jitter, DLQ, rate limits, concurrency, groups, flows, crons, webhooks, and live job streaming.
+- **Workflows and relay:** Deterministic saga workflows with compensation and NATS-style wildcard pub/sub relay.
+- **MCP and CLI built in:** Native MCP server (`stdio` and HTTP), CLI tools, diagnostics (`doctor`), and live terminal monitor (`top`).
 
 ## Quick Start
 
@@ -28,7 +26,7 @@
 # Build
 cargo build --release --bin xqueue --bin xqueue-mcp
 
-# Run in-memory
+# Run in memory
 BUNQUEUE_STORAGE_DRIVER=memory ./target/release/xqueue
 
 # Run with SQLite
@@ -40,7 +38,7 @@ BUNQUEUE_STORAGE_DRIVER=postgres \
   ./target/release/xqueue
 ```
 
-### CLI & Dashboard
+### CLI
 
 ```bash
 ./target/release/xqueue push emails '{"to":"user@example.com"}' --name welcome
@@ -48,10 +46,10 @@ BUNQUEUE_STORAGE_DRIVER=postgres \
 ./target/release/xqueue doctor --deep
 ```
 
-## Documentation
+## Docs
 
-- Architecture & internals: [docs/architecture.md](./docs/architecture.md)
+- [Architecture](./docs/architecture.md)
 
 ## Status
 
-Pre-release (`v0.0.0`) · MIT License
+Pre-release (`v0.0.0`), MIT License.
