@@ -20,6 +20,21 @@
 - **Workflows and relay:** Deterministic saga workflows with compensation and NATS-style wildcard pub/sub relay.
 - **MCP and CLI built in:** Native MCP server (`stdio` and HTTP), CLI tools, diagnostics (`doctor`), and live terminal monitor (`top`).
 
+## Install
+
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh
+
+# Linux systemd service
+curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sudo sh -s -- --systemd
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1 | iex
+```
+
 ## Quick Start
 
 ```bash
