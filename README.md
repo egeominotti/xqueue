@@ -63,7 +63,12 @@ BUNQUEUE_STORAGE_DRIVER=postgres \
 
 ## Docs
 
+- [AGENTS.md](./AGENTS.md)
 - [Architecture](./docs/architecture.md)
+- [Protocols & APIs](./docs/protocol.md)
+- [Storage Backends](./docs/storage.md)
+- [Workflows & MCP](./docs/workflows-mcp.md)
+- [Testing & Releases](./docs/testing-and-release.md)
 
 ## Status
 
