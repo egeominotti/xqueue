@@ -237,11 +237,15 @@ impl ShardedMemoryEngine {
         q.enqueue_slot(slot, now, has_unmet, false);
 
         for dep in &unmet_deps {
-            shard
+            if shard
                 .reverse_deps
                 .entry(dep.clone())
                 .or_default()
-                .insert((queue.to_string(), id.clone()));
+                .insert((queue.to_string(), id.clone()))
+            {
+                self.reverse_dep_edges
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
         }
         drop(shard);
 

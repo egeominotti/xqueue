@@ -100,6 +100,9 @@ for i in $(seq 1 60); do
   sleep 1
 done
 sudo docker exec -e PGPASSWORD=bunqueue pg19 psql -h 127.0.0.1 -p 5432 -U bunqueue -d bunqueue -c "SELECT version();"
+sudo docker exec -e PGPASSWORD=bunqueue pg19 psql -h 127.0.0.1 -p 5432 -U bunqueue -d bunqueue -c "CREATE DATABASE bunqueue_conf;"
+sudo docker exec -e PGPASSWORD=bunqueue pg19 psql -h 127.0.0.1 -p 5432 -U bunqueue -d bunqueue -c "CREATE DATABASE bunqueue_oracle_bq;"
+sudo docker exec -e PGPASSWORD=bunqueue pg19 psql -h 127.0.0.1 -p 5432 -U bunqueue -d bunqueue -c "CREATE DATABASE bunqueue_oracle_xq;"
 mkdir -p ~/xqueue ~/bunqueue-ref
 EOF
 
@@ -147,6 +150,7 @@ wait "$SMOKE_PID" 2>/dev/null || true
 echo "=== [5/7] Official bunqueue sdk/conformance (C01-C26) against xqueue (SQLite WAL & PostgreSQL 19) ==="
 cd ~/bunqueue-ref
 bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 || bun install --ignore-scripts >/dev/null
+(cd ~/bunqueue-ref/sdk/typescript && bun install --ignore-scripts >/dev/null 2>&1 || true; bun run build >/dev/null)
 # Patch ONLY the VM's disposable harness.ts copy so XQUEUE_BIN spawns our Rust binary!
 python3 - <<'PY'
 p = "sdk/conformance/harness.ts"
@@ -169,7 +173,7 @@ echo "CONF_SQLITE_RC=$CONF_SQLITE_RC"
 echo "--- Conformance C01-C26: xqueue PostgreSQL 19 ---"
 CONF_PG_RC=0
 XQUEUE_BIN="$HOME/xqueue/target/release/xqueue" \
-  BUNQUEUE_CONFORMANCE_POSTGRES_URL="postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue" \
+  BUNQUEUE_CONFORMANCE_POSTGRES_URL="postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue_conf" \
   bun sdk/conformance/runner.ts --driver "bun drivers/typescript.ts" || CONF_PG_RC=$?
 echo "CONF_PG_RC=$CONF_PG_RC"
 
@@ -180,7 +184,8 @@ ORACLE_RC=0
 XQUEUE_BIN="$HOME/xqueue/target/release/xqueue" \
   XQUEUE_MCP_BIN="$HOME/xqueue/target/release/xqueue-mcp" \
   BUNQUEUE_DIR="$HOME/bunqueue-ref" \
-  BUNQUEUE_ORACLE_POSTGRES_URL="postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue" \
+  BUNQUEUE_ORACLE_POSTGRES_URL_BQ="postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue_oracle_bq" \
+  BUNQUEUE_ORACLE_POSTGRES_URL_XQ="postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue_oracle_xq" \
   bun ~/bunqueue-ref/sdk/conformance/oracle_diff.ts || ORACLE_RC=$?
 echo "ORACLE_RC=$ORACLE_RC"
 

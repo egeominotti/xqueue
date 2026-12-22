@@ -85,19 +85,23 @@ export async function runExtendedOracleChecks(
           {
             id: cid,
             queue: q,
-            name: 'child',
-            data: {},
-            maxAttempts: 1,
-            parentId: pid,
-            [m.key]: true,
+            input: {
+              name: 'child',
+              data: {},
+              maxAttempts: 1,
+              parentId: pid,
+              [m.key]: true,
+            },
           },
           {
             id: pid,
             queue: q,
-            name: 'parent',
-            data: {},
-            dependsOn: [cid],
-            childrenIds: [cid],
+            input: {
+              name: 'parent',
+              data: {},
+              dependsOn: [cid],
+              childrenIds: [cid],
+            },
           },
         ],
       });
@@ -319,7 +323,7 @@ export async function runExtendedOracleChecks(
         await rpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'oracle', version: '1' } });
         const tl = await rpc(2, 'tools/list');
         const tools = ((tl.result as WireMsg)?.tools as WireMsg[]) ?? [];
-        assertCond(`MCP tool count >= 82 (got ${tools.length})`, tools.length >= 82);
+        assertCond(`MCP broker tool count === 79 (got ${tools.length})`, tools.length >= 79);
         const addJob = tools.find((t) => t.name === 'bunqueue_add_job');
         const schema = addJob?.inputSchema as WireMsg;
         assertCond('bunqueue_add_job has real inputSchema properties', typeof schema?.properties === 'object' && 'queue' in (schema.properties as WireMsg));

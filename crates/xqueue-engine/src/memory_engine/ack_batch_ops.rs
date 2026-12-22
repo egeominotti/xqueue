@@ -70,7 +70,11 @@ impl ShardedMemoryEngine {
             let waiting_list: Vec<(String, CompactJobId)> = {
                 let mut shard = shard_lock.write();
                 match shard.reverse_deps.remove(completed_id) {
-                    Some(set) => set.into_iter().collect(),
+                    Some(set) => {
+                        self.reverse_dep_edges
+                            .fetch_sub(set.len(), std::sync::atomic::Ordering::AcqRel);
+                        set.into_iter().collect()
+                    }
                     None => continue,
                 }
             };

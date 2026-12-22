@@ -7,86 +7,16 @@ pub use crate::stream_validate::{
     MAX_STREAM_EVENT_LENGTH, MAX_TRACKED_STREAMS, STREAM_CLOSED_TTL_MS, normalize_stream_event,
     validate_stream_chunk_bytes,
 };
+use crate::stream_validate::{JobStreamState, StoredChunk};
 use ahash::AHashMap;
 use parking_lot::RwLock;
-use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::broadcast;
 use xqueue_core::{JobStreamChunk, JobStreamSnapshot, now_ms};
 
-struct StoredChunk {
-    chunk: JobStreamChunk,
-    bytes: usize,
-}
-
-struct JobStreamState {
-    next_seq: u64,
-    total_bytes: usize,
-    chunks: VecDeque<StoredChunk>,
-    closed: bool,
-    closed_at: Option<i64>,
-    state: Option<String>,
-    result: Option<serde_json::Value>,
-    error: Option<String>,
-    tx: broadcast::Sender<JobStreamMessage>,
-    updated_at: i64,
-}
-
-impl JobStreamState {
-    fn new(now: i64) -> Self {
-        let (tx, _) = broadcast::channel(512);
-        Self {
-            next_seq: 0,
-            total_bytes: 0,
-            chunks: VecDeque::new(),
-            closed: false,
-            closed_at: None,
-            state: None,
-            result: None,
-            error: None,
-            tx,
-            updated_at: now,
-        }
-    }
-
-    fn is_expired(&self, now: i64) -> bool {
-        self.closed
-            && self
-                .closed_at
-                .is_some_and(|t| now.saturating_sub(t) > STREAM_CLOSED_TTL_MS)
-    }
-
-    fn reset_open(&mut self) {
-        self.closed = false;
-        self.closed_at = None;
-        self.state = None;
-        self.result = None;
-        self.error = None;
-    }
-
-    fn build_snapshot(&self, after_seq: u64, limit: Option<usize>) -> JobStreamSnapshot {
-        let iter = self
-            .chunks
-            .iter()
-            .filter(|c| c.chunk.seq > after_seq)
-            .map(|c| c.chunk.clone());
-        let chunks: Vec<JobStreamChunk> = match limit {
-            Some(cap) => iter.take(cap).collect(),
-            None => iter.collect(),
-        };
-        let truncated = chunks.first().is_some_and(|c| c.seq > after_seq + 1);
-        JobStreamSnapshot {
-            chunks,
-            closed: self.closed,
-            state: self.state.clone(),
-            result: self.result.clone(),
-            error: self.error.clone(),
-            truncated,
-        }
-    }
-}
-
 pub struct JobStreamManager {
     streams: RwLock<AHashMap<String, JobStreamState>>,
+    active_count: AtomicUsize,
 }
 
 impl Default for JobStreamManager {
@@ -99,6 +29,7 @@ impl JobStreamManager {
     pub fn new() -> Self {
         Self {
             streams: RwLock::new(AHashMap::new()),
+            active_count: AtomicUsize::new(0),
         }
     }
 
@@ -163,6 +94,7 @@ impl JobStreamManager {
             job_id: job_id.to_string(),
             chunk: chunk.clone(),
         });
+        self.active_count.store(map.len(), Ordering::Release);
         chunk
     }
 
@@ -175,7 +107,8 @@ impl JobStreamManager {
         }
     }
 
-    /// Mark a job stream terminal and broadcast `streamEnd`.
+    /// Mark an existing job stream terminal and broadcast `streamEnd`.
+    /// Never allocates a stream state for jobs that have neither streamed chunks nor subscribers.
     pub fn close_stream(
         &self,
         job_id: &str,
@@ -183,11 +116,14 @@ impl JobStreamManager {
         result: Option<serde_json::Value>,
         error: Option<String>,
     ) {
+        if self.active_count.load(Ordering::Acquire) == 0 {
+            return;
+        }
         let now = now_ms();
         let mut map = self.streams.write();
-        let st = map
-            .entry(job_id.to_string())
-            .or_insert_with(|| JobStreamState::new(now));
+        let Some(st) = map.get_mut(job_id) else {
+            return;
+        };
         if st.closed {
             return;
         }
@@ -270,26 +206,37 @@ impl JobStreamManager {
         } else {
             Some(st.tx.subscribe())
         };
+        self.active_count.store(map.len(), Ordering::Release);
         (snap, rx)
     }
 
     /// Prune closed streams whose 5-minute TTL has expired.
     pub fn prune_expired(&self, now: i64) -> usize {
+        if self.active_count.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
         let mut map = self.streams.write();
         let before = map.len();
         map.retain(|_, st| !st.is_expired(now));
+        self.active_count.store(map.len(), Ordering::Release);
         before.saturating_sub(map.len())
     }
 
     pub fn remove(&self, job_id: &str) {
-        self.streams.write().remove(job_id);
+        if self.active_count.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let mut map = self.streams.write();
+        map.remove(job_id);
+        self.active_count.store(map.len(), Ordering::Release);
     }
 
     pub fn len(&self) -> usize {
-        self.streams.read().len()
+        self.active_count.load(Ordering::Acquire)
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.active_count.load(Ordering::Acquire) == 0
     }
 }

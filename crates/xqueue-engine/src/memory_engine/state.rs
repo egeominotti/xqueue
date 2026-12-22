@@ -15,7 +15,7 @@ use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::Notify;
 use xqueue_core::dedup::{
     BoundedFifoSet, DependencyCompletionTracker, LruMap, RemovedResultsRing,
@@ -61,6 +61,7 @@ pub struct ShardedMemoryEngine {
     pub(crate) push_latency: LatencyHistogram,
     pub(crate) pull_latency: LatencyHistogram,
     pub(crate) ack_latency: LatencyHistogram,
+    pub(crate) reverse_dep_edges: AtomicUsize,
     pub(crate) draining: AtomicBool,
 }
 
@@ -136,6 +137,7 @@ impl ShardedMemoryEngine {
             push_latency: LatencyHistogram::new(),
             pull_latency: LatencyHistogram::new(),
             ack_latency: LatencyHistogram::new(),
+            reverse_dep_edges: AtomicUsize::new(0),
             draining: AtomicBool::new(false),
         }
     }

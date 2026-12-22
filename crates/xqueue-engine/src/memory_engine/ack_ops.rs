@@ -128,11 +128,13 @@ impl ShardedMemoryEngine {
         let repeat_cfg = rec.extras.as_deref().and_then(|e| e.repeat.clone());
         let job_view = rec.to_job_view(&self.interner);
 
-        // Check if any waiting dependents depend on this job (pin proof if so!)
-        let has_dependents = self
-            .shards
-            .iter()
-            .any(|sl| sl.read().reverse_deps.get(id).is_some_and(|s| !s.is_empty()));
+        let any_rev_deps =
+            self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
+        let has_dependents = any_rev_deps
+            && self
+                .shards
+                .iter()
+                .any(|sl| sl.read().reverse_deps.get(id).is_some_and(|s| !s.is_empty()));
 
         // Persist completion
         self.persistence.mark_completed(
@@ -192,6 +194,12 @@ impl ShardedMemoryEngine {
                 .insert(id.clone(), res.clone());
         }
 
+        let group_id = job_view.group_id.clone();
+        let repeat_view = if repeat_cfg.is_some() {
+            Some(job_view.clone())
+        } else {
+            None
+        };
         if remove_immediately {
             self.removed_results
                 .lock()
@@ -207,20 +215,22 @@ impl ShardedMemoryEngine {
             self.completed_jobs.write().insert(id.clone());
             self.completed_job_snapshots
                 .write()
-                .insert(id.clone(), job_view.clone());
+                .insert(id.clone(), job_view);
             self.job_index
                 .insert(id.clone(), JobLocation::completed(sidx, qid));
             // Enforce KeepJobsPolicy count/age retention if specified
             self.apply_keep_jobs_completed(&queue, &eff_policy, now);
         }
 
-        // Notify WaitJob & close job stream & emit events/metrics
-        self.streams.close_stream(
-            &id.to_string_owned(),
-            "completed",
-            result_json.clone(),
-            None,
-        );
+        // Notify WaitJob & close job stream (only if active streams exist) & emit events/metrics
+        if !self.streams.is_empty() {
+            self.streams.close_stream(
+                &id.to_string_owned(),
+                "completed",
+                result_json.clone(),
+                None,
+            );
+        }
         self.notify_wait_job(id);
         self.throughput.inc_complete(1);
         self.events.record_completed_metric(&queue, now);
@@ -231,14 +241,16 @@ impl ShardedMemoryEngine {
             result_json,
             None,
             None,
-            job_view.group_id.clone(),
+            group_id,
         );
 
         // Wake workers in case a concurrency or group slot just opened up!
         self.waiters.notify(&queue, 1);
 
-        // Resolve any waiting dependents across all shards!
-        self.resolve_dependents_of(id, now);
+        // Resolve any waiting dependents across all shards (skip 64 shard locks when 0 deps)!
+        if any_rev_deps {
+            self.resolve_dependents_of(id, now);
+        }
 
         // Enqueue keepLastIfActive successor if pending
         if let Some(next_inp) = dedup_next {
@@ -246,8 +258,8 @@ impl ShardedMemoryEngine {
         }
 
         // Schedule repeat successor if `repeat` configured
-        if let Some(rep) = repeat_cfg {
-            self.schedule_repeat_successor(&job_view, rep, now).await;
+        if let (Some(rep), Some(rv)) = (repeat_cfg, repeat_view) {
+            self.schedule_repeat_successor(&rv, rep, now).await;
         }
 
         self.ack_latency

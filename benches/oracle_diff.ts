@@ -131,10 +131,16 @@ async function startPairBroker(
     ...storageEnv,
     ...extraEnv,
   };
-  const proc = spawn(cmd, args, { cwd, env, stdio: 'ignore' });
+  const proc = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderrBuf = '';
+  proc.stderr?.on('data', (d: Buffer) => {
+    stderrBuf = (stderrBuf + d.toString('utf8')).slice(-2000);
+  });
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
-    if (proc.exitCode !== null) throw new Error(`${name} exited early (${proc.exitCode})`);
+    if (proc.exitCode !== null) {
+      throw new Error(`${name} exited early (${proc.exitCode}): ${stderrBuf}`);
+    }
     const w = new OracleWire();
     try {
       await w.connect(tcpPort);
@@ -156,7 +162,7 @@ async function startPairBroker(
     }
   }
   proc.kill('SIGKILL');
-  throw new Error(`${name} failed to start within 20s`);
+  throw new Error(`${name} failed to start within 20s: ${stderrBuf}`);
 }
 
 async function stopBroker(b: BrokerHandle): Promise<void> {
@@ -378,8 +384,16 @@ async function runSuite(
     const flowCmd = {
       cmd: 'PUSHF',
       jobs: [
-        { id: cid, queue: 'o08f', name: 'child', data: { c: 1 }, parentId: pid, removeOnComplete: true },
-        { id: pid, queue: 'o08f', name: 'parent', data: { p: 1 }, dependsOn: [cid], childrenIds: [cid] },
+        {
+          id: cid,
+          queue: 'o08f',
+          input: { name: 'child', data: { c: 1 }, parentId: pid, removeOnComplete: true },
+        },
+        {
+          id: pid,
+          queue: 'o08f',
+          input: { name: 'parent', data: { p: 1 }, dependsOn: [cid], childrenIds: [cid] },
+        },
       ],
     };
     const [bf, xf] = await both(flowCmd);
@@ -422,8 +436,8 @@ async function runSuite(
   await check('O10 DlqStats, Cron defaults + object backoff, AddLog missing', async () => {
     const [bd, xd] = await both({ cmd: 'GetDlqStats', queue: 'o10-empty' });
     assertEq('DlqStats ok', xd.ok, bd.ok);
-    const bs = (bd.stats ?? bd.data) as WireMsg;
-    const xs = (xd.stats ?? xd.data) as WireMsg;
+    const bs = ((bd.data as WireMsg)?.stats ?? bd.stats ?? bd.data) as WireMsg;
+    const xs = ((xd.data as WireMsg)?.stats ?? xd.stats ?? xd.data) as WireMsg;
     assertEq('DlqStats byReason keys', Object.keys((xs.byReason ?? {}) as WireMsg).sort(), Object.keys((bs.byReason ?? {}) as WireMsg).sort());
     assertCond('DlqStats has byQueue', 'byQueue' in xs && 'byQueue' in bs);
 
@@ -591,7 +605,8 @@ async function runSuite(
 async function main(): Promise<void> {
   const xqueueBin = process.env.XQUEUE_BIN!;
   const bunqueueDir = process.env.BUNQUEUE_DIR!;
-  const pgUrl = process.env.BUNQUEUE_ORACLE_POSTGRES_URL?.trim();
+  const pgUrlBq = (process.env.BUNQUEUE_ORACLE_POSTGRES_URL_BQ ?? process.env.BUNQUEUE_ORACLE_POSTGRES_URL)?.trim();
+  const pgUrlXq = (process.env.BUNQUEUE_ORACLE_POSTGRES_URL_XQ ?? process.env.BUNQUEUE_ORACLE_POSTGRES_URL)?.trim();
   const tmpDir = '/tmp/xqueue-oracle-diff';
   rmSync(tmpDir, { recursive: true, force: true });
   mkdirSync(tmpDir, { recursive: true });
@@ -599,11 +614,11 @@ async function main(): Promise<void> {
   let totalPassed = 0;
   let totalFailed = 0;
 
-  const backends: Array<'sqlite' | 'postgres'> = pgUrl ? ['sqlite', 'postgres'] : ['sqlite'];
+  const backends: Array<'sqlite' | 'postgres'> = pgUrlBq && pgUrlXq ? ['sqlite', 'postgres'] : ['sqlite'];
   for (const backend of backends) {
     console.log(`\n=== Live Differential Oracle vs bunqueue v2.10.2 (${backend.toUpperCase()}) ===`);
-    const bq = await startPairBroker('bunqueue', 'bun', ['src/main.ts'], bunqueueDir, backend, tmpDir, pgUrl);
-    const xq = await startPairBroker('xqueue', xqueueBin, [], tmpDir, backend, tmpDir, pgUrl);
+    const bq = await startPairBroker('bunqueue', 'bun', ['src/main.ts'], bunqueueDir, backend, tmpDir, pgUrlBq);
+    const xq = await startPairBroker('xqueue', xqueueBin, [], tmpDir, backend, tmpDir, pgUrlXq);
     try {
       const r = await runSuite(backend, bq, xq);
       totalPassed += r.passed;

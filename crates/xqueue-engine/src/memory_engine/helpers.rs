@@ -31,6 +31,10 @@ impl ShardedMemoryEngine {
     }
 
     pub(crate) fn emit_rich_event(&self, ev: JobEvent) {
+        if self.webhooks.is_empty() {
+            self.events.emit(ev);
+            return;
+        }
         let event_type = ev.event_type.clone();
         let queue = ev.queue.clone();
         let jid_str = ev.job_id.clone();

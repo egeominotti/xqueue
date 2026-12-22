@@ -93,10 +93,11 @@ impl ShardedMemoryEngine {
         if self.dep_completions.read().is_pinned(id) {
             return true;
         }
-        if self
-            .shards
-            .iter()
-            .any(|sl| sl.read().reverse_deps.get(id).is_some_and(|s| !s.is_empty()))
+        if self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0
+            && self
+                .shards
+                .iter()
+                .any(|sl| sl.read().reverse_deps.get(id).is_some_and(|s| !s.is_empty()))
         {
             return true;
         }

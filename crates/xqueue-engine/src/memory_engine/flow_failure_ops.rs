@@ -248,8 +248,11 @@ impl ShardedMemoryEngine {
             let dep_c = self.dep_completions.read();
             let comp = self.completed_jobs.read();
             let mut shard = self.shards[sidx].write();
-            if let Some(set) = shard.reverse_deps.get_mut(child_id) {
-                set.remove(&(qname.to_string(), parent_id.clone()));
+            if let Some(set) = shard.reverse_deps.get_mut(child_id)
+                && set.remove(&(qname.to_string(), parent_id.clone()))
+            {
+                self.reverse_dep_edges
+                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             }
             if let Some(q) = shard.queues.get_mut(qname)
                 && let Some(&slot) = q.waiting_deps.get(parent_id)

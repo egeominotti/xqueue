@@ -1,7 +1,9 @@
 //! Job stream constants and input validation matching `bunqueue-ref/src/domain/types/jobStream.ts`.
 
+use std::collections::VecDeque;
+use tokio::sync::broadcast;
 use xqueue_core::error::{XQueueError, XResult};
-use xqueue_core::JobStreamChunk;
+use xqueue_core::{JobStreamChunk, JobStreamSnapshot};
 
 #[derive(Debug, Clone)]
 pub enum JobStreamMessage {
@@ -44,6 +46,78 @@ pub fn normalize_stream_event(raw: &str) -> XResult<String> {
         ));
     }
     Ok(trimmed.to_string())
+}
+
+pub(crate) struct StoredChunk {
+    pub(crate) chunk: JobStreamChunk,
+    pub(crate) bytes: usize,
+}
+
+pub(crate) struct JobStreamState {
+    pub(crate) next_seq: u64,
+    pub(crate) total_bytes: usize,
+    pub(crate) chunks: VecDeque<StoredChunk>,
+    pub(crate) closed: bool,
+    pub(crate) closed_at: Option<i64>,
+    pub(crate) state: Option<String>,
+    pub(crate) result: Option<serde_json::Value>,
+    pub(crate) error: Option<String>,
+    pub(crate) tx: broadcast::Sender<JobStreamMessage>,
+    pub(crate) updated_at: i64,
+}
+
+impl JobStreamState {
+    pub(crate) fn new(now: i64) -> Self {
+        let (tx, _) = broadcast::channel(128);
+        Self {
+            next_seq: 0,
+            total_bytes: 0,
+            chunks: VecDeque::new(),
+            closed: false,
+            closed_at: None,
+            state: None,
+            result: None,
+            error: None,
+            tx,
+            updated_at: now,
+        }
+    }
+
+    pub(crate) fn is_expired(&self, now: i64) -> bool {
+        self.closed
+            && self
+                .closed_at
+                .is_some_and(|t| now.saturating_sub(t) > STREAM_CLOSED_TTL_MS)
+    }
+
+    pub(crate) fn reset_open(&mut self) {
+        self.closed = false;
+        self.closed_at = None;
+        self.state = None;
+        self.result = None;
+        self.error = None;
+    }
+
+    pub(crate) fn build_snapshot(&self, after_seq: u64, limit: Option<usize>) -> JobStreamSnapshot {
+        let iter = self
+            .chunks
+            .iter()
+            .filter(|c| c.chunk.seq > after_seq)
+            .map(|c| c.chunk.clone());
+        let chunks: Vec<JobStreamChunk> = match limit {
+            Some(cap) => iter.take(cap).collect(),
+            None => iter.collect(),
+        };
+        let truncated = chunks.first().is_some_and(|c| c.seq > after_seq + 1);
+        JobStreamSnapshot {
+            chunks,
+            closed: self.closed,
+            state: self.state.clone(),
+            result: self.result.clone(),
+            error: self.error.clone(),
+            truncated,
+        }
+    }
 }
 
 /// Validate chunk JSON payload size against the 64 KiB cap and return its UTF-8 byte length.

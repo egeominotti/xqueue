@@ -5,6 +5,7 @@ use crate::webhooks::ssrf::{scrub_url_credentials, validate_ssrf_url};
 use ahash::AHashMap;
 use parking_lot::RwLock;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{WEBHOOK_EVENTS, Webhook, generate_uuid_v7_string, now_ms};
 
@@ -12,6 +13,7 @@ const MAX_SECRET_LEN: usize = 1_024;
 
 pub struct WebhookManager {
     webhooks: Arc<RwLock<AHashMap<String, Webhook>>>,
+    count: AtomicUsize,
     pub validate_urls: bool,
     pub max_retries: u32,
     pub retry_delay_ms: u64,
@@ -27,10 +29,16 @@ impl WebhookManager {
     pub fn new(validate_urls: bool, max_retries: u32, retry_delay_ms: u64) -> Self {
         Self {
             webhooks: Arc::new(RwLock::new(AHashMap::new())),
+            count: AtomicUsize::new(0),
             validate_urls,
             max_retries: max_retries.max(1),
             retry_delay_ms,
         }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count.load(Ordering::Relaxed) == 0
     }
 
     pub fn add(
@@ -69,12 +77,17 @@ impl WebhookManager {
             failure_count: 0,
             enabled: true,
         };
-        self.webhooks.write().insert(id, wh.clone());
+        let mut map = self.webhooks.write();
+        map.insert(id, wh.clone());
+        self.count.store(map.len(), Ordering::Relaxed);
         Ok(wh)
     }
 
     pub fn remove(&self, id: &str) -> bool {
-        self.webhooks.write().remove(id).is_some()
+        let mut map = self.webhooks.write();
+        let removed = map.remove(id).is_some();
+        self.count.store(map.len(), Ordering::Relaxed);
+        removed
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> bool {
