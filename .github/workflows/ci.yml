@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: LOC Gate, Clippy & Workspace Tests (SQLite + PG 19)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: bunqueue
+          POSTGRES_PASSWORD: bunqueue
+          POSTGRES_DB: bunqueue
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U bunqueue -d bunqueue"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Enforce <= 300 LOC per Rust file
+        run: |
+          OVER=$(find crates -name '*.rs' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 300 {print $0}')
+          if [ -n "$OVER" ]; then
+            echo "Rust files exceeding 300 lines:" >&2
+            echo "$OVER" >&2
+            exit 1
+          fi
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Workspace tests (including PostgreSQL 19)
+        env:
+          BUNQUEUE_TEST_POSTGRES_URL: postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue
+        run: cargo test --workspace
