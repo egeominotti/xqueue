@@ -1,0 +1,139 @@
+//! Standalone `xqueue-mcp` binary with `mimalloc`, stdio & Streamable HTTP transports,
+//! and `--doctor [--json]` diagnostics.
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+use clap::Parser;
+use std::sync::Arc;
+use xqueue_client::{ClientTransport, ConnectionOptions};
+use xqueue_mcp::{
+    McpConfig, McpContext, McpTransport, run_mcp_doctor, run_stdio_server, start_http_mcp_server,
+};
+
+#[derive(Parser, Debug)]
+#[command(name = "xqueue-mcp", version = "2.10.2", about = "Native Rust MCP server for xqueue/bunqueue")]
+struct Args {
+    /// Transport mode (`stdio` or `http`).
+    #[arg(long)]
+    transport: Option<String>,
+    /// Bind host for Streamable HTTP mode.
+    #[arg(long)]
+    host: Option<String>,
+    /// Bind port for Streamable HTTP mode.
+    #[arg(long)]
+    port: Option<u16>,
+    /// Endpoint path for Streamable HTTP mode.
+    #[arg(long)]
+    path: Option<String>,
+    /// Run diagnostics and exit.
+    #[arg(long)]
+    doctor: bool,
+    /// Output JSON for `--doctor`.
+    #[arg(long)]
+    json: bool,
+}
+
+#[tokio::main]
+async fn main() {
+    let args = Args::parse();
+    // Strictly send logs to stderr so stdout stays 100% pure JSON-RPC in stdio mode!
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .init();
+
+    let mut cfg = match McpConfig::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("xqueue-mcp config error: {e}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(t) = args.transport {
+        cfg.transport = if t.eq_ignore_ascii_case("http") {
+            McpTransport::Http
+        } else {
+            McpTransport::Stdio
+        };
+    }
+    if let Some(h) = args.host {
+        cfg.host = h;
+    }
+    if let Some(p) = args.port {
+        cfg.port = p;
+    }
+    if let Some(path) = args.path {
+        cfg.path = path;
+    }
+
+    if args.doctor {
+        let report = run_mcp_doctor(&cfg).await;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        } else {
+            eprintln!(
+                "xqueue-mcp doctor: {}",
+                if report["ok"].as_bool().unwrap_or(false) { "OK" } else { "FAILED" }
+            );
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        }
+        std::process::exit(if report["ok"].as_bool().unwrap_or(false) { 0 } else { 1 });
+    }
+
+    if let Err(e) = cfg.validate() {
+        eprintln!("xqueue-mcp error: {e}");
+        std::process::exit(2);
+    }
+
+    let tr = match ClientTransport::connect_tcp(ConnectionOptions {
+        host: cfg.broker_host.clone(),
+        port: cfg.broker_port,
+        socket_path: cfg.broker_socket.clone(),
+        token: cfg.broker_token.clone(),
+        ..Default::default()
+    })
+    .await
+    {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("xqueue-mcp failed to connect to broker: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let ctx = match McpContext::new(cfg.clone(), tr) {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            eprintln!("xqueue-mcp init failed: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    match cfg.transport {
+        McpTransport::Stdio => {
+            if let Err(e) = run_stdio_server(ctx).await {
+                eprintln!("xqueue-mcp stdio error: {e}");
+                std::process::exit(1);
+            }
+        }
+        McpTransport::Http => {
+            let handle = match start_http_mcp_server(ctx).await {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("xqueue-mcp HTTP bind error: {e}");
+                    std::process::exit(1);
+                }
+            };
+            eprintln!(
+                "xqueue-mcp listening on http://{}{}",
+                handle.local_addr, cfg.path
+            );
+            let _ = tokio::signal::ctrl_c().await;
+            handle.stop();
+        }
+    }
+}

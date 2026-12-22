@@ -1,0 +1,36 @@
+[package]
+name = "xqueue-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+xqueue-core.workspace = true
+xqueue-engine.workspace = true
+ahash.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+deadpool-postgres.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+rmpv.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+axum.workspace = true

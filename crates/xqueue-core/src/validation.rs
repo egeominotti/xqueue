@@ -1,0 +1,290 @@
+//! Canonical option & argument validation matching bunqueue's `validateJobOptions` & bounds.
+
+use crate::error::{XQueueError, XResult};
+use crate::types::{
+    BackoffConfig, DeduplicationPolicy, JobInput, KeepJobsPolicy, MAX_BACKOFF_DELAY_MS,
+    MAX_DEFERRED_FAILURE_LEN, MAX_GROUP_ID_LEN, MAX_GROUP_PRIORITY, MAX_JOB_DURATION_MS,
+    MAX_QUEUE_NAME_LEN, MAX_SAFE_INTEGER, MAX_TAG_UTF16_LEN, MAX_TAGS, MAX_TELEMETRY_METADATA_LEN,
+};
+use std::collections::HashSet;
+
+/// Validate queue name: non-empty, <= 256 chars, `^[a-zA-Z0-9_\-.:]+$`.
+pub fn validate_queue_name(queue: &str) -> XResult<()> {
+    if queue.is_empty() {
+        return Err(XQueueError::validation("Queue name cannot be empty"));
+    }
+    if queue.len() > MAX_QUEUE_NAME_LEN {
+        return Err(XQueueError::validation(format!(
+            "Queue name exceeds maximum length of {MAX_QUEUE_NAME_LEN}"
+        )));
+    }
+    if !queue
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+    {
+        return Err(XQueueError::validation(format!(
+            "Invalid queue name '{queue}': only [a-zA-Z0-9_-.:] allowed"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate group ID: non-empty, <= 256 UTF-16 code units, no NUL character.
+pub fn validate_group_id(group_id: &str) -> XResult<()> {
+    if group_id.is_empty() {
+        return Err(XQueueError::validation("groupId cannot be empty"));
+    }
+    if group_id.encode_utf16().count() > MAX_GROUP_ID_LEN {
+        return Err(XQueueError::validation(format!(
+            "groupId exceeds maximum length of {MAX_GROUP_ID_LEN}"
+        )));
+    }
+    if group_id.contains('\0') {
+        return Err(XQueueError::validation(
+            "groupId cannot contain NUL characters",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate and deduplicate capability tags (preserving insertion order).
+pub fn validate_and_dedup_tags(tags: &[String]) -> XResult<Vec<String>> {
+    if tags.len() > MAX_TAGS {
+        return Err(XQueueError::validation(format!(
+            "tags cannot exceed {MAX_TAGS} entries"
+        )));
+    }
+    let mut seen = HashSet::with_capacity(tags.len());
+    let mut out = Vec::with_capacity(tags.len());
+    for t in tags {
+        if t.is_empty() {
+            return Err(XQueueError::validation("Tag cannot be empty"));
+        }
+        if t.contains('\0') {
+            return Err(XQueueError::validation("Tag cannot contain NUL characters"));
+        }
+        if t.encode_utf16().count() > MAX_TAG_UTF16_LEN {
+            return Err(XQueueError::validation(format!(
+                "Tag exceeds maximum length of {MAX_TAG_UTF16_LEN}"
+            )));
+        }
+        if seen.insert(t.as_str()) {
+            out.push(t.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Validate optional `workerName`: trimmed, non-empty, 1..=256 UTF-16 code units, no NUL.
+pub fn validate_worker_name(name: &str) -> XResult<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(XQueueError::validation("workerName cannot be empty"));
+    }
+    if trimmed.contains('\0') {
+        return Err(XQueueError::validation(
+            "workerName cannot contain NUL characters",
+        ));
+    }
+    if trimmed.encode_utf16().count() > 256 {
+        return Err(XQueueError::validation(
+            "workerName exceeds maximum length of 256",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Clamp finite millisecond duration to `[-MAX_JOB_DURATION_MS, MAX_JOB_DURATION_MS]`.
+#[inline]
+pub fn clamp_duration_ms(v: f64) -> XResult<i64> {
+    if !v.is_finite() {
+        return Err(XQueueError::validation("Duration must be a finite number"));
+    }
+    let clamped = v.clamp(-(MAX_JOB_DURATION_MS as f64), MAX_JOB_DURATION_MS as f64);
+    Ok(clamped.trunc() as i64)
+}
+
+/// Validate `BackoffConfig` bounds (rejects jitter outside `[0, 1]`, negative delay, maxDelay > 24h).
+pub fn validate_backoff_config(cfg: &BackoffConfig) -> XResult<()> {
+    if cfg.kind.trim().is_empty() {
+        return Err(XQueueError::validation(
+            "backoff.type must be a non-empty string",
+        ));
+    }
+    if !cfg.delay.is_finite() || cfg.delay < 0.0 {
+        return Err(XQueueError::validation(
+            "backoff.delay must be a finite number >= 0",
+        ));
+    }
+    if let Some(max_d) = cfg.max_delay
+        && (!max_d.is_finite() || max_d < 0.0 || max_d > MAX_BACKOFF_DELAY_MS as f64)
+    {
+        return Err(XQueueError::validation(format!(
+            "backoff.maxDelay must be in 0..={MAX_BACKOFF_DELAY_MS}"
+        )));
+    }
+    if let Some(j) = cfg.jitter
+        && (!j.is_finite() || !(0.0..=1.0).contains(&j))
+    {
+        return Err(XQueueError::validation(
+            "backoff.jitter must be a finite number in 0..=1",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate `KeepJobsPolicy` bounds.
+pub fn validate_keep_jobs(policy: &KeepJobsPolicy, field: &str) -> XResult<()> {
+    match policy {
+        KeepJobsPolicy::Bool(_) => Ok(()),
+        KeepJobsPolicy::Count(c) => {
+            if *c < -1 {
+                return Err(XQueueError::validation(format!(
+                    "{field} count must be >= -1"
+                )));
+            }
+            Ok(())
+        }
+        KeepJobsPolicy::Rule { age, count, limit } => {
+            if let Some(a) = age
+                && (!a.is_finite() || *a < 0.0)
+            {
+                return Err(XQueueError::validation(format!(
+                    "{field}.age must be a finite number >= 0"
+                )));
+            }
+            if let Some(c) = count
+                && *c < -1
+            {
+                return Err(XQueueError::validation(format!(
+                    "{field}.count must be >= -1"
+                )));
+            }
+            if let Some(l) = limit
+                && *l < 1
+            {
+                return Err(XQueueError::validation(format!(
+                    "{field}.limit must be >= 1"
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Validate `JobInput` options matching bunqueue's `validateJobOptions` and normalize bounds.
+pub fn validate_and_normalize_job_input(input: &mut JobInput) -> XResult<()> {
+    if !input.priority.is_finite() {
+        return Err(XQueueError::validation("priority must be a finite number"));
+    }
+    if let Some(ref gid) = input.group_id {
+        validate_group_id(gid)?;
+        if input.priority.fract() != 0.0
+            || input.priority < 0.0
+            || input.priority > MAX_GROUP_PRIORITY as f64
+        {
+            return Err(XQueueError::validation(format!(
+                "Grouped job priority must be an integer in 0..={MAX_GROUP_PRIORITY}"
+            )));
+        }
+    }
+    if let Some(ms) = input.group_max_size
+        && (ms == 0 || ms as i64 > MAX_SAFE_INTEGER)
+    {
+        return Err(XQueueError::validation(
+            "groupMaxSize must be a positive safe integer",
+        ));
+    }
+
+    input.delay = input.delay.clamp(-MAX_JOB_DURATION_MS, MAX_JOB_DURATION_MS);
+    if input.max_attempts == 0 {
+        input.max_attempts = 1;
+    } else if input.max_attempts > i32::MAX as u32 {
+        input.max_attempts = i32::MAX as u32;
+    }
+
+    if !input.backoff.is_finite() || input.backoff < 0.0 {
+        return Err(XQueueError::validation(
+            "backoff must be a finite number >= 0",
+        ));
+    }
+    if let Some(ref cfg) = input.backoff_config {
+        validate_backoff_config(cfg)?;
+    }
+
+    if let Some(ttl) = input.ttl {
+        if ttl < 0 {
+            return Err(XQueueError::validation("ttl must be >= 0"));
+        }
+        input.ttl = Some(ttl.min(MAX_JOB_DURATION_MS));
+    }
+    if let Some(timeout) = input.timeout {
+        if timeout < 0 {
+            return Err(XQueueError::validation("timeout must be >= 0"));
+        }
+        input.timeout = Some(timeout.min(MAX_JOB_DURATION_MS));
+    }
+
+    if input.weight == 0 || input.weight > MAX_SAFE_INTEGER as u64 {
+        return Err(XQueueError::validation(format!(
+            "weight must be a positive safe integer in 1..={MAX_SAFE_INTEGER}"
+        )));
+    }
+
+    if let Some(ref df) = input.deferred_failure
+        && df.encode_utf16().count() > MAX_DEFERRED_FAILURE_LEN
+    {
+        return Err(XQueueError::validation(format!(
+            "deferredFailure exceeds maximum length of {MAX_DEFERRED_FAILURE_LEN}"
+        )));
+    }
+
+    if let Some(ref tel) = input.telemetry
+        && let Some(ref meta) = tel.metadata
+        && meta.encode_utf16().count() > MAX_TELEMETRY_METADATA_LEN
+    {
+        return Err(XQueueError::validation(format!(
+            "telemetry.metadata exceeds maximum length of {MAX_TELEMETRY_METADATA_LEN}"
+        )));
+    }
+
+    if !input.tags.is_empty() {
+        input.tags = validate_and_dedup_tags(&input.tags)?;
+    }
+
+    validate_keep_jobs(&input.remove_on_complete, "removeOnComplete")?;
+    validate_keep_jobs(&input.remove_on_fail, "removeOnFail")?;
+
+    if let Some(ref mut dedup) = input.dedup
+        && let Some(ttl) = dedup.ttl
+    {
+        dedup.ttl = Some(ttl.clamp(-MAX_JOB_DURATION_MS, MAX_JOB_DURATION_MS));
+    }
+
+    if let Some(ref mut rep) = input.repeat
+        && let Some(ev) = rep.every
+    {
+        if ev <= 0 {
+            return Err(XQueueError::validation(
+                "repeat.every must be a positive finite number",
+            ));
+        }
+        rep.every = Some(ev.min(MAX_JOB_DURATION_MS));
+    }
+
+    if let Some(ts) = input.timestamp
+        && !(-MAX_JOB_DURATION_MS..=MAX_JOB_DURATION_MS).contains(&ts)
+    {
+        return Err(XQueueError::validation("timestamp out of bounds"));
+    }
+
+    // Mutually exclusive flow child-failure policies when explicitly combined in PUSHF (checked in PUSHF too).
+    Ok(())
+}
+
+/// Validate a deduplication policy struct.
+pub fn normalize_dedup_policy(d: &mut DeduplicationPolicy) {
+    if let Some(ttl) = d.ttl {
+        d.ttl = Some(ttl.clamp(-MAX_JOB_DURATION_MS, MAX_JOB_DURATION_MS));
+    }
+}

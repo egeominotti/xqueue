@@ -1,0 +1,88 @@
+//! MCP Tool Policy Catalog part C: flows (5), workers (7), webhooks (4), monitoring (8), workflows (3).
+
+use super::{ToolSpec, dst, rd, wr};
+
+pub(super) const CATALOG_C: [ToolSpec; 27] = [
+    // flows (5)
+    wr("bunqueue_add_flow", "flows", false, "Atomically create a parent/child job flow tree (PUSHF)."),
+    wr("bunqueue_add_flow_chain", "flows", false, "Create a sequential chain of dependent jobs."),
+    wr("bunqueue_add_flow_bulk_then", "flows", false, "Create parallel fan-out jobs followed by a fan-in job."),
+    rd("bunqueue_get_flow", "flows", "Inspect a job and its children dependency tree."),
+    rd("bunqueue_get_children_values", "flows", "Get return values of all completed child jobs."),
+    // workers (7)
+    wr("bunqueue_register_worker", "workers", false, "Register a worker process with the broker."),
+    wr("bunqueue_unregister_worker", "workers", true, "Unregister a worker by ID."),
+    wr("bunqueue_worker_heartbeat", "workers", true, "Send a worker heartbeat and counters."),
+    rd("bunqueue_list_workers", "workers", "List registered workers and aggregate stats."),
+    ToolSpec {
+        name: "bunqueue_register_handler",
+        toolset: "workers",
+        description: "Register an HTTP callback handler for a queue.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: true,
+        confirm_target: None,
+        optional: false,
+    },
+    wr("bunqueue_unregister_handler", "workers", true, "Unregister an HTTP callback handler."),
+    rd("bunqueue_list_handlers", "workers", "List registered HTTP callback handlers."),
+    // webhooks (4)
+    ToolSpec {
+        name: "bunqueue_add_webhook",
+        toolset: "webhooks",
+        description: "Register an outgoing HTTP webhook for job events.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: true,
+        confirm_target: None,
+        optional: false,
+    },
+    dst("bunqueue_remove_webhook", "webhooks", true, "id", "Remove an outgoing webhook by ID."),
+    rd("bunqueue_list_webhooks", "webhooks", "List all registered outgoing webhooks."),
+    wr("bunqueue_set_webhook_enabled", "webhooks", true, "Enable or disable an outgoing webhook."),
+    // monitoring (8)
+    rd("bunqueue_get_stats", "monitoring", "Get global broker queue and throughput stats."),
+    rd("bunqueue_diagnose_queue", "monitoring", "Run comprehensive diagnostics on a queue (counts, limits, paused, DLQ)."),
+    rd("bunqueue_get_queue_stats", "monitoring", "Get detailed job counts for a specific queue."),
+    rd("bunqueue_get_per_queue_stats", "monitoring", "Get per-queue summary statistics across all queues."),
+    rd("bunqueue_get_memory_stats", "monitoring", "Get broker memory and internal collection statistics."),
+    rd("bunqueue_get_storage_status", "monitoring", "Check broker storage health and disk status."),
+    rd("bunqueue_get_prometheus_metrics", "monitoring", "Export Prometheus text format metrics."),
+    wr("bunqueue_compact_memory", "monitoring", true, "Trigger broker memory compaction."),
+    // workflows (3 opt-in tools when BUNQUEUE_MCP_WORKFLOW_DB is set)
+    ToolSpec {
+        name: "bunqueue_list_workflow_executions",
+        toolset: "workflows",
+        description: "List workflow executions filtered by workflow name or state.",
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+        open_world: false,
+        confirm_target: None,
+        optional: true,
+    },
+    ToolSpec {
+        name: "bunqueue_get_workflow_execution",
+        toolset: "workflows",
+        description: "Inspect a single workflow execution, its steps, and signals.",
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+        open_world: false,
+        confirm_target: None,
+        optional: true,
+    },
+    ToolSpec {
+        name: "bunqueue_signal_workflow",
+        toolset: "workflows",
+        description: "Deliver a signal payload to a workflow execution parked at waitFor.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: false,
+        confirm_target: Some("executionId"),
+        optional: true,
+    },
+];

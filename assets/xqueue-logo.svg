@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280" role="img" aria-label="xqueue — High-throughput job and message queue in Rust">
+  <rect x="1" y="1" width="958" height="278" rx="16" fill="#0B0C0F" stroke="#23252C" stroke-width="1.5"/>
+
+  <!-- Subtle architectural framing lines -->
+  <line x1="252" y1="48" x2="252" y2="232" stroke="#1B1D24" stroke-width="1"/>
+
+  <!-- Geometric Swiss Queue-Interlock X Mark (exact 45° vectors, 11px perpendicular cuts) -->
+  <g transform="translate(8, 0)">
+    <!-- Primary throughput lane (\) -->
+    <polygon points="84,84 114,84 226,196 196,196" fill="#F4F4F5"/>
+    <!-- Outbound burst lane (upper-right / ) in Rust Vermilion -->
+    <polygon points="196,84 226,84 175.5,134.5 160.5,119.5" fill="#E5482B"/>
+    <!-- Inbound queue lane (lower-left / ) in cool steel -->
+    <polygon points="134.5,145.5 149.5,160.5 114,196 84,196" fill="#71717A"/>
+    <!-- Minimal queue-depth tick bars (2px geometric precision) -->
+    <rect x="84" y="210" width="30" height="3" rx="1.5" fill="#2A2D36"/>
+    <rect x="122" y="210" width="46" height="3" rx="1.5" fill="#3F4350"/>
+    <rect x="176" y="210" width="50" height="3" rx="1.5" fill="#E5482B"/>
+  </g>
+
+  <!-- Crisp geometric wordmark -->
+  <text x="288" y="158"
+        font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="92" font-weight="700" letter-spacing="-3.5">
+    <tspan fill="#E5482B">x</tspan><tspan fill="#F4F4F5">queue</tspan>
+  </text>
+
+  <!-- Precision hairline rule -->
+  <line x1="292" y1="180" x2="896" y2="180" stroke="#23252C" stroke-width="1"/>
+
+  <!-- Monospace spec strip -->
+  <text x="292" y="206"
+        font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace"
+        font-size="13" font-weight="500" letter-spacing="1.6" fill="#8B909E">
+    RUST BROKER  ·  PROTOCOL V3  ·  SQLITE WAL  ·  POSTGRESQL 19  ·  MCP
+  </text>
+</svg>
