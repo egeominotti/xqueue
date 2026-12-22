@@ -15,19 +15,18 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Set `BUNQUEUE_TEST_POSTGRES_URL="postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue"` to execute the PostgreSQL 19 test suites (`postgres_tests` and `postgres_parity_tests`).
+Set `XQUEUE_TEST_POSTGRES_URL="postgres://xqueue:xqueue@127.0.0.1:5432/xqueue"` to execute the PostgreSQL 19 test suites (`postgres_tests` and `postgres_parity_tests`).
 
 ## Proxmox Debian 13 End-to-End Verification
 
-Run [`scripts/proxmox-verify.sh`](../scripts/proxmox-verify.sh) to provision a disposable Debian 13 KVM VM with Rust, Bun, and PostgreSQL 19, run all 7 gates, and automatically destroy and purge the VM on exit:
+Run [`scripts/proxmox-verify.sh`](../scripts/proxmox-verify.sh) to provision a disposable Debian 13 KVM VM with Rust and PostgreSQL 19, run all verification gates, and automatically destroy and purge the VM on exit:
 
 1. `<= 300` LOC/file gate & `cargo clippy --workspace --all-targets -- -D warnings`
 2. Full `cargo test --workspace` with real PostgreSQL 19
 3. Release build (`xqueue` and `xqueue-mcp` with `mimalloc` and thin LTO)
 4. CLI & MCP smoke checks (`version`, `doctor --deep`, `top --once`, `xqueue-mcp --doctor`)
-5. Official `bunqueue` Protocol v3 SDK conformance suite (`C01-C26`) on SQLite WAL and PostgreSQL 19
-6. Live differential oracle (`benches/oracle_diff.ts`, `O01-O22`) running `bunqueue` v2.10.2 and `xqueue` side-by-side on SQLite WAL, PostgreSQL 19, and MCP stdio
-7. Head-to-head RAM, throughput, and latency benchmarks (`benches/head_to_head.ts`)
+5. End-to-end Protocol v3 conformance suite (`C01-C26`) on SQLite WAL and PostgreSQL 19 using `xqueue-client`
+6. RAM, throughput, and latency benchmarks on Linux KVM
 
 ## Release Packaging & Installers
 

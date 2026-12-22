@@ -7,14 +7,13 @@
 </p>
 
 <p align="center">
-  Fast, low-memory job queue, workflow engine, and pub/sub relay written in Rust.<br/>
-  Drop-in wire-compatible with <code>bunqueue</code>.
+  Fast, low-memory job queue, workflow engine, and pub/sub relay written in Rust.
 </p>
 
 ## Features
 
 - **Low memory and high throughput:** Written in Rust for minimal RAM usage and predictable latency.
-- **Full protocol compatibility:** TCP, TLS, Unix sockets, HTTP REST, SSE, WebSockets, and Prometheus metrics.
+- **Multi-protocol transport:** TCP, TLS, Unix sockets, HTTP REST, SSE, WebSockets, and Prometheus metrics.
 - **Flexible storage:** Run in memory, with SQLite WAL (plus S3 backups), or with multi-broker PostgreSQL HA.
 - **Complete queue primitives:** Priorities, delays, retries with backoff and jitter, DLQ, rate limits, concurrency, groups, flows, crons, webhooks, and live job streaming.
 - **Workflows and relay:** Deterministic saga workflows with compensation and NATS-style wildcard pub/sub relay.
@@ -42,14 +41,14 @@ irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1 | iex
 cargo build --release --bin xqueue --bin xqueue-mcp
 
 # Run in memory
-BUNQUEUE_STORAGE_DRIVER=memory ./target/release/xqueue
+XQUEUE_STORAGE_DRIVER=memory ./target/release/xqueue
 
 # Run with SQLite
-BUNQUEUE_STORAGE_DRIVER=sqlite BUNQUEUE_DATA_PATH=./data/xqueue.db ./target/release/xqueue
+XQUEUE_STORAGE_DRIVER=sqlite XQUEUE_DATA_PATH=./data/xqueue.db ./target/release/xqueue
 
 # Run with PostgreSQL
-BUNQUEUE_STORAGE_DRIVER=postgres \
-  BUNQUEUE_POSTGRES_URL="postgres://user:pass@127.0.0.1:5432/xqueue" \
+XQUEUE_STORAGE_DRIVER=postgres \
+  XQUEUE_POSTGRES_URL="postgres://user:pass@127.0.0.1:5432/xqueue" \
   ./target/release/xqueue
 ```
 

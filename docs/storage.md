@@ -2,7 +2,7 @@
 
 Back to [AGENTS.md](../AGENTS.md).
 
-`xqueue` supports three storage drivers configured via `BUNQUEUE_STORAGE_DRIVER` (`memory`, `sqlite`, `postgres`, or `auto`).
+`xqueue` supports three storage drivers configured via `XQUEUE_STORAGE_DRIVER` (`memory`, `sqlite`, `postgres`, or `auto`).
 
 ## 1. Sharded In-Memory Engine (`xqueue-engine`)
 
@@ -13,7 +13,7 @@ Back to [AGENTS.md](../AGENTS.md).
 
 ## 2. SQLite WAL (`xqueue-storage/src/sqlite`, schema v41)
 
-- Exact schema v41 compatibility with `bunqueue` (`jobs`, `flow_failures`, `dependency_completions`, `completed_job_counts` + triggers, `job_results`, `dlq`, `cron_jobs`, `queue_state`, `group_state`, `queue_event_counts`, `queue_metrics_meta`, `queue_metric_buckets`, `relay_nodes`, `relay_subscriptions`, `relay_retained`, `relay_inbox`, `migrations`).
+- Schema v41 tables (`jobs`, `flow_failures`, `dependency_completions`, `completed_job_counts` + triggers, `job_results`, `dlq`, `cron_jobs`, `queue_state`, `group_state`, `queue_event_counts`, `queue_metrics_meta`, `queue_metric_buckets`, `relay_nodes`, `relay_subscriptions`, `relay_retained`, `relay_inbox`, `migrations`).
 - Double-buffered `WriteBuffer` batches routine writes (`10ms` / `100` jobs) with row-level conflict isolation and exponential retry backoff.
 - Immediate ACID transactions for `durable: true`, atomic `PUSHF` DAGs, `commitFailedJob`, terminal ID retirement, and `RelayPublish`.
 - **5-phase startup recovery:** restores metadata/DLQ/queue/group state, reconciles in-flight active jobs with backoff, restores pending/waiting-children jobs, hydrates completed cache + crons + Native Relay tables, and replays the `flow_failures` outbox.
@@ -23,6 +23,6 @@ Back to [AGENTS.md](../AGENTS.md).
 
 - Active-active multi-broker HA backend using `deadpool-postgres` + `tokio-postgres`.
 - Advisory-locked schema initialization with expand-and-contract `min_compatible_version` checks.
-- Authoritative `FOR UPDATE SKIP LOCKED` claims supporting FIFO/LIFO, grouped round-robin (`bunqueue_group_state`), weighted TPM, `tags` (`@>` GIN index), `minWaitMs`, `minWaiting`, TTL expiry, unmet dependencies, and `deferredFailure`.
-- Database-time fenced leases (`lease_broker_id`, `lease_broker_session_id`, `lease_token`, `lease_until`) with broker session heartbeat (`bunqueue_brokers`) and expired lease recovery.
-- Atomic single-transaction `PUSHF` DAGs with full cycle/edge/policy validation, all 4 child-failure policies, `KeepJobs` retention pruning, DB-atomic `JobStream` with `LISTEN bunqueue_job_streams`, background advisory-locked `Cron` scheduler, and multi-broker PG Native Relay (`LISTEN bunqueue_relay_changed`).
+- Authoritative `FOR UPDATE SKIP LOCKED` claims supporting FIFO/LIFO, grouped round-robin (`xqueue_group_state`), weighted TPM, `tags` (`@>` GIN index), `minWaitMs`, `minWaiting`, TTL expiry, unmet dependencies, and `deferredFailure`.
+- Database-time fenced leases (`lease_broker_id`, `lease_broker_session_id`, `lease_token`, `lease_until`) with broker session heartbeat (`xqueue_brokers`) and expired lease recovery.
+- Atomic single-transaction `PUSHF` DAGs with full cycle/edge/policy validation, all 4 child-failure policies, `KeepJobs` retention pruning, DB-atomic `JobStream` with `LISTEN xqueue_job_streams`, background advisory-locked `Cron` scheduler, and multi-broker PG Native Relay (`LISTEN xqueue_relay_changed`).
