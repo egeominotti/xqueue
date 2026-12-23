@@ -39,6 +39,8 @@ code .whole { white-space: nowrap; }
   font-size: var(--sl-text-xl);
   line-height: 1.5;
 }
+/* On the code background the lead's gray would fall below 4.5:1 in the light theme. */
+[data-has-sidebar] .sl-markdown-content > p:first-of-type code { color: var(--sl-color-gray-2); }
 
 .sl-markdown-content :is(h2, h3) {
   margin-top: 2.5rem;
