@@ -24,4 +24,5 @@ xqueue start & broker=$!
 ready
 count=$(xqueue queue count invoices | grep -o '"count": [0-9]*' | cut -d' ' -f2)
 echo "waiting after restart: $count"
+kill "$broker"
 # #endregion

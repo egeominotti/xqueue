@@ -33,7 +33,7 @@ A worker takes jobs from a queue and runs your function on each one. This TypeSc
 
 <Sample code={typescript} lang="ts" title="quickstart.ts" />
 
-It prints `sent to user@example.com` twice: the worker also takes the job you pushed in step 2. The function's return value becomes the job's result.
+It prints `sent to user@example.com` twice: the worker also takes the job you pushed in step 2. The function's return value becomes the job's result. The program keeps waiting for jobs: press `Ctrl+C` to stop it.
 
 The TypeScript client is not published to npm yet. Use it from the repository, as [SDKs](/sdks/) explains.
 

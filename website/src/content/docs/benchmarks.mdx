@@ -38,7 +38,7 @@ Test machine: {benchmarks.environment}.
 - **x48, 32x16, x100:** requests in flight per connection, connections times requests, and jobs per bulk request.
 - **p50, p99:** half, and 99 of 100, requests finished within this time.
 - **`io_uring`, `tokio`:** the two network engines. `io_uring` is Linux only and serves plain TCP. The broker falls back to `tokio` for TLS, Unix sockets, and other systems.
-- **PGO:** the release binary was built with profile-guided optimization by `scripts/build-pgo.sh`, for `x86-64-v3` CPUs.
+- **PGO:** the release binary was built with profile-guided optimization by `scripts/build-pgo.sh`, for `x86-64-v3` CPUs. The install script and a plain `cargo build` do not give you this build, so expect different numbers.
 
 ## Run them yourself
 

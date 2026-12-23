@@ -18,7 +18,7 @@ This script starts a broker that listens on loopback and requires a token, then 
 
 <Sample code={configuration} lang="sh" title="configuration.sh" />
 
-HTTP clients send `Authorization: Bearer <token>`. The CLI sends `--token`, or reads `XQUEUE_TOKEN` or the first entry of `AUTH_TOKENS`. `GET /health`, `/healthz`, `/live`, and `/ready` never need a token.
+HTTP clients send `Authorization: Bearer <token>`. The CLI sends `--token`, or reads `XQUEUE_TOKEN` or the first entry of `AUTH_TOKENS`. `GET /health`, `/healthz`, `/live`, and `/ready` never need a token. `GET /prometheus` is open too, unless you set `METRICS_AUTH=true`.
 
 ## Settings
 
@@ -35,7 +35,8 @@ HTTP clients send `Authorization: Bearer <token>`. The CLI sends `--token`, or r
 | `RATE_LIMIT_MAX_REQUESTS` | `10000` | Requests allowed per client in each window. |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Window length. `0` turns rate limiting off. |
 | `TCP_MAX_CONNECTIONS` | `1000` | Open TCP connections. |
-| `METRICS_AUTH` | `false` | Require a token for `GET /prometheus`. |
+| `XQUEUE_TCP_IO_ENGINE` | `auto` | Network engine: `auto`, `io_uring` (Linux only), or `tokio`. |
+| `METRICS_AUTH` | `false` | Require one of the `AUTH_TOKENS` for `GET /prometheus`. |
 | `TRUST_PROXY` | `false` | Take the client address from `X-Forwarded-For` behind a proxy. |
 | `SHUTDOWN_TIMEOUT_MS` | `30000` | How long a stopping broker waits for active jobs. |
 | `LOG_LEVEL` | `info` | Log filter, such as `debug` or `warn`. `RUST_LOG` wins when set. |
@@ -43,7 +44,9 @@ HTTP clients send `Authorization: Bearer <token>`. The CLI sends `--token`, or r
 
 [Storage](/storage/) lists the storage variables. `HOST`, `TCP_PORT`, and `HTTP_PORT` work as short forms of the first three.
 
-### TLS reload
+### TLS
+
+The `xqueue` CLI cannot connect to a broker that uses TLS, and `healthcheck` and `doctor` fail too. Use an SDK, or check it with `curl https://<host>:6790/health`.
 
 Replace the certificate and key files, then send `SIGHUP`. The broker loads the new pair for new connections, without a restart. If the new files are invalid, it logs an error and keeps the old pair.
 
@@ -61,7 +64,11 @@ The limit counts requests per client IP on HTTP and per connection on TCP. Befor
 
 ## Config file and flags
 
-`xqueue start --config xqueue.toml` reads a TOML or JSON file with camelCase keys, such as `tcpPort`, `authTokens`, or `tlsCertFile`. Flags win over the file, and the file wins over the environment. `xqueue start` takes `--host`, `--port`, `--http-port`, `--token`, `--socket`, `--data-path`, `--storage-driver`, `--postgres-url`, `--tls-cert`, and `--tls-key`.
+`xqueue start --config xqueue.toml` reads a TOML or JSON file with camelCase keys, such as `tcpPort`, `authTokens`, or `tlsCertFile`.
+
+Two names differ from their variables: `requireAuthForMetrics` (`METRICS_AUTH`) and `corsOrigins` (`CORS_ALLOW_ORIGIN`). Unknown keys are ignored without a warning. Set S3 backups and the PostgreSQL pool size in the environment.
+
+Flags win over the file, and the file wins over the environment. `xqueue start` takes `--host`, `--port`, `--http-port`, `--token`, `--socket`, `--data-path`, `--storage-driver`, `--postgres-url`, `--tls-cert`, and `--tls-key`.
 
 ## Next
 

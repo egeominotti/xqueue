@@ -10,7 +10,7 @@ A broker keeps jobs in memory, in a SQLite file, or in a PostgreSQL database sha
 
 ## Example
 
-This script starts a broker on SQLite, pushes a job, stops the broker, and starts it again. The job is still waiting.
+This script starts a broker on SQLite, pushes a job, stops the broker, and starts it again. The job is still waiting. Stop any other broker first, because it would use the same ports.
 
 <Sample code={storage} lang="sh" title="storage.sh" />
 
@@ -26,11 +26,11 @@ This script starts a broker on SQLite, pushes a job, stops the broker, and start
 
 ## SQLite
 
-The broker writes to SQLite in batches, every 10 ms or every 100 jobs, so a crash can lose the last batch. A clean stop with `SIGTERM` or `Ctrl+C` writes everything first. A job pushed with `durable: true`, or `xqueue push --durable`, is committed before the push returns.
+The broker writes to SQLite in batches, every 10 ms or every 100 jobs, so if the broker crashes, the last batch can be lost. A clean stop with `SIGTERM` or `Ctrl+C` writes everything first. A job pushed with `durable: true`, or `xqueue push --durable`, is committed before the push returns and survives a broker crash. If the machine loses power, the most recent writes can be lost, durable jobs included.
 
 ### Backups to S3
 
-The broker can copy the SQLite file to any S3-compatible bucket on a timer. Each backup is a consistent snapshot, compressed with gzip and checked with SHA-256.
+The broker can copy the SQLite file to any S3-compatible bucket on a timer. Each backup is a consistent snapshot, compressed with gzip and checked with SHA-256. The first one runs one full interval after the broker starts.
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
@@ -43,15 +43,15 @@ The broker can copy the SQLite file to any S3-compatible bucket on a timer. Each
 | `S3_BACKUP_INTERVAL` | `21600000` (6 hours) | Milliseconds between backups. At least `60000`. |
 | `S3_BACKUP_RETENTION` | `7` | Number of backups to keep. |
 
-:::caution[Set the data path in the environment]
-Backups find the database through `XQUEUE_DATA_PATH` (or `DATA_PATH`). A path given only with `--data-path` or a config file is not seen by the backup.
+:::caution[Test your backup settings]
+The broker does not report missing or wrong S3 settings. Run `xqueue backup now` once to test them. Backups find the database through `XQUEUE_DATA_PATH` (or `DATA_PATH`). A path given only with `--data-path` or a config file is not seen by the backup.
 :::
 
-The [CLI](/cli/) runs backups by hand with the same variables: `xqueue backup now`, `xqueue backup list`, `xqueue backup status`, and `xqueue backup restore --key <key> --force`. Stop the broker before a restore; the command refuses to run without `--force`.
+The [CLI](/cli/) runs backups by hand with the same variables: `xqueue backup now`, `xqueue backup list`, and `xqueue backup restore --key <key> --force`. Stop the broker before a restore; the command refuses to run without `--force`.
 
 ## PostgreSQL
 
-Every broker started with the same `XQUEUE_POSTGRES_URL` serves the same queues. Brokers claim jobs with leases, so a job held by a broker that stops is handed to another one. The project tests this driver against PostgreSQL 19.
+Every broker started with the same `XQUEUE_POSTGRES_URL` serves the same queues. Brokers claim jobs with leases, so a job held by a broker that stops is handed to another one. The project tests this driver against PostgreSQL 19. The broker connects without TLS, so keep the database on a private network; servers that require TLS refuse it.
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |

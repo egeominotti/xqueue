@@ -22,9 +22,8 @@ The script downloads the release archive for your CPU (x64 or arm64) and C libra
 | `--version 0.1.2` | Install that version instead of the latest. |
 | `--bin-dir <dir>` | Install somewhere else. |
 | `--no-modify-path` | Leave shell profiles alone. |
-| `--verify-attestation` | Also check the build provenance with `gh attestation verify`. |
 | `--systemd` | Install a system service, see below. |
-| `--uninstall` | Remove the binary. |
+| `--uninstall` | Remove the binary. For a system service, run as root with `--systemd --uninstall`; your data and settings stay. |
 | `--dry-run` | Print what it would do and change nothing. |
 
 The script installs only `xqueue`. The [MCP server](/mcp/) binary, `xqueue-mcp`, is a separate archive on the [releases page](https://github.com/egeominotti/xqueue/releases).
@@ -54,7 +53,7 @@ Clients need that token. Read it with `sudo grep AUTH_TOKENS /etc/xqueue/xqueue.
 
 ## Build from source
 
-You need Git and Rust 1.85 or newer. Check with `rustc --version`, and update with `rustup update`.
+You need Git and Rust 1.88 or newer. Check with `rustc --version`, and update with `rustup update`.
 
 ```sh
 git clone https://github.com/egeominotti/xqueue.git
@@ -72,7 +71,7 @@ xqueue version
 
 <Code code={versionOutput} lang="text" />
 
-Then start a broker with `xqueue start`, and in another terminal run `xqueue doctor --deep`. It checks the TCP protocol, the HTTP health route, and storage, then pushes, pulls, and acknowledges a test job.
+Then start a broker with `xqueue start`, and in another terminal run `xqueue doctor --deep`. If you installed the system service, the broker is already running: use `xqueue --token <token> doctor --deep`. It checks the TCP protocol, the HTTP health route, and storage, then pushes, pulls, and acknowledges a test job.
 
 ## Next
 

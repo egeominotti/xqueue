@@ -15,4 +15,5 @@ curl -s -o /dev/null -w 'with token: %{http_code}\n' \
 
 # The CLI sends its token over TCP.
 xqueue --token change-me queue list
+kill "$broker"
 # #endregion
