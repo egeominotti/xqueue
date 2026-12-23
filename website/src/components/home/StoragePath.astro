@@ -1,0 +1,39 @@
+---
+/** The three storage engines. Variables checked in crates/xqueue-server/src/config/{env,types}.rs. */
+const engines = [
+  {
+    name: 'Memory',
+    when: 'The default. Jobs are lost when the broker stops.',
+    setting: 'XQUEUE_STORAGE_DRIVER=memory',
+  },
+  {
+    name: 'SQLite WAL',
+    when: 'Jobs survive restarts. Backups to S3 are optional.',
+    setting: 'XQUEUE_DATA_PATH=./data/xqueue.db',
+  },
+  {
+    name: 'PostgreSQL HA',
+    when: 'Several brokers share one PostgreSQL 17 to 19 database.',
+    setting: 'XQUEUE_POSTGRES_URL=postgres://…',
+  },
+];
+---
+
+<section class="xq-section xq-storage" aria-labelledby="xq-storage-title">
+  <h2 id="xq-storage-title">Choose where jobs are stored</h2>
+  <ul>
+    {
+      engines.map(({ name, when, setting }) => (
+        <li>
+          <h3>{name}</h3>
+          <p>{when}</p>
+          <code>{setting}</code>
+        </li>
+      ))
+    }
+  </ul>
+  <p class="xq-note">
+    The broker picks PostgreSQL when a URL is set, then SQLite when a path is set, then memory.{' '}
+    <a href="/storage/">Read about storage</a>.
+  </p>
+</section>
