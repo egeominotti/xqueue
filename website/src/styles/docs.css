@@ -14,6 +14,11 @@ kbd {
   font-synthesis: none;
 }
 
+/* Set by rehype-whole-flags: a flag never splits after its hyphens. */
+code .whole {
+  white-space: nowrap;
+}
+
 ::selection {
   background: var(--sl-color-white);
   color: var(--sl-color-black);
@@ -66,8 +71,9 @@ kbd {
   outline-offset: 2px;
 }
 
-.sl-markdown-content td code:not(:where(.not-content *)) {
-  overflow-wrap: break-word;
+/* Names in the first column stay whole; long values elsewhere may wrap. */
+.sl-markdown-content td:not(:first-child) code:not(:where(.not-content *)) {
+  overflow-wrap: anywhere;
 }
 
 /* Header: mark and wordmark, quiet controls. */
