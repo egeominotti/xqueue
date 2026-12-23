@@ -14,6 +14,29 @@ kbd {
   font-synthesis: none;
 }
 
+::selection {
+  background: var(--sl-color-white);
+  color: var(--sl-color-black);
+}
+
+/* Reading: the title runs into a lead, prose keeps a short measure, code and tables go wide. */
+[data-has-sidebar] .content-panel:first-of-type {
+  padding-bottom: 0;
+}
+[data-has-sidebar] .content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0.75rem;
+}
+[data-has-sidebar] .sl-markdown-content > :is(p, ul, ol) {
+  max-width: 37rem;
+  text-wrap: pretty;
+}
+[data-has-sidebar] .sl-markdown-content > p:first-of-type {
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-xl);
+  line-height: 1.5;
+}
+
 .sl-markdown-content :is(h2, h3) {
   margin-top: 2.5rem;
 }
@@ -33,12 +56,6 @@ kbd {
   width: 100%;
   font-size: var(--sl-text-sm);
 }
-@media (max-width: 50em) {
-  .sl-markdown-content table:not(:where(.not-content *)) {
-    display: block;
-    overflow-x: auto;
-  }
-}
 .sl-markdown-content th:not(:where(.not-content *)) {
   color: var(--sl-color-gray-3);
   font-weight: 400;
@@ -47,6 +64,10 @@ kbd {
 :focus-visible {
   outline: 2px solid var(--sl-color-white);
   outline-offset: 2px;
+}
+
+.sl-markdown-content td code:not(:where(.not-content *)) {
+  overflow-wrap: break-word;
 }
 
 /* Header: mark and wordmark, quiet controls. */
@@ -124,4 +145,86 @@ site-search button[data-open-modal] {
 }
 .pagination-links .link-title {
   font-size: var(--sl-text-lg);
+}
+
+/* Phones and tablets: 44px targets, a quiet menu button, no sideways tables. */
+@media (max-width: 49.99em) {
+  .sl-menu-button.sl-menu-button.sl-menu-button {
+    background: none;
+    border-radius: 0;
+    color: var(--sl-color-white);
+    font-size: 1.25rem;
+    padding: 0.75rem;
+    inset-inline-end: 0.25rem;
+  }
+  site-search button[data-open-modal] {
+    min-width: 2.75rem;
+    height: 2.75rem;
+    justify-content: center;
+  }
+  .mobile-preferences :is(a, select) {
+    min-height: 2.75rem;
+  }
+}
+
+@media (max-width: 49.99em), (pointer: coarse) {
+  #starlight__sidebar :is(a, summary) {
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding-block: 0;
+  }
+}
+
+mobile-starlight-toc .toggle.toggle {
+  border-radius: 0;
+}
+
+/* In a narrow column, name and default share a line; the explanation follows below. */
+[data-has-sidebar] .sl-markdown-content {
+  container-type: inline-size;
+}
+@container (max-width: 38rem) {
+  .sl-markdown-content table:not(:where(.not-content *)) tr {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    border-bottom: 1px solid var(--sl-color-hairline);
+    padding-block: 0.75rem;
+  }
+  .sl-markdown-content table:not(:where(.not-content *)) :is(tr, th, td) {
+    margin: 0;
+  }
+  .sl-markdown-content table:not(:where(.not-content *)) :is(th, td) {
+    border: 0;
+    padding: 0;
+  }
+  .sl-markdown-content table:not(:where(.not-content *)) th:last-child {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .sl-markdown-content table :is(th, td):is(:nth-child(n + 3), :last-child) {
+    flex-basis: 100%;
+  }
+  .sl-markdown-content table:not(:where(.not-content *)),
+  .sl-markdown-content :is(thead, tbody):not(:where(.not-content *)) {
+    display: block;
+    margin-block-start: 0;
+  }
+  .sl-markdown-content table:not(:where(.not-content *)) {
+    margin-block-start: 1rem;
+  }
+  .sl-markdown-content td code:not(:where(.not-content *)) {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 40em) {
+  .sl-markdown-content .expressive-code {
+    margin-inline: calc(-1 * var(--sl-content-pad-x));
+  }
+  .pagination-links {
+    grid-template-columns: 1fr 1fr;
+  }
 }

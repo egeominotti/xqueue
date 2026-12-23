@@ -47,7 +47,7 @@ export default defineEcConfig({
     codeFontFamily: 'var(--__sl-font-mono)',
     codeFontSize: '0.875rem',
     codeLineHeight: '1.7',
-    codePaddingInline: '1.25rem',
+    codePaddingInline: '1rem',
     codePaddingBlock: '1rem',
     uiFontFamily: 'var(--__sl-font-mono)',
     frames: {

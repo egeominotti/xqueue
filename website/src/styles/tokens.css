@@ -35,6 +35,7 @@
   --sl-content-width: 44rem;
   --sl-sidebar-width: 15.5rem;
   --sl-line-height: 1.65;
+  --sl-menu-button-size: 2.75rem;
 }
 
 :root[data-theme='light'],
