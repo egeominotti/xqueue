@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 xqueue-core.workspace = true
 xqueue-engine.workspace = true
-xqueue-storage.workspace = true
 ahash.workspace = true
 bytes.workspace = true
 parking_lot.workspace = true

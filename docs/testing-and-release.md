@@ -37,7 +37,7 @@ Run [`scripts/proxmox-profile.sh`](../scripts/proxmox-profile.sh) to profile 7 i
 - CI workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
 - Release workflow (triggered on `v*` tags): [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 - Release assets produced per tag:
-  - `xqueue-{linux-x64,linux-x64-musl,linux-arm64,linux-arm64-musl,darwin-arm64,darwin-x64}.tar.gz`
+  - `xqueue-{linux-x64,linux-x64-musl,linux-x64-v3-musl,linux-arm64,linux-arm64-musl,darwin-arm64,darwin-x64}.tar.gz`
   - `xqueue-{windows-x64,windows-arm64}.zip`
   - Matching `xqueue-mcp-*` archives
   - `install.sh`, `install.ps1`, `SHA256SUMS`, and GitHub Sigstore build provenance attestations

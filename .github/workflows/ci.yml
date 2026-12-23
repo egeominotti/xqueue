@@ -34,14 +34,27 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Enforce <= 300 LOC per Rust file
+      - name: Enforce <= 300 LOC per Rust and TypeScript SDK file
         run: |
-          OVER=$(find crates -name '*.rs' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 300 {print $0}')
-          if [ -n "$OVER" ]; then
+          OVER_RS=$(find crates -name '*.rs' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 300 {print $0}')
+          if [ -n "$OVER_RS" ]; then
             echo "Rust files exceeding 300 lines:" >&2
-            echo "$OVER" >&2
+            echo "$OVER_RS" >&2
             exit 1
           fi
+          OVER_TS=$(find sdk/typescript/src -name '*.ts' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 300 {print $0}')
+          if [ -n "$OVER_TS" ]; then
+            echo "TypeScript SDK files exceeding 300 lines:" >&2
+            echo "$OVER_TS" >&2
+            exit 1
+          fi
+
+      - name: TypeScript SDK typecheck & build
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build TypeScript SDK
+        working-directory: sdk/typescript
+        run: bun install --ignore-scripts && bun run typecheck && bun run build
 
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
