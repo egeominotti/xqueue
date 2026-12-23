@@ -55,3 +55,9 @@ test('rehypeWholeFlags wraps short hyphenated words in inline code only', () => 
   ]);
   expect(block.children[0]?.children).toHaveLength(1);
 });
+
+test('the 404 page is its own page, not the home', () => {
+  const source = readFileSync(join(import.meta.dir, '../src/content/docs/404.mdx'), 'utf8');
+  expect(source).toContain('title: Page not found');
+  expect(source).not.toMatch(/^hero:/m);
+});
