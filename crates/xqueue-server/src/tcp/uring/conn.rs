@@ -9,8 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, watch};
-use xqueue_core::codec::encode_job_into;
-use xqueue_core::{CompactJobId, Job, MAX_FRAME_SIZE, now_ms};
+use xqueue_core::{CompactJobId, MAX_FRAME_SIZE, now_ms};
 
 pub(super) const MAX_IN_FLIGHT_PER_CONN: usize = 50;
 pub(super) const MAX_FAILED_AUTH_ATTEMPTS: u32 = 5;
@@ -220,41 +219,6 @@ impl UringConn {
             let _ = rmp::encode::write_str(w, id);
             let _ = rmp::encode::write_str(w, "state");
             let _ = rmp::encode::write_str(w, state);
-            if let Some(rid) = req_id {
-                let _ = rmp::encode::write_str(w, "reqId");
-                let _ = rmp::encode::write_str(w, rid);
-            }
-        })
-    }
-
-    pub(super) fn queue_jobs_direct(
-        &mut self,
-        items: &[(Job, Option<String>)],
-        has_owner: bool,
-        req_id: Option<&str>,
-    ) -> bool {
-        self.write_framed_inline(64 + items.len() * 192, |w| {
-            let mut fields = 2u32;
-            if has_owner { fields += 1; }
-            if req_id.is_some() { fields += 1; }
-            let _ = rmp::encode::write_map_len(w, fields);
-            let _ = rmp::encode::write_str(w, "ok");
-            let _ = rmp::encode::write_bool(w, true);
-            let _ = rmp::encode::write_str(w, "jobs");
-            let _ = rmp::encode::write_array_len(w, items.len() as u32);
-            for (job, _) in items {
-                let _ = encode_job_into(w, job, false);
-            }
-            if has_owner {
-                let _ = rmp::encode::write_str(w, "tokens");
-                let _ = rmp::encode::write_array_len(w, items.len() as u32);
-                for (_, tok) in items {
-                    match tok {
-                        Some(s) => { let _ = rmp::encode::write_str(w, s); }
-                        None => { let _ = rmp::encode::write_nil(w); }
-                    }
-                }
-            }
             if let Some(rid) = req_id {
                 let _ = rmp::encode::write_str(w, "reqId");
                 let _ = rmp::encode::write_str(w, rid);

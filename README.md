@@ -21,18 +21,21 @@
 
 ## Benchmarks
 
-Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO release build):
+Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO `v0.1.1` release binary):
 
 | Benchmark | Result |
 | :--- | :--- |
-| Idle RAM | 31.85 MiB |
-| Serial push (10k) | 20,962 jobs/s (p50 0.046 ms, p99 0.063 ms) |
-| Pipelined push x48 (50k) | 309,270 jobs/s (p50 0.130 ms, p99 0.996 ms) |
-| Multi-connection push 32x16 (64k) | 270,615 jobs/s |
-| Bulk push x100 (100k) | 1,022,217 jobs/s |
-| Bulk enqueue (1M jobs) | 2,039,569 jobs/s (426.57 MiB RSS, ~414 B/job) |
-| Full drain 4 workers (50k) | 340,268 jobs/s |
-| Durable SQLite WAL (2k) | 8,114 jobs/s (55.80 MiB RSS) |
+| Idle RAM | 26.85 MiB (`io_uring`), 20.75 MiB (`tokio`) |
+| Serial push (10k) | 21,575 jobs/s (p50 0.045 ms, p99 0.061 ms) |
+| Pipelined push x48 (50k) | 304,223 jobs/s (p50 0.135 ms, p99 0.767 ms) |
+| Multi-connection push 32x16 (64k) | 333,464 jobs/s (`tokio`), 256,278 jobs/s (`io_uring`) |
+| Bulk push x100 (100k) | 1,114,479 jobs/s |
+| Bulk enqueue (1M jobs) | 2,451,529 jobs/s (482.22 MiB RSS, ~477 B/job) |
+| Full drain 4 workers (50k) | 355,921 jobs/s |
+| HTTP REST push x16 (10k) | 116,623 req/s (p50 0.132 ms, p99 0.243 ms) |
+| Native Relay pub/sub (20k live fan-out) | 116,566 msgs/s (20,000/20,000 lossless) |
+| Durable SQLite WAL (2k) | 7,675 jobs/s (`tokio`, 36.04 MiB), 6,111 jobs/s (`io_uring`, 46.34 MiB) |
+| PostgreSQL 19 HA bulk x100 (20k) | 30,154 jobs/s (29.73 MiB idle RSS) |
 
 ## Install
 
@@ -87,4 +90,4 @@ XQUEUE_STORAGE_DRIVER=postgres \
 
 ## Status
 
-`v0.1.0`, MIT License.
+`v0.1.1`, MIT License.

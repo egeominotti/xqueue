@@ -32,6 +32,7 @@ mod logs_streams_ops;
 mod monitoring_ops;
 mod ops_backend_impl;
 mod pull_batch;
+mod pull_encoded;
 mod pull_select;
 mod pull_single;
 mod push_batch;

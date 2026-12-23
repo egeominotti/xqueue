@@ -5,6 +5,7 @@ pub mod backend;
 pub mod background;
 pub mod cron;
 pub mod events;
+pub(crate) mod events_compact;
 mod events_metrics;
 pub mod memory_engine;
 pub mod persistence;

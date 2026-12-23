@@ -34,6 +34,7 @@ mod pull_expiry_ops;
 mod pull_group_ops;
 mod pull_group_state_ops;
 mod pull_ops;
+mod push_batch_fast;
 mod push_flow_ops;
 mod push_flow_validate;
 mod push_ops;

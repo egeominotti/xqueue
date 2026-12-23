@@ -88,7 +88,12 @@ pub async fn run_push(cli: &Cli, params: PushParams<'_>) -> i32 {
 }
 
 pub async fn run_pull(cli: &Cli, queue: &str, timeout: u64, owner: Option<&str>) -> i32 {
-    let mut cmd = serde_json::json!({ "cmd": "PULL", "queue": queue, "timeout": timeout });
+    let mut cmd = serde_json::json!({
+        "cmd": "PULL",
+        "queue": queue,
+        "timeout": timeout,
+        "detach": true,
+    });
     if let Some(o) = owner {
         cmd["owner"] = serde_json::json!(o);
     }

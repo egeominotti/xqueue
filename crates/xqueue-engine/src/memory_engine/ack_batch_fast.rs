@@ -3,13 +3,14 @@
 //! Collapses ~350 write locks per `ACKB 50` down to ~8 locks while preserving exact
 //! lease-fencing, prefix-commit-on-error, and `AlreadyFinalized` semantics.
 
+use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::ActiveJobEntry;
 use ahash::AHashMap;
 use std::time::Instant;
 use xqueue_core::error::{ErrorCode, XQueueError, XResult};
 use xqueue_core::{
-    BatchAckOutcome, CompactJobId, EventType, Job, JobEvent, JobLocation, JobState,
+    BatchAckOutcome, CompactJobId, EventType, Job, JobLocation, JobState,
     JobTimelineEntry, KeepJobsPolicy, TransitionOutcome, now_ms,
 };
 
@@ -164,9 +165,6 @@ impl ShardedMemoryEngine {
                         .record
                         .flags
                         .has(xqueue_core::JobFlags::REMOVE_ON_COMPLETE);
-                    let gid = entry
-                        .group_sym
-                        .and_then(|g| self.interner.resolve(g.0));
                     if let Some(cid) = entry.client_id {
                         client_removals.push((cid, id.clone()));
                     }
@@ -195,20 +193,20 @@ impl ShardedMemoryEngine {
                         kept_ids.push(id.clone());
                         kept_views.push((id.clone(), view));
                     }
-                    completed_events.push(JobEvent {
-                        event_type: EventType::Completed.as_str().to_string(),
-                        queue: queue.clone(),
-                        job_id: id.to_string_owned(),
+                    completed_events.push(CompactEvent {
+                        event_type: EventType::Completed,
                         timestamp: now,
-                        group_id: gid,
-                        ..Default::default()
+                        seq: 0,
+                        job_id: id,
+                        name_id: None,
+                        group_sym: entry.group_sym,
                     });
                 }
             }
 
             self.events
                 .record_completed_metric_n(&queue, now, q_len as u64);
-            self.emit_batch_rich_events(&queue, completed_events);
+            self.emit_compact_batch(&queue, completed_events);
             self.waiters.notify(&queue, q_len);
         }
 

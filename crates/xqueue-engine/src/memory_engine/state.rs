@@ -27,7 +27,7 @@ pub struct ShardedMemoryEngine {
     pub(crate) config: EngineConfig,
     pub(crate) driver_kind: StorageDriverKind,
     pub(crate) started_at_ms: i64,
-    pub(crate) interner: SymbolInterner,
+    pub(crate) interner: Arc<SymbolInterner>,
     pub(crate) shards: Vec<RwLock<QueueShard>>,
     pub(crate) processing_shards: Vec<RwLock<ProcessingShard>>,
     pub(crate) job_index: DashMap<CompactJobId, JobLocation, ahash::RandomState>,
@@ -88,7 +88,8 @@ impl ShardedMemoryEngine {
         let processing_shards = (0..config.shard_count)
             .map(|_| RwLock::new(ProcessingShard::new()))
             .collect();
-        let events = Arc::new(EventsManager::new());
+        let interner = Arc::new(SymbolInterner::new());
+        let events = Arc::new(EventsManager::with_interner(Arc::clone(&interner)));
         let streams = Arc::new(JobStreamManager::new());
         let waiters = Arc::new(WaiterManager::new());
         let workers = Arc::new(WorkerManager::new(config.worker_timeout_ms));
@@ -122,7 +123,7 @@ impl ShardedMemoryEngine {
             config,
             driver_kind,
             started_at_ms,
-            interner: SymbolInterner::new(),
+            interner,
             shards,
             processing_shards,
             job_index: DashMap::with_hasher(ahash::RandomState::new()),

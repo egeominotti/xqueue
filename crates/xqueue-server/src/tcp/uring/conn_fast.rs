@@ -51,7 +51,8 @@ impl UringConn {
                 }
                 let target = mesh.owner_for_queue(queue);
                 let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-                let inputs = if mesh.should_route_remote(worker_id, target, active)
+                let contended = shared.backend.is_queue_shard_contended(queue);
+                let inputs = if mesh.should_route_remote(worker_id, target, active, contended)
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                 {
                     match mesh.try_send(
@@ -103,7 +104,8 @@ impl UringConn {
                 }
                 let target = mesh.owner_for_queue(queue);
                 let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-                if mesh.should_route_remote(worker_id, target, active)
+                let contended = shared.backend.is_queue_shard_contended(queue);
+                if mesh.should_route_remote(worker_id, target, active, contended)
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                     && !shared.draining.load(std::sync::atomic::Ordering::Acquire)
                 {
@@ -132,10 +134,18 @@ impl UringConn {
                     client_id: Some(self.client_id.clone()),
                     ..PullOptions::default()
                 };
-                if let Some(res) = shared.backend.try_pull_batch_sync(queue, count, opts) {
+                let mut frame = Vec::with_capacity(64 + count.min(64) * 224);
+                if let Some(res) = shared.backend.try_pull_batch_encoded_sync(
+                    queue,
+                    count,
+                    opts,
+                    has_owner,
+                    req_id,
+                    &mut frame,
+                ) {
                     match res {
-                        Ok(items) => {
-                            self.queue_jobs_direct(&items, has_owner, req_id);
+                        Ok(()) => {
+                            self.queue_frame(&frame);
                         }
                         Err(e) => {
                             self.queue_payload(&error_reply(e, req_id).into_msgpack());
@@ -180,13 +190,17 @@ impl UringConn {
             FastFrame::PlainAckBatch { ids, tokens, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
                 let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-                let uniform_target = (active > 4).then(|| {
-                    ids.first().and_then(|first| {
-                        let t = mesh.owner_for_id(first);
-                        (t != worker_id && ids.iter().all(|id| mesh.owner_for_id(id) == t))
-                            .then_some(t)
+                let uniform_target = (active > 4)
+                    .then(|| {
+                        ids.first().and_then(|first| {
+                            let t = mesh.owner_for_id(first);
+                            (t != worker_id
+                                && shared.backend.is_proc_shard_contended(first)
+                                && ids.iter().all(|id| mesh.owner_for_id(id) == t))
+                                .then_some(t)
+                        })
                     })
-                }).flatten();
+                    .flatten();
                 let (ids, tokens) = if let Some(target) = uniform_target
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                 {

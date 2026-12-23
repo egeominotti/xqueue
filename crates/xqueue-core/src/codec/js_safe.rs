@@ -226,9 +226,47 @@ pub fn json_to_rmpv(val: &serde_json::Value) -> Value {
     }
 }
 
+/// Recursively encode a `serde_json::Value` directly to JS-safe MessagePack bytes
+/// with zero intermediate `rmpv::Value` tree allocation.
+pub fn encode_json_js_safe_into<W: Write>(
+    w: &mut W,
+    val: &serde_json::Value,
+) -> std::io::Result<()> {
+    match val {
+        serde_json::Value::Null => rmp::encode::write_nil(w)?,
+        serde_json::Value::Bool(b) => rmp::encode::write_bool(w, *b)?,
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                write_js_safe_i64(w, i)?;
+            } else if let Some(u) = n.as_u64() {
+                write_js_safe_u64(w, u)?;
+            } else {
+                rmp::encode::write_f64(w, n.as_f64().unwrap_or(0.0))?;
+            }
+        }
+        serde_json::Value::String(s) => rmp::encode::write_str(w, s)?,
+        serde_json::Value::Array(arr) => {
+            rmp::encode::write_array_len(w, arr.len() as u32)?;
+            for item in arr {
+                encode_json_js_safe_into(w, item)?;
+            }
+        }
+        serde_json::Value::Object(map) => {
+            rmp::encode::write_map_len(w, map.len() as u32)?;
+            for (k, v) in map {
+                rmp::encode::write_str(w, k)?;
+                encode_json_js_safe_into(w, v)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn json_to_msgpack_bytes(val: &serde_json::Value) -> XResult<Box<[u8]>> {
-    let rmpv_val = json_to_rmpv(val);
-    Ok(encode_js_safe_value(&rmpv_val)?.into_boxed_slice())
+    let mut out = Vec::with_capacity(64);
+    encode_json_js_safe_into(&mut out, val)
+        .map_err(|e| XQueueError::Internal(format!("msgpack encode error: {e}")))?;
+    Ok(out.into_boxed_slice())
 }
 
 pub fn msgpack_bytes_to_json(bytes: &[u8]) -> serde_json::Value {

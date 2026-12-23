@@ -84,6 +84,30 @@ pub(super) fn handle_relay_unsubscribe(
     let _ = fw.send_payload(&json_ok(req_id).into_msgpack());
 }
 
+fn encode_relay_msg(ns: &str, nid: &str, e: &xqueue_core::relay::RelayInboxEntry, bl: usize, dr: u64, lag: bool) -> Vec<u8> {
+    use xqueue_core::codec::{write_js_safe_i64, write_js_safe_u64};
+    let mut w = Vec::with_capacity(160 + e.topic.len() + e.data.len());
+    let _ = rmp::encode::write_map_len(&mut w, 9);
+    let _ = rmp::encode::write_str(&mut w, "type"); let _ = rmp::encode::write_str(&mut w, "relayMessage");
+    let _ = rmp::encode::write_str(&mut w, "namespace"); let _ = rmp::encode::write_str(&mut w, ns);
+    let _ = rmp::encode::write_str(&mut w, "nodeId"); let _ = rmp::encode::write_str(&mut w, nid);
+    let _ = rmp::encode::write_str(&mut w, "seq"); let _ = write_js_safe_u64(&mut w, e.seq);
+    let _ = rmp::encode::write_str(&mut w, "endpointIds");
+    let _ = rmp::encode::write_array_len(&mut w, e.endpoint_ids.len() as u32);
+    for ep in &e.endpoint_ids { let _ = rmp::encode::write_str(&mut w, ep); }
+    let _ = rmp::encode::write_str(&mut w, "message");
+    let _ = rmp::encode::write_map_len(&mut w, 5);
+    let _ = rmp::encode::write_str(&mut w, "topic"); let _ = rmp::encode::write_str(&mut w, &e.topic);
+    let _ = rmp::encode::write_str(&mut w, "data"); let _ = rmp::encode::write_str(&mut w, &e.data);
+    let _ = rmp::encode::write_str(&mut w, "mid"); let _ = rmp::encode::write_str(&mut w, &e.mid);
+    let _ = rmp::encode::write_str(&mut w, "ts"); let _ = write_js_safe_i64(&mut w, e.ts);
+    let _ = rmp::encode::write_str(&mut w, "retained"); let _ = rmp::encode::write_bool(&mut w, false);
+    let _ = rmp::encode::write_str(&mut w, "backlog"); let _ = write_js_safe_u64(&mut w, bl as u64);
+    let _ = rmp::encode::write_str(&mut w, "dropped"); let _ = write_js_safe_u64(&mut w, dr);
+    let _ = rmp::encode::write_str(&mut w, "lagging"); let _ = rmp::encode::write_bool(&mut w, lag);
+    w
+}
+
 pub(super) async fn handle_relay_subscribe(
     entries: &[(Value, Value)],
     req_id: Option<&str>,
@@ -183,24 +207,7 @@ pub(super) async fn handle_relay_subscribe(
         if e.seq > last_seq {
             last_seq = e.seq;
             relay.touch_activity(conn_id);
-            let frame = serde_json::json!({
-                "type": "relayMessage",
-                "namespace": ns,
-                "nodeId": nid,
-                "seq": e.seq,
-                "endpointIds": e.endpoint_ids,
-                "message": {
-                    "topic": e.topic,
-                    "data": e.data,
-                    "mid": e.mid,
-                    "ts": e.ts,
-                    "retained": false,
-                },
-                "backlog": backlog,
-                "dropped": 0,
-                "lagging": lagging,
-            });
-            if !fw.send_json(&frame) {
+            if !fw.send_payload(&encode_relay_msg(ns, nid, &e, backlog, 0, lagging)) {
                 relay.unregister_connection(Some(ns), Some(nid), conn_id);
                 return;
             }
@@ -209,65 +216,52 @@ pub(super) async fn handle_relay_subscribe(
     if lagging {
         relay.touch_activity(conn_id);
         let _ = fw.send_json(&serde_json::json!({
-            "type": "relayLag",
-            "namespace": ns,
-            "nodeId": nid,
-            "backlog": backlog,
-            "dropped": 0,
-            "threshold": threshold,
+            "type": "relayLag", "namespace": ns, "nodeId": nid,
+            "backlog": backlog, "dropped": 0, "threshold": threshold,
         }));
     }
 
-    // 3) Spawn live relay inbox forwarder
+    // 3) Spawn live relay inbox forwarder with lossless inbox catch-up on broadcast lag
     let ns_owned = ns.to_string();
     let nid_owned = nid.to_string();
+    let backend_c = Arc::clone(backend);
     let fw_c = fw.clone();
     let task = tokio::spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
-                    if ev.entry.seq <= last_seq {
-                        continue;
-                    }
+                    if ev.entry.seq <= last_seq { continue; }
                     last_seq = ev.entry.seq;
                     relay.touch_activity(conn_id);
                     let is_lag = ev.backlog >= threshold || ev.dropped > 0;
-                    let frame = serde_json::json!({
-                        "type": "relayMessage",
-                        "namespace": ns_owned,
-                        "nodeId": nid_owned,
-                        "seq": ev.entry.seq,
-                        "endpointIds": ev.entry.endpoint_ids,
-                        "message": {
-                            "topic": ev.entry.topic,
-                            "data": ev.entry.data,
-                            "mid": ev.entry.mid,
-                            "ts": ev.entry.ts,
-                            "retained": false,
-                        },
-                        "backlog": ev.backlog,
-                        "dropped": ev.dropped,
-                        "lagging": is_lag,
-                    });
-                    if !fw_c.send_json(&frame) {
+                    if !fw_c.send_payload(&encode_relay_msg(&ns_owned, &nid_owned, &ev.entry, ev.backlog, ev.dropped, is_lag)) {
                         break;
                     }
                     if is_lag {
                         relay.touch_activity(conn_id);
                         let lag = serde_json::json!({
-                            "type": "relayLag",
-                            "namespace": ns_owned,
-                            "nodeId": nid_owned,
-                            "backlog": ev.backlog,
-                            "dropped": ev.dropped,
-                            "threshold": threshold,
+                            "type": "relayLag", "namespace": ns_owned, "nodeId": nid_owned,
+                            "backlog": ev.backlog, "dropped": ev.dropped, "threshold": threshold,
                         });
-                        if !fw_c.send_json(&lag) {
+                        if !fw_c.send_json(&lag) { break; }
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let Ok(missed) = backend_c.relay_read_inbox(&ns_owned, &nid_owned, last_seq, 0).await else { continue; };
+                    let bl = missed.len();
+                    let is_lag = bl >= threshold;
+                    let mut closed = false;
+                    for e in missed {
+                        if e.seq <= last_seq { continue; }
+                        last_seq = e.seq;
+                        relay.touch_activity(conn_id);
+                        if !fw_c.send_payload(&encode_relay_msg(&ns_owned, &nid_owned, &e, bl, 0, is_lag)) {
+                            closed = true;
                             break;
                         }
                     }
+                    if closed { break; }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }

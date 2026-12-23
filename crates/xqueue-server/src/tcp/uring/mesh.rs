@@ -109,8 +109,9 @@ impl CoreMesh {
         worker_id: usize,
         target: usize,
         active_conns: usize,
+        contended: bool,
     ) -> bool {
-        target != worker_id && active_conns > 4
+        target != worker_id && active_conns > 4 && contended
     }
 
     #[inline]
@@ -220,14 +221,13 @@ impl CoreMesh {
                     client_id: Some(client_id),
                     ..PullOptions::default()
                 };
-                match shared.backend.try_pull_batch_sync(&queue, count, opts.clone()) {
-                    Some(Ok(items)) => {
-                        let mut frame = Vec::with_capacity(64 + items.len() * 192);
-                        append_jobs_frame(&mut frame, &items, has_owner, req_id.as_deref());
-                        self.send_reply(my_id, from, slot, generation, frame);
-                    }
+                let mut frame = Vec::with_capacity(64 + count.min(64) * 224);
+                match shared.backend.try_pull_batch_encoded_sync(
+                    &queue, count, opts.clone(), has_owner, req_id.as_deref(), &mut frame,
+                ) {
+                    Some(Ok(())) => self.send_reply(my_id, from, slot, generation, frame),
                     Some(Err(e)) => {
-                        let mut frame = Vec::with_capacity(64);
+                        frame.clear();
                         append_err_frame(&mut frame, e, req_id.as_deref());
                         self.send_reply(my_id, from, slot, generation, frame);
                     }
@@ -280,11 +280,7 @@ impl CoreMesh {
     }
 
     fn send_reply(&self, from: usize, to: usize, slot: usize, generation: u32, frame: Vec<u8>) {
-        let msg = CoreMsg::ReplyFrame {
-            slot,
-            generation,
-            frame,
-        };
+        let msg = CoreMsg::ReplyFrame { slot, generation, frame };
         if let Err(returned) = self.try_send(from, to, msg) {
             self.overflow[to].lock().push_back(returned);
             self.has_overflow[to].store(true, Ordering::Release);

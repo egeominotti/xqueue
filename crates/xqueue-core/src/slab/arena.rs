@@ -130,6 +130,14 @@ impl JobSlab {
     }
 
     #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        let needed = additional.saturating_sub(self.free_list.len());
+        if needed > 0 {
+            self.slots.reserve(needed);
+        }
+    }
+
+    #[inline]
     pub fn insert(&mut self, record: JobRecord) -> SlotKey {
         self.live += 1;
         if let Some(idx) = self.free_list.pop() {

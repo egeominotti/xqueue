@@ -239,7 +239,8 @@ impl UringConn {
             inputs.push(item.input);
         }
         let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-        let (inputs, req_ids) = if mesh.should_route_remote(worker_id, target, active)
+        let contended = shared.backend.is_queue_shard_contended(&queue);
+        let (inputs, req_ids) = if mesh.should_route_remote(worker_id, target, active, contended)
             && self.in_flight < MAX_IN_FLIGHT_PER_CONN
         {
             match mesh.try_send(
@@ -269,12 +270,8 @@ impl UringConn {
             let inp = inputs.into_iter().next().unwrap();
             if let Some(res) = shared.backend.try_push_plain_sync(&queue, inp) {
                 match res {
-                    Ok(id) => {
-                        self.queue_ok_id_direct(&id, req_ids[0].as_deref());
-                    }
-                    Err(e) => {
-                        self.queue_payload(&error_reply(e, req_ids[0].as_deref()).into_msgpack());
-                    }
+                    Ok(id) => { self.queue_ok_id_direct(&id, req_ids[0].as_deref()); }
+                    Err(e) => { self.queue_payload(&error_reply(e, req_ids[0].as_deref()).into_msgpack()); }
                 }
             }
             return;

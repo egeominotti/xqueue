@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 xqueue-core.workspace = true
 async-trait.workspace = true
-chrono.workspace = true
 deadpool-postgres.workspace = true
 futures-util.workspace = true
 hex.workspace = true

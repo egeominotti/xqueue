@@ -43,6 +43,23 @@ pub fn shard_index(key: &str, count: usize) -> usize {
 /// Monotonic UUIDv7 state to guarantee strict lexicographic ordering even within the same ms.
 static LAST_UUID_TS_SEQ: AtomicU64 = AtomicU64::new(0);
 
+thread_local! {
+    /// Fast per-thread SplitMix64 PRNG seeded once from the OS CSPRNG (`rand::random()`)
+    /// for UUIDv7 62-bit random tail (RFC 9562 Section 5.7).
+    static UUID_RNG_STATE: std::cell::Cell<u64> = std::cell::Cell::new(rand::random());
+}
+
+#[inline]
+fn next_uuid_rand64() -> u64 {
+    UUID_RNG_STATE.with(|cell| {
+        let mut z = cell.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+        cell.set(z);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    })
+}
+
 /// Generate a strictly monotonic UUIDv7 as a 128-bit integer (zero heap allocation).
 pub fn generate_uuid_v7_u128() -> u128 {
     let now = (now_ms().max(0) as u64) & 0x0000_ffff_ffff_ffff;
@@ -67,7 +84,7 @@ pub fn generate_uuid_v7_u128() -> u128 {
         }
     };
 
-    let rand_tail: u64 = rand::random();
+    let rand_tail: u64 = next_uuid_rand64();
     let ver_seq: u16 = 0x7000 | (seq as u16 & 0x0fff);
     let variant_rand: u64 = (0b10u64 << 62) | (rand_tail & 0x3fff_ffff_ffff_ffff);
     ((ts as u128) << 80) | ((ver_seq as u128) << 64) | (variant_rand as u128)

@@ -13,6 +13,7 @@
 //!   Bearer auth, sliding-window per-IP rate limit with settlement bypass, TLS & Unix socket support.
 
 mod broadcast_snapshots;
+mod fast_push;
 mod handler;
 mod health;
 mod helpers;

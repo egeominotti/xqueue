@@ -1,26 +1,27 @@
 //! Zero-`to_job_view`, compact 64-byte `PlainJobInput` fast push & batch push paths
 //! for `ShardedMemoryEngine`.
 
+use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use std::time::Instant;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{
-    CompactJobId, EventType, JobEvent, JobLocation, JobRecord, MAX_BATCH_COMMAND_ITEMS,
-    PlainJobInput, generate_job_id_for_shard, now_ms,
+    CompactJobId, EventType, JobLocation, JobRecord, MAX_BATCH_COMMAND_ITEMS, PlainJobInput,
+    generate_job_id_for_shard, now_ms,
 };
 
 impl ShardedMemoryEngine {
     /// Fast single-job push from a pre-validated 64-byte `PlainJobInput`.
     /// Skips `customId`/`uniqueKey`/`dependsOn`/`groupMaxSize` checks and skips allocating a
-    /// full `Job` view in memory mode.
+    /// full `Job` view or heap `JobEvent` strings in memory mode.
     pub(crate) fn push_plain_sync(&self, queue: &str, input: PlainJobInput) -> XResult<CompactJobId> {
         let t0 = Instant::now();
         let now = now_ms();
         let sidx = self.queue_shard_idx(queue);
         let qid = self.interner.intern_queue(queue);
         let id = generate_job_id_for_shard(sidx);
-        let jname = input.name.clone();
         let rec = JobRecord::from_plain(id.clone(), qid, input, now, &self.interner);
+        let name_id = rec.name;
         let is_ready = rec.run_at <= now;
 
         {
@@ -37,14 +38,17 @@ impl ShardedMemoryEngine {
         }
 
         self.throughput.inc_push(1);
-        self.emit_rich_event(JobEvent {
-            event_type: EventType::Pushed.as_str().to_string(),
-            queue: queue.to_string(),
-            job_id: id.to_string_owned(),
-            timestamp: now,
-            name: Some(jname),
-            ..Default::default()
-        });
+        self.emit_compact_one(
+            queue,
+            CompactEvent {
+                event_type: EventType::Pushed,
+                timestamp: now,
+                seq: 0,
+                job_id: id.clone(),
+                name_id: Some(name_id),
+                group_sym: None,
+            },
+        );
         if is_ready {
             self.waiters.notify(queue, 1);
         }
@@ -54,7 +58,7 @@ impl ShardedMemoryEngine {
     }
 
     /// Fast batch push from pre-validated 64-byte `PlainJobInput`s under a single shard lock
-    /// and a single event-ring shard lock.
+    /// and a single zero-String event-ring batch write.
     pub(crate) fn push_plain_batch_sync(
         &self,
         queue: &str,
@@ -78,24 +82,20 @@ impl ShardedMemoryEngine {
         let mut ids = Vec::with_capacity(inputs.len());
         let mut records = Vec::with_capacity(inputs.len());
         let mut events = Vec::with_capacity(inputs.len());
-        let mut persisted_views = if is_persistent {
-            Some(Vec::with_capacity(inputs.len()))
-        } else {
-            None
-        };
+        let mut persisted_views = is_persistent.then(|| Vec::with_capacity(inputs.len()));
 
         for inp in inputs {
             let id = generate_job_id_for_shard(sidx);
-            ids.push(id.clone());
-            events.push(JobEvent {
-                event_type: EventType::Pushed.as_str().to_string(),
-                queue: queue.to_string(),
-                job_id: id.to_string_owned(),
+            let rec = JobRecord::from_plain(id.clone(), qid, inp, now, &self.interner);
+            events.push(CompactEvent {
+                event_type: EventType::Pushed,
                 timestamp: now,
-                name: Some(inp.name.clone()),
-                ..Default::default()
+                seq: 0,
+                job_id: id.clone(),
+                name_id: Some(rec.name),
+                group_sym: None,
             });
-            let rec = JobRecord::from_plain(id, qid, inp, now, &self.interner);
+            ids.push(id);
             if let Some(ref mut pv) = persisted_views {
                 pv.push(rec.to_job_view(&self.interner));
             }
@@ -111,6 +111,7 @@ impl ShardedMemoryEngine {
         {
             let mut shard = self.shards[sidx].write();
             let q = shard.get_or_create(queue, qid);
+            q.slab.reserve(records.len());
             for rec in records {
                 let id = rec.id.clone();
                 let ready = rec.run_at <= now;
@@ -124,7 +125,7 @@ impl ShardedMemoryEngine {
             }
         }
 
-        self.emit_batch_rich_events(queue, events);
+        self.emit_compact_batch(queue, events);
         self.throughput.inc_push(pushed_count);
         if notify_count > 0 {
             self.waiters.notify(queue, notify_count);

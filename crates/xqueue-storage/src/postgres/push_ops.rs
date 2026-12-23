@@ -3,6 +3,7 @@
 
 use super::PostgresEngine;
 use super::codec::{build_job_from_input, decode_pg_job, encode_pg_job};
+use super::push_batch_fast::is_plain_pg_batch;
 use ahash::AHashSet;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, Job, JobInput, JobState, generate_job_id, now_ms};
@@ -194,6 +195,10 @@ impl PostgresEngine {
             batch_ids.insert(id.clone());
             let gm = inp.group_max_size;
             prepared.push((id, gm, inp));
+        }
+
+        if is_plain_pg_batch(&prepared) {
+            return self.push_batch_unnest(queue, prepared, now).await;
         }
 
         let mut client = self.get_conn().await?;

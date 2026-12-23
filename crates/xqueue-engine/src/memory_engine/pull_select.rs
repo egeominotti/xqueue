@@ -7,7 +7,7 @@ use crate::shard::QueueData;
 use xqueue_core::group::GroupDequeueOutcome;
 use xqueue_core::heap::{HeapSlotField, cmp_ready_ungrouped};
 use xqueue_core::{
-    GroupSym, JobRecord, JobState, JobTimelineEntry, PullOptions, SlotKey, TagId,
+    GroupSym, JobRecord, JobState, JobTimelineEntry, PullOptions, QueueId, SlotKey, TagId,
 };
 
 impl ShardedMemoryEngine {
@@ -20,6 +20,22 @@ impl ShardedMemoryEngine {
         required_tags: &[TagId],
         now: i64,
     ) -> (Vec<ClaimedCandidate>, Option<i64>) {
+        self.try_claim_batch_with(queue, count, opts, required_tags, now, |sidx, qid, claimed| {
+            self.publish_claimed_under_shard_lock(queue, sidx, qid, opts, now, claimed)
+        })
+    }
+
+    /// Run candidate selection under `shards[sidx].write()` and invoke `publish` BEFORE releasing
+    /// the shard write lock (obeying `shards -> processing_shards` lock order).
+    pub(crate) fn try_claim_batch_with<R>(
+        &self,
+        queue: &str,
+        count: usize,
+        opts: &PullOptions,
+        required_tags: &[TagId],
+        now: i64,
+        publish: impl FnOnce(usize, QueueId, Vec<(JobRecord, Option<GroupSym>)>) -> R,
+    ) -> (R, Option<i64>) {
         let sidx = self.queue_shard_idx(queue);
         let qid = self.interner.intern_queue(queue);
 
@@ -32,44 +48,36 @@ impl ShardedMemoryEngine {
         let mut claimed_records: Vec<(JobRecord, Option<GroupSym>)> = Vec::with_capacity(count);
         let mut expired_records: Vec<JobRecord> = Vec::new();
         let mut next_wake: Option<i64>;
-        let out: Vec<ClaimedCandidate>;
+        let out: R;
 
         {
             let mut shard = self.shards[sidx].write();
             let Some(q) = shard.queues.get_mut(queue) else {
-                return (Vec::new(), None);
+                return (publish(sidx, qid, Vec::new()), None);
             };
             if q.paused {
-                return (Vec::new(), None);
+                return (publish(sidx, qid, Vec::new()), None);
             }
             q.promote_due(now);
             q.expire_rate_limit_if_needed(now);
             next_wake = q.earliest_delayed_at();
 
             // `minWaiting` entry gate (counts ready non-expired jobs matching `tags`)
-            if opts.min_waiting > 0 {
-                let matching_ready = q.count_ready_matching(now, required_tags);
-                if matching_ready < opts.min_waiting {
-                    return (Vec::new(), next_wake);
-                }
+            if opts.min_waiting > 0 && q.count_ready_matching(now, required_tags) < opts.min_waiting {
+                return (publish(sidx, qid, Vec::new()), next_wake);
             }
 
             let explicit_affinity_str = opts.group.as_ref().and_then(|g| g.affinity.as_deref());
             let explicit_affinity: Option<GroupSym> = explicit_affinity_str
                 .and_then(|a| self.interner.lookup(a).map(GroupSym));
             if explicit_affinity_str.is_some() && explicit_affinity.is_none() {
-                // Caller explicitly pinned to a group that has no interned jobs yet
-                return (Vec::new(), next_wake);
+                return (publish(sidx, qid, Vec::new()), next_wake);
             }
             let explicit_ungrouped = opts
                 .group
                 .as_ref()
                 .is_some_and(|g| g.affinity_ungrouped && g.affinity.is_none());
-            let has_group_batch = opts
-                .group
-                .as_ref()
-                .and_then(|g| g.batch.as_ref())
-                .is_some();
+            let has_group_batch = opts.group.as_ref().and_then(|g| g.batch.as_ref()).is_some();
             let mut batch_affinity: Option<Option<GroupSym>> = if explicit_ungrouped {
                 Some(None)
             } else {
@@ -89,31 +97,15 @@ impl ShardedMemoryEngine {
                 let mut claimed_slot: Option<(SlotKey, Option<GroupSym>)> = if allow_ungrouped
                     && !q.ready_heap.is_empty()
                 {
-                    try_claim_ungrouped_slot(
-                        q,
-                        opts.min_wait_ms,
-                        required_tags,
-                        now,
-                        &mut next_wake,
-                        &mut expired_records,
-                    )
+                    try_claim_ungrouped_slot(q, opts.min_wait_ms, required_tags, now, &mut next_wake, &mut expired_records)
                 } else {
                     None
                 };
 
                 // Step B: If no ungrouped job claimed, try grouped lanes (unless batch locked to ungrouped!)
-                if claimed_slot.is_none()
-                    && !matches!(batch_affinity, Some(None))
-                    && !q.groups.is_empty()
-                {
+                if claimed_slot.is_none() && !matches!(batch_affinity, Some(None)) && !q.groups.is_empty() {
                     claimed_slot = try_claim_grouped_slot(
-                        q,
-                        opts,
-                        required_tags,
-                        batch_affinity.flatten(),
-                        now,
-                        &mut next_wake,
-                        &mut expired_records,
+                        q, opts, required_tags, batch_affinity.flatten(), now, &mut next_wake, &mut expired_records,
                     );
                 }
 
@@ -156,9 +148,7 @@ impl ShardedMemoryEngine {
             }
 
             q.slab.compact_if_empty();
-            // Publish into processing_shards & job_index BEFORE dropping shard write lock
-            // (obeys shards -> processing_shards lock order; eliminates Queue->Processing Unknown window).
-            out = self.publish_claimed_under_shard_lock(queue, sidx, qid, opts, now, claimed_records);
+            out = publish(sidx, qid, claimed_records);
         }
 
         if !expired_records.is_empty() {

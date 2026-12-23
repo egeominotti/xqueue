@@ -49,6 +49,24 @@ pub trait CoreBackend: Send + Sync {
     ) -> Option<XResult<PulledBatch>> {
         None
     }
+    #[allow(clippy::too_many_arguments)]
+    fn try_pull_batch_encoded_sync(
+        &self,
+        _queue: &str,
+        _count: usize,
+        _opts: PullOptions,
+        _has_owner: bool,
+        _req_id: Option<&str>,
+        _out: &mut Vec<u8>,
+    ) -> Option<XResult<()>> {
+        None
+    }
+    fn is_queue_shard_contended(&self, _queue: &str) -> bool {
+        false
+    }
+    fn is_proc_shard_contended(&self, _id: &CompactJobId) -> bool {
+        false
+    }
     fn try_push_sync(&self, _queue: &str, _input: JobInput) -> Option<XResult<CompactJobId>> {
         None
     }

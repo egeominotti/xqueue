@@ -140,32 +140,35 @@ impl RelayManager {
     ) -> XResult<RelayPublishResult> {
         let now = now_ms();
         let cap = max_size.unwrap_or(DEFAULT_RELAY_MAX_MESSAGE_SIZE);
-        let (result, events) = self
-            .store
-            .write()
-            .publish(namespace, topic, data.clone(), retain_ms, cap, now)?;
+        // Hold `store.write()` through persistence + broadcast send (strict lock order:
+        // `store -> subscribers`) so concurrent publishers enqueue strictly monotonic `seq`
+        // order into live subscriber broadcast channels with zero out-of-order drops.
+        let mut store = self.store.write();
+        let (result, events) =
+            store.publish(namespace, topic, data.clone(), retain_ms, cap, now)?;
 
-        // Commit to storage BEFORE notifying live subscribers!
-        let retained_entry = if retain_ms > 0 {
-            Some(RelayRetainedEntry {
-                topic: topic.to_string(),
-                mid: result.mid.clone(),
-                ts: now,
-                expires_at: now.saturating_add(retain_ms),
-                data,
-            })
-        } else {
-            None
-        };
-        let persisted_deliveries: Vec<(String, RelayInboxEntry, u64, usize)> = events
-            .iter()
-            .map(|e| (e.node_id.clone(), e.entry.clone(), e.dropped, e.backlog))
-            .collect();
-        self.persistence.persist_relay_publish(
-            namespace.trim(),
-            retained_entry.as_ref(),
-            &persisted_deliveries,
-        )?;
+        if self.persistence.is_persistent() {
+            let retained_entry = if retain_ms > 0 {
+                Some(RelayRetainedEntry {
+                    topic: topic.to_string(),
+                    mid: result.mid.clone(),
+                    ts: now,
+                    expires_at: now.saturating_add(retain_ms),
+                    data,
+                })
+            } else {
+                None
+            };
+            let persisted_deliveries: Vec<(String, RelayInboxEntry, u64, usize)> = events
+                .iter()
+                .map(|e| (e.node_id.clone(), e.entry.clone(), e.dropped, e.backlog))
+                .collect();
+            self.persistence.persist_relay_publish(
+                namespace.trim(),
+                retained_entry.as_ref(),
+                &persisted_deliveries,
+            )?;
+        }
 
         let subs = self.subscribers.read();
         for ev in events {

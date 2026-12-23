@@ -1,6 +1,7 @@
 //! Shared internal helpers for `ShardedMemoryEngine`: shard routing, waiter wakeups,
 //! event/webhook emission, and cron `JobInput` construction.
 
+use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use std::sync::atomic::Ordering;
 use xqueue_core::{
@@ -16,6 +17,16 @@ impl ShardedMemoryEngine {
     #[inline]
     pub(crate) fn proc_shard_idx(&self, id: &CompactJobId) -> usize {
         id.shard_for(self.processing_shards.len())
+    }
+
+    #[inline]
+    pub(crate) fn is_queue_shard_contended_impl(&self, queue: &str) -> bool {
+        self.shards[self.queue_shard_idx(queue)].is_locked_exclusive()
+    }
+
+    #[inline]
+    pub(crate) fn is_proc_shard_contended_impl(&self, id: &CompactJobId) -> bool {
+        self.processing_shards[self.proc_shard_idx(id)].is_locked_exclusive()
     }
 
     pub(crate) fn is_draining(&self) -> bool {
@@ -58,6 +69,26 @@ impl ShardedMemoryEngine {
                 &jid_str,
                 data.unwrap_or_else(|| serde_json::json!({ "error": error, "progress": progress })),
             );
+        }
+    }
+
+    pub(crate) fn emit_compact_one(&self, queue: &str, ev: CompactEvent) {
+        if self.webhooks.is_empty() {
+            self.events.emit_compact_one(queue, ev);
+            return;
+        }
+        let full = ev.materialize(queue, Some(&self.interner));
+        self.emit_rich_event(full);
+    }
+
+    pub(crate) fn emit_compact_batch(&self, queue: &str, events: Vec<CompactEvent>) {
+        if self.webhooks.is_empty() {
+            self.events.emit_compact_batch(queue, events);
+            return;
+        }
+        for ev in events {
+            let full = ev.materialize(queue, Some(&self.interner));
+            self.emit_rich_event(full);
         }
     }
 

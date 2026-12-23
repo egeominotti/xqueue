@@ -32,6 +32,9 @@ impl CoreBackend for ShardedMemoryEngine {
     fn try_push_plain_sync(&self, queue: &str, input: PlainJobInput) -> Option<XResult<CompactJobId>> { Some(self.push_plain_sync(queue, input)) }
     fn try_push_plain_batch_sync(&self, queue: &str, inputs: Vec<PlainJobInput>) -> Option<XResult<Vec<CompactJobId>>> { Some(self.push_plain_batch_sync(queue, inputs)) }
     fn try_pull_batch_sync(&self, queue: &str, count: usize, opts: PullOptions) -> Option<XResult<crate::backend::core_port::PulledBatch>> { self.try_pull_batch_sync_impl(queue, count, opts) }
+    fn try_pull_batch_encoded_sync(&self, queue: &str, count: usize, opts: PullOptions, has_owner: bool, req_id: Option<&str>, out: &mut Vec<u8>) -> Option<XResult<()>> { self.try_pull_batch_encoded_sync_impl(queue, count, opts, has_owner, req_id, out) }
+    fn is_queue_shard_contended(&self, queue: &str) -> bool { self.is_queue_shard_contended_impl(queue) }
+    fn is_proc_shard_contended(&self, id: &CompactJobId) -> bool { self.is_proc_shard_contended_impl(id) }
     fn try_push_sync(&self, queue: &str, input: JobInput) -> Option<XResult<CompactJobId>> {
         if input.durable {
             return None;

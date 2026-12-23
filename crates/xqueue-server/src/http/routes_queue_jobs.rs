@@ -1,5 +1,6 @@
 //! Queue job push, pull, bulk push, batch pull, and job listing HTTP routes.
 
+use super::fast_push::try_fast_http_push;
 use super::helpers::{
     cmd_json_resp, err_resp, json_resp, parse_query_multi, pct_decode, read_json_body, run_cmd,
 };
@@ -37,6 +38,9 @@ pub(super) async fn handle_queue_jobs_route(
                     Ok(b) => b,
                     Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
                 };
+                if let Some(resp) = try_fast_http_push(state, &queue, &body, req_origin) {
+                    return resp;
+                }
                 // Fixed 19-field allowlist matching `http-routes/queueJobs.ts:44-72` (zero-clone moves)
                 let mut cmd = serde_json::Map::with_capacity(body.len() + 3);
                 cmd.insert("cmd".into(), serde_json::Value::String("PUSH".into()));
