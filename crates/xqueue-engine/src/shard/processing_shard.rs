@@ -2,15 +2,15 @@
 
 use ahash::AHashMap;
 use xqueue_core::dedup::{BoundedFifoSet, LruMap};
-use xqueue_core::{CompactJobId, GroupSym, JobLock, JobRecord};
+use xqueue_core::{CompactJobId, CompactStr, GroupSym, JobLock, JobRecord};
 
 /// An active in-flight job stored in a `ProcessingShard`.
 pub struct ActiveJobEntry {
     pub record: JobRecord,
-    pub queue_name: String,
+    pub queue_name: CompactStr,
     pub lock: Option<JobLock>,
     pub delivery_gen: u32,
-    pub client_id: Option<String>,
+    pub client_id: Option<CompactStr>,
     pub group_sym: Option<GroupSym>,
 }
 

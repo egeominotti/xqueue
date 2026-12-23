@@ -115,7 +115,7 @@ for W in "${WORKLOADS[@]}"; do
     XQUEUE_STORAGE_DRIVER="$DRIVER" \
     XQUEUE_DATA_PATH="$DB_PATH" \
     XQUEUE_PROF_ALLOC_FILE="$WDIR/alloc.json" \
-    "$BIN" 2>"$WDIR/server.log" &
+    "$BIN" >"$WDIR/server.log" 2>&1 &
   SPID=$!
 
   for _ in $(seq 1 50); do

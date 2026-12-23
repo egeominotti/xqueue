@@ -1,4 +1,5 @@
 pub use super::extras::JobExtras;
+use super::inline_buf::CompactBytes;
 use crate::id::{CompactJobId, GroupSym, NameId, QueueId, TagId};
 use crate::types::{JobState, JobTimelineEntry, KeepJobsPolicy, MAX_TIMELINE_ENTRIES};
 
@@ -39,11 +40,11 @@ impl JobFlags {
 /// Sentinel index meaning "not linked / not present in heap or temporal list".
 pub const UNLINKED: u32 = u32::MAX;
 
-/// Flat, cache-aligned hot job record (~120 bytes inline!).
+/// Flat, cache-aligned hot job record (~128 bytes inline, payload <= 22B zero-alloc!).
 #[derive(Debug, Clone)]
 pub struct JobRecord {
     pub id: CompactJobId,
-    pub data_msgpack: Box<[u8]>,
+    pub data_msgpack: CompactBytes,
     pub priority: f64,
     pub created_at: i64,
     pub run_at: i64,

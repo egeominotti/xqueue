@@ -70,7 +70,7 @@ impl ShardedMemoryEngine {
                 let _ = self.persistence.mark_released(id);
                 let _ = self.persistence.update_job_full(&view, JobState::Waiting);
                 if let Some(ref cid) = entry.client_id
-                    && let Some(set) = self.client_jobs.write().get_mut(cid)
+                    && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
                 {
                     set.remove(id);
                 }
@@ -229,7 +229,7 @@ impl ShardedMemoryEngine {
                 .reverse_deps
                 .entry(cid)
                 .or_default()
-                .insert((qname.clone(), id.clone()))
+                .insert((qname.as_str().to_string(), id.clone()))
             {
                 self.reverse_dep_edges
                     .fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -237,7 +237,7 @@ impl ShardedMemoryEngine {
         }
         let _ = self.persistence.mark_waiting_children(id, true);
         if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid)
+            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
         {
             set.remove(id);
         }

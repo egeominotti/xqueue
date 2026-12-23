@@ -37,8 +37,7 @@ pub struct HttpServerConfig {
     pub tls: Option<Arc<HotTlsAcceptor>>,
 }
 
-#[derive(Clone)]
-pub(super) struct HttpState {
+pub(super) struct HttpStateInner {
     pub(super) backend: Arc<dyn BrokerBackend>,
     pub(super) counters: Arc<ConnectionCounters>,
     pub(super) draining: Arc<AtomicBool>,
@@ -51,6 +50,18 @@ pub(super) struct HttpState {
     pub(super) trust_proxy_hops: usize,
     pub(super) started_at_ms: i64,
     pub(super) sse_hub: Arc<SseHub>,
+}
+
+/// Single-`Arc` wrapper reducing per-request state cloning from 12 atomic ops to 1.
+#[derive(Clone)]
+pub(super) struct HttpState(Arc<HttpStateInner>);
+
+impl std::ops::Deref for HttpState {
+    type Target = HttpStateInner;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 pub struct HttpServerHandle {
@@ -80,7 +91,7 @@ pub async fn start_http_server(
     let (stop_tx, mut stop_rx) = watch::channel(false);
     let sse_hub = SseHub::start(Arc::clone(&backend), stop_rx.clone());
 
-    let state = HttpState {
+    let state = HttpState(Arc::new(HttpStateInner {
         backend,
         counters,
         draining,
@@ -93,7 +104,7 @@ pub async fn start_http_server(
         trust_proxy_hops: cfg.trust_proxy_hops,
         started_at_ms: now_ms(),
         sse_hub,
-    };
+    }));
 
     // Route ALL paths (including /ws and /ws/queues/:queue) through http_master_handler
     // so OPTIONS preflight, CORS/Origin/Sec-Fetch-Site, rate limiting, and auth always run first.

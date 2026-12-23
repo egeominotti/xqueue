@@ -8,6 +8,7 @@
 //! - Atomic single-tx `PUSHF` DAGs, `ACK`/`ACKB`/`FAIL`, `Relay` (`xqueue_relay_*`),
 //!   `DashboardOverview.cluster` multi-broker metadata, and `LISTEN/NOTIFY` cross-broker wakeup.
 
+mod ack_batch_fast;
 mod ack_ops;
 mod codec;
 pub mod config;

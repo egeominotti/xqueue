@@ -29,7 +29,7 @@ impl ShardedMemoryEngine {
                     return Err(XQueueError::lock_mismatch("Invalid lock token"));
                 }
                 let e = pshard.active.remove(id).unwrap();
-                (e.record, e.queue_name, e.client_id, e.group_sym)
+                (e.record, e.queue_name.into_string(), e.client_id, e.group_sym)
             }
             JobLocationKind::Queue
             | JobLocationKind::WaitingDeps
@@ -71,11 +71,11 @@ impl ShardedMemoryEngine {
         self.persistence
             .commit_failed_job(id, &qname, Some(&dlq_entry), None)?;
         if let Some(ref cid) = client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid)
+            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
         {
             set.remove(id);
         }
-        {
+        let evicted_dlq = {
             let mut shard = self.shards[sidx].write();
             let q = shard.get_or_create(&qname, qid);
             q.concurrency.release(id);
@@ -86,7 +86,11 @@ impl ShardedMemoryEngine {
             if let Some(uk) = view.unique_key.as_deref() {
                 q.unique_keys.release_if_owner(uk, id);
             }
-            q.dlq.push(dlq_entry);
+            q.dlq.push(dlq_entry)
+        };
+        if let Some(ev_id) = evicted_dlq {
+            self.job_index.remove_if_kind(&ev_id, JobLocationKind::Dlq);
+            let _ = self.persistence.delete_dlq_entry(&qname, &ev_id);
         }
         self.job_index
             .insert(id.clone(), JobLocation::dlq(sidx, qid));
@@ -169,6 +173,7 @@ impl ShardedMemoryEngine {
         if let Some(mut entry) = self.wait_job_notifiers.get_mut(id) {
             entry.retain(|n| !Arc::ptr_eq(n, notify));
         }
+        self.wait_job_notifiers.remove_if(id, |_, v| v.is_empty());
     }
 
     pub(crate) fn remove_child_dependency_impl(&self, id: &CompactJobId) -> XResult<bool> {

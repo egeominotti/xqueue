@@ -16,7 +16,7 @@ impl PostgresEngine {
         let eng_hb = Arc::clone(&eng);
         let mut rx_hb = rx_stop.clone();
         tokio::spawn(async move {
-            let sweep_ms = (eng_hb.config.lease_duration_ms / 2).clamp(500, 15_000) as u64;
+            let sweep_ms = (eng_hb.config.lease_duration_ms / 2).clamp(250, 1_000) as u64;
             let mut interval = tokio::time::interval(Duration::from_millis(sweep_ms));
             loop {
                 tokio::select! {
@@ -204,26 +204,38 @@ impl PostgresEngine {
             )
             .await;
 
-        let _ = client
-            .execute(
+        if let Ok(reclaimed) = client
+            .query(
                 "WITH expired AS (
                     SELECT id, queue, attempts, max_attempts FROM xqueue_jobs
                     WHERE namespace = $1 AND state = 'active'
                       AND lease_until <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
                     FOR UPDATE SKIP LOCKED LIMIT 100
+                 ), updated AS (
+                    UPDATE xqueue_jobs j
+                    SET state = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'failed' ELSE 'waiting' END,
+                        attempts = j.attempts + 1, started_at = NULL,
+                        lease_owner = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,
+                        lease_token = NULL, lease_until = NULL, lease_duration_ms = NULL,
+                        error = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'Lease expired' ELSE j.error END,
+                        failure_reason = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'stalled' ELSE j.failure_reason END
+                    FROM expired e
+                    WHERE j.namespace = $1 AND j.id = e.id
+                    RETURNING j.queue, j.state
                  )
-                 UPDATE xqueue_jobs j
-                 SET state = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'failed' ELSE 'waiting' END,
-                     attempts = j.attempts + 1, started_at = NULL,
-                     lease_owner = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,
-                     lease_token = NULL, lease_until = NULL, lease_duration_ms = NULL,
-                     error = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'Lease expired' ELSE j.error END,
-                     failure_reason = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'stalled' ELSE j.failure_reason END
-                 FROM expired e
-                 WHERE j.namespace = $1 AND j.id = e.id",
+                 SELECT DISTINCT queue FROM updated WHERE state = 'waiting'",
                 &[&self.config.namespace],
             )
-            .await;
+            .await
+        {
+            for row in reclaimed {
+                let q: String = row.get(0);
+                self.waiters.notify(&q, 8);
+                let _ = client
+                    .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&q])
+                    .await;
+            }
+        }
 
         let mut h = self.health.lock();
         if h.error.is_some() {

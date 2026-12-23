@@ -3,8 +3,7 @@
 use crate::memory_engine::ShardedMemoryEngine;
 use ahash::AHashSet;
 use xqueue_core::{
-    CompactJobId, DEFAULT_KEEP_JOBS_LIMIT, Job, JobInput, JobLocation, JobLocationKind,
-    KeepJobsPolicy,
+    CompactJobId, DEFAULT_KEEP_JOBS_LIMIT, Job, JobInput, JobLocationKind, KeepJobsPolicy,
 };
 
 impl ShardedMemoryEngine {
@@ -130,14 +129,15 @@ impl ShardedMemoryEngine {
             return;
         };
 
+        let qid = self.interner.intern_queue(queue);
         let mut completed_in_queue: Vec<(CompactJobId, i64)> = {
             let snaps = self.completed_job_snapshots.read();
             snaps
                 .keys()
                 .filter_map(|id| {
-                    let j = snaps.peek(id)?;
-                    if j.queue == queue && !self.has_live_dependency_consumers(id) {
-                        Some((id.clone(), j.completed_at.unwrap_or(j.created_at)))
+                    let rec = snaps.peek(id)?;
+                    if rec.queue == qid && !self.has_live_dependency_consumers(id) {
+                        Some((id.clone(), rec.completed_at().unwrap_or(rec.created_at)))
                     } else {
                         None
                     }
@@ -205,7 +205,7 @@ impl ShardedMemoryEngine {
         q: &mut crate::shard::QueueData,
         policy: &KeepJobsPolicy,
         now: i64,
-        job_index: &dashmap::DashMap<CompactJobId, JobLocation, ahash::RandomState>,
+        job_index: &crate::shard::ShardedJobIndex,
     ) -> Vec<CompactJobId> {
         let Some((max_count, max_age_ms, age_limit)) = Self::parse_prune_params(policy) else {
             return Vec::new();
@@ -245,5 +245,33 @@ impl ShardedMemoryEngine {
             job_index.remove(id);
         }
         to_remove
+    }
+
+    /// Clean up `job_index` and auxiliary flow maps for completed IDs evicted from
+    /// `completed_jobs`. Must run after releasing `completed_jobs` to preserve lock order.
+    pub(crate) fn evict_completed_metadata(&self, evicted: &[CompactJobId]) {
+        if evicted.is_empty() {
+            return;
+        }
+        self.job_index
+            .remove_batch_if_kind(evicted, JobLocationKind::Completed);
+        if !self.parent_children_map.read().is_empty() {
+            let mut map = self.parent_children_map.write();
+            for id in evicted {
+                map.remove(id);
+            }
+        }
+        if !self.failed_children_values.read().is_empty() {
+            let mut map = self.failed_children_values.write();
+            for id in evicted {
+                map.remove(id);
+            }
+        }
+        if !self.ignored_children_failures.read().is_empty() {
+            let mut map = self.ignored_children_failures.write();
+            for id in evicted {
+                map.remove(id);
+            }
+        }
     }
 }

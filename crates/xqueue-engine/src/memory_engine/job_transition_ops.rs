@@ -143,7 +143,7 @@ impl ShardedMemoryEngine {
                 let view = rec.to_job_view(&self.interner);
                 self.persistence.update_job_full(&view, JobState::Delayed)?;
                 if let Some(ref cid) = entry.client_id
-                    && let Some(set) = self.client_jobs.write().get_mut(cid)
+                    && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
                 {
                     set.remove(id);
                 }
@@ -163,7 +163,7 @@ impl ShardedMemoryEngine {
                     .insert(id.clone(), JobLocation::queue(sidx, qid, slot));
                 self.emit_rich_event(JobEvent {
                     event_type: EventType::Delayed.as_str().to_string(),
-                    queue: qname.clone(),
+                    queue: qname.to_string(),
                     job_id: id.to_string_owned(),
                     timestamp: now,
                     group_id: view.group_id,
@@ -229,7 +229,7 @@ impl ShardedMemoryEngine {
 
 pub(crate) fn apply_fields_to_record(rec: &mut JobRecord, f: FieldsToUpdate) {
     if let Some(d) = f.data_msgpack {
-        rec.data_msgpack = d;
+        rec.data_msgpack = d.into();
     }
     if let Some(p) = f.progress {
         rec.progress = p;

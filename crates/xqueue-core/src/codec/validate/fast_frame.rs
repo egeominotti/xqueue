@@ -7,10 +7,11 @@
 
 use super::fast_readers::{
     MAX_FAST_DATA_BYTES, read_compact_id_array, read_map_len, read_nil_or_ext0, read_number_f64,
-    read_opt_str_array, read_plain_job_array, read_str, validate_plain_fields,
+    read_opt_str_array, read_plain_job_array, read_str, read_str_bytes, validate_plain_fields,
 };
 use super::scanner::scan_msgpack_value_flags;
 use crate::id::CompactJobId;
+use crate::slab::{CompactBytes, CompactStr};
 use crate::types::{MAX_MSGPACK_DEPTH, MAX_PULLB_COUNT, PlainJobInput};
 use crate::validation::{clamp_duration_ms, validate_queue_name};
 
@@ -82,44 +83,51 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
     let mut max_attempts = 3u32;
     let mut timeout: Option<i64> = None;
     let mut lifo = false;
+    let mut durable = false;
     let mut weight = 1u64;
 
     for _ in 0..pairs {
-        let Some(key) = read_str(buf, &mut pos) else {
+        let Some(key) = read_str_bytes(buf, &mut pos) else {
             return FastFrame::Fallback;
         };
-        if matches!(key, "result" | "results" | "removeOnCompletes" | "removeOnComplete") {
+        if matches!(key, b"result" | b"results" | b"removeOnCompletes" | b"removeOnComplete") {
             return FastFrame::Fallback;
         }
         if read_nil_or_ext0(buf, &mut pos) {
-            if key == "data" {
+            if key == b"data" {
                 data_slice = Some(&[0xc0]);
             }
             continue;
         }
         match key {
-            "cmd" => {
-                let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                if !matches!(s, "PUSH" | "PUSHB" | "PULLB" | "ACK" | "ACKB" | "Ping" | "GetState") {
-                    return FastFrame::Fallback;
-                }
-                cmd = Some(s);
+            b"cmd" => {
+                let Some(s) = read_str_bytes(buf, &mut pos) else { return FastFrame::Fallback };
+                cmd = Some(match s {
+                    b"PUSH" => "PUSH",
+                    b"PUSHB" => "PUSHB",
+                    b"PULLB" => "PULLB",
+                    b"ACK" => "ACK",
+                    b"ACKB" => "ACKB",
+                    b"Ping" => "Ping",
+                    b"GetState" => "GetState",
+                    _ => return FastFrame::Fallback,
+                });
             }
-            "reqId" => {
+            b"reqId" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
                 if s.len() <= MAX_REQ_ID_LEN {
                     req_id = Some(s);
                 }
             }
-            "queue" => {
+            b"queue" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
                 queue = Some(s);
             }
-            "name" => {
+            b"name" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
                 job_name = Some(s);
             }
-            "data" => {
+            b"data" => {
                 let start = pos;
                 let Ok((end, needs_norm)) =
                     scan_msgpack_value_flags(buf, start, MAX_MSGPACK_DEPTH - 1)
@@ -132,75 +140,76 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
                 data_slice = Some(&buf[start..end]);
                 pos = end;
             }
-            "jobs" => {
+            b"jobs" => {
                 let Some(v) = read_plain_job_array(buf, &mut pos) else { return FastFrame::Fallback };
                 jobs_batch = Some(v);
             }
-            "ids" => {
+            b"ids" => {
                 let Some(v) = read_compact_id_array(buf, &mut pos) else { return FastFrame::Fallback };
                 ids_batch = Some(v);
             }
-            "tokens" => {
+            b"tokens" => {
                 let Some(v) = read_opt_str_array(buf, &mut pos) else { return FastFrame::Fallback };
                 tokens_batch = Some(v);
             }
-            "id" => {
+            b"id" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
                 id = Some(s);
             }
-            "token" => {
+            b"token" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
                 token = Some(s);
             }
-            "owner" => {
+            b"owner" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
                 owner = Some(s);
             }
-            "lockTtl" => {
+            b"lockTtl" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 if !v.is_finite() || v <= 0.0 || v > i64::MAX as f64 {
                     return FastFrame::Fallback;
                 }
                 lock_ttl_ms = Some(v.trunc() as i64);
             }
-            "count" => {
+            b"count" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 if !v.is_finite() || v.fract() != 0.0 || v < 1.0 || v > MAX_PULLB_COUNT as f64 {
                     return FastFrame::Fallback;
                 }
                 count = Some(v as usize);
             }
-            "priority" => {
+            b"priority" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 priority = v;
             }
-            "delay" => {
+            b"delay" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 let Ok(d) = clamp_duration_ms(v) else { return FastFrame::Fallback };
                 delay = d;
             }
-            "maxAttempts" | "attempts" => {
+            b"maxAttempts" | b"attempts" => {
                 let Some(a) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 if !a.is_finite() {
                     return FastFrame::Fallback;
                 }
                 max_attempts = a.ceil().clamp(1.0, i32::MAX as f64) as u32;
             }
-            "timeout" => {
+            b"timeout" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 let Ok(t) = clamp_duration_ms(v) else { return FastFrame::Fallback };
                 timeout = Some(t);
             }
-            "lifo" => {
+            b"lifo" => {
                 let Some(&tag) = buf.get(pos) else { return FastFrame::Fallback };
                 pos += 1;
-                lifo = match tag {
-                    0xc2 => false,
-                    0xc3 => true,
-                    _ => return FastFrame::Fallback,
-                };
+                lifo = match tag { 0xc2 => false, 0xc3 => true, _ => return FastFrame::Fallback };
             }
-            "weight" => {
+            b"durable" => {
+                let Some(&tag) = buf.get(pos) else { return FastFrame::Fallback };
+                pos += 1;
+                durable = match tag { 0xc2 => false, 0xc3 => true, _ => return FastFrame::Fallback };
+            }
+            b"weight" => {
                 let Some(w) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 if !w.is_finite() || w.fract() != 0.0 || w <= 0.0 || w > 9_007_199_254_740_991.0 {
                     return FastFrame::Fallback;
@@ -235,15 +244,14 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
                 queue: q,
                 req_id,
                 input: PlainJobInput {
-                    name: name.to_string(),
-                    data_msgpack: data_slice
-                        .map(|s| s.to_vec().into_boxed_slice())
-                        .unwrap_or_else(|| vec![0xc0].into_boxed_slice()),
+                    name: CompactStr::from_str_slice(name),
+                    data_msgpack: data_slice.map(CompactBytes::from_slice).unwrap_or_else(CompactBytes::nil),
                     priority,
                     delay,
                     max_attempts,
                     timeout,
                     lifo,
+                    durable,
                     weight,
                 },
             }

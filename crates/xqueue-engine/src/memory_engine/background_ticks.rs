@@ -127,7 +127,7 @@ impl ShardedMemoryEngine {
                 {
                     reclaim_ids.push((
                         id.clone(),
-                        entry.queue_name.clone(),
+                        entry.queue_name.clone().into_string(),
                         Some(lock.token.clone()),
                         false,
                     ));
@@ -143,7 +143,7 @@ impl ShardedMemoryEngine {
                 let started = entry.record.started_at().unwrap_or(entry.record.created_at);
                 candidates_to_check.push((
                     id.clone(),
-                    entry.queue_name.clone(),
+                    entry.queue_name.clone().into_string(),
                     started,
                     last_hb,
                     entry.record.extras.as_deref().and_then(|e| e.stall_timeout),

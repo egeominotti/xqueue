@@ -7,9 +7,11 @@
 mod arena;
 mod build;
 mod extras;
+mod inline_buf;
 mod materialize;
 mod record;
 
 pub use arena::{JobLocation, JobLocationKind, JobSlab};
 pub use extras::JobExtras;
+pub use inline_buf::{CompactBytes, CompactStr};
 pub use record::{JobFlags, JobRecord, UNLINKED};

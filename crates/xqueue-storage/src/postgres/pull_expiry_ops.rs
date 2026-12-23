@@ -36,34 +36,90 @@ pub(crate) struct QueueClaimState {
     pub(crate) now: i64,
 }
 
+pub(crate) const BROKER_KEY_SHARE_SQL: &str =
+    "SELECT 1 FROM xqueue_brokers WHERE namespace = $1 AND broker_id = $2 FOR KEY SHARE";
+
+pub(crate) const QUEUE_STATE_SELECT_SQL: &str = "\
+SELECT paused, rate_limit, rate_count, rate_duration_ms, rate_window_started_at, \
+       concurrency_limit, concurrency_expires_at, group_sequence, \
+       floor(extract(epoch from clock_timestamp()) * 1000)::bigint \
+FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2 FOR UPDATE";
+
+pub(crate) const BATCH_CLAIM_UPDATE_SQL: &str = "\
+UPDATE xqueue_jobs AS j \
+SET state = 'active', payload = u.payload, started_at = $2, last_heartbeat = $2, \
+    lease_owner = $3, lease_broker_id = $4, lease_broker_session_id = $5, \
+    lease_token = u.token, lease_until = u.lease_until, \
+    lease_duration_ms = $6, lease_renewals = 0, version = j.version + 1 \
+FROM UNNEST($7::text[], $8::bytea[], $9::text[], $10::bigint[]) \
+  AS u(id, payload, token, lease_until) \
+WHERE j.namespace = $1 AND j.id = u.id";
+
+pub(crate) struct PullPreparedStmts {
+    pub(crate) broker: tokio_postgres::Statement,
+    pub(crate) qstate: tokio_postgres::Statement,
+    pub(crate) ungrouped: tokio_postgres::Statement,
+    pub(crate) claim_upd: tokio_postgres::Statement,
+}
+
+impl PostgresEngine {
+    pub(crate) async fn prepare_pull_stmts(
+        client: &deadpool_postgres::Object,
+    ) -> XResult<PullPreparedStmts> {
+        let map_e = |e: tokio_postgres::Error| XQueueError::Storage(e.to_string());
+        Ok(PullPreparedStmts {
+            broker: client.prepare_cached(BROKER_KEY_SHARE_SQL).await.map_err(map_e)?,
+            qstate: client.prepare_cached(QUEUE_STATE_SELECT_SQL).await.map_err(map_e)?,
+            ungrouped: client
+                .prepare_cached(super::pull_group_ops::UNGROUPED_CANDIDATES_SQL)
+                .await
+                .map_err(map_e)?,
+            claim_upd: client
+                .prepare_cached(BATCH_CLAIM_UPDATE_SQL)
+                .await
+                .map_err(map_e)?,
+        })
+    }
+}
+
+const TTL_EXISTS_SQL: &str = "\
+SELECT EXISTS ( \
+    SELECT 1 FROM xqueue_jobs \
+    WHERE namespace = $1 AND queue = $2 \
+      AND state IN ('waiting','prioritized','delayed') \
+      AND ttl IS NOT NULL \
+      AND created_at + ttl < floor(extract(epoch from clock_timestamp()) * 1000)::bigint \
+)";
+
 impl PostgresEngine {
     pub(crate) async fn load_queue_claim_state_tx(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
         queue: &str,
+        broker_stmt: &tokio_postgres::Statement,
+        qstate_stmt: &tokio_postgres::Statement,
     ) -> XResult<QueueClaimState> {
         let _ = tx
-            .query_opt(
-                "SELECT 1 FROM xqueue_brokers WHERE namespace = $1 AND broker_id = $2 FOR KEY SHARE",
-                &[&self.config.namespace, &self.config.broker_id],
-            )
+            .query_opt(broker_stmt, &[&self.config.namespace, &self.config.broker_id])
             .await;
-        let _ = tx
-            .execute(
-                "INSERT INTO xqueue_queue_state(namespace, queue) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                &[&self.config.namespace, &queue],
-            )
-            .await;
-        let qrow = tx
-            .query_one(
-                "SELECT paused, rate_limit, rate_count, rate_duration_ms, rate_window_started_at,
-                        concurrency_limit, concurrency_expires_at, group_sequence,
-                        floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-                 FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2 FOR UPDATE",
-                &[&self.config.namespace, &queue],
-            )
+        let qrow = match tx
+            .query_opt(qstate_stmt, &[&self.config.namespace, &queue])
             .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            .map_err(|e| XQueueError::Storage(e.to_string()))?
+        {
+            Some(row) => row,
+            None => {
+                let _ = tx
+                    .execute(
+                        "INSERT INTO xqueue_queue_state(namespace, queue) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                        &[&self.config.namespace, &queue],
+                    )
+                    .await;
+                tx.query_one(qstate_stmt, &[&self.config.namespace, &queue])
+                    .await
+                    .map_err(|e| XQueueError::Storage(e.to_string()))?
+            }
+        };
         let now: i64 = qrow.get::<_, Option<i64>>(8).unwrap_or_else(now_ms);
         let rate_dur = qrow.get::<_, Option<i64>>(3).unwrap_or(1000).max(1);
         let mut rate_count: i64 = qrow.get(2);
@@ -87,20 +143,19 @@ impl PostgresEngine {
         })
     }
 
-    /// Expire pending jobs whose TTL elapsed (`created_at + ttl < now`), skipping dependency-protected rows.
-    pub(crate) async fn expire_pending_ttl_jobs(&self, queue: &str) -> XResult<usize> {
-        let mut client = self.get_conn().await?;
+    /// Expire pending jobs whose TTL elapsed (`created_at + ttl < now`), reusing an already
+    /// checked-out pooled connection and cached statement to avoid a second pool round-trip.
+    pub(crate) async fn expire_pending_ttl_jobs_conn(
+        &self,
+        client: &mut deadpool_postgres::Object,
+        queue: &str,
+    ) -> XResult<usize> {
+        let exists_stmt = client
+            .prepare_cached(TTL_EXISTS_SQL)
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let has_expired: bool = client
-            .query_one(
-                "SELECT EXISTS (
-                    SELECT 1 FROM xqueue_jobs
-                    WHERE namespace = $1 AND queue = $2
-                      AND state IN ('waiting','prioritized','delayed')
-                      AND ttl IS NOT NULL
-                      AND created_at + ttl < floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-                 )",
-                &[&self.config.namespace, &queue],
-            )
+            .query_one(&exists_stmt, &[&self.config.namespace, &queue])
             .await
             .map(|r| r.get(0))
             .unwrap_or(false);

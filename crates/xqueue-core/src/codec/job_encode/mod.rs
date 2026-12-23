@@ -7,6 +7,7 @@ mod encode_record;
 mod parse_extras;
 mod parse_input;
 mod parse_policy;
+mod plain_blocks;
 mod writers;
 
 pub use encode_job::encode_job_into;

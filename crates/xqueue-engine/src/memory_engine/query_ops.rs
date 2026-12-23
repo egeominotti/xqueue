@@ -81,7 +81,7 @@ impl ShardedMemoryEngine {
         let now = now_ms();
         for _ in 0..4 {
             let Some(loc) = self.job_index.get(id).map(|r| *r) else {
-                if let Some(mut j) = self.completed_job_snapshots.write().get(id).cloned() {
+                if let Some(mut j) = self.completed_job_snapshots.write().get(id).map(|r| r.to_job_view(&self.interner)) {
                     j.state = Some(JobState::Completed);
                     let res = self.job_results.write().get(id).cloned();
                     enrich_job_view(&mut j, res);
@@ -140,7 +140,7 @@ impl ShardedMemoryEngine {
                 }
                 JobLocationKind::Completed => {
                     let mut job =
-                        if let Some(j) = self.completed_job_snapshots.write().get(id).cloned() {
+                        if let Some(j) = self.completed_job_snapshots.write().get(id).map(|r| r.to_job_view(&self.interner)) {
                             j
                         } else if let Some(j) = self.persistence.load_job(id)? {
                             j

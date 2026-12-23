@@ -1,3 +1,4 @@
+use super::inline_buf::CompactBytes;
 use super::record::{JobExtras, JobFlags, JobRecord, UNLINKED};
 use crate::id::SymbolInterner;
 use crate::types::{Job, JobState, KeepJobsPolicy};
@@ -29,7 +30,7 @@ impl JobRecord {
             id: self.id.clone(),
             queue,
             name,
-            data_msgpack: self.data_msgpack.clone(),
+            data_msgpack: self.data_msgpack.to_boxed_slice(),
             priority: self.priority,
             created_at: self.created_at,
             lifo: self.flags.has(JobFlags::LIFO),
@@ -106,7 +107,7 @@ impl JobRecord {
             checkpoint_result_msgpack: ex.and_then(|e| e.checkpoint_result_msgpack.clone()),
             deferred_failure: ex.and_then(|e| e.deferred_failure.as_deref().map(str::to_string)),
             telemetry: ex.and_then(|e| e.telemetry.clone()),
-            timeline: ex.map(|e| e.timeline.clone()).unwrap_or_default(),
+            timeline: ex.map(|e| e.timeline.to_vec()).unwrap_or_default(),
             state: None,
             returnvalue_msgpack: None,
             failed_reason: None,
@@ -208,7 +209,7 @@ impl JobRecord {
         ex.checkpoint_result_msgpack = job.checkpoint_result_msgpack;
         ex.deferred_failure = job.deferred_failure.map(Into::into);
         ex.telemetry = job.telemetry;
-        ex.timeline = job.timeline;
+        ex.timeline = smallvec::SmallVec::from_vec(job.timeline);
         ex.group_fifo_order = job.group_fifo_order;
         if !matches!(job.remove_on_complete, KeepJobsPolicy::Bool(_)) {
             ex.remove_on_complete_policy = Some(job.remove_on_complete);
@@ -255,7 +256,7 @@ impl JobRecord {
 
         Self {
             id: job.id,
-            data_msgpack: job.data_msgpack,
+            data_msgpack: CompactBytes::from_boxed(job.data_msgpack),
             priority: job.priority,
             created_at: job.created_at,
             run_at: job.run_at,

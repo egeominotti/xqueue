@@ -8,24 +8,27 @@ use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, JobInput, JobState};
 
 const UNNEST_INSERT_SQL: &str = "\
-INSERT INTO xqueue_jobs (\
-    namespace, id, queue, payload, state, run_at, created_at, \
-    attempts, max_attempts, ttl, timeout, priority, lifo, group_id, \
-    weight, tags, unique_key, unique_expires_at, custom_id, parent_id\
+WITH ins AS ( \
+    INSERT INTO xqueue_jobs (\
+        namespace, id, queue, payload, state, run_at, created_at, \
+        attempts, max_attempts, ttl, timeout, priority, lifo, group_id, \
+        weight, tags, unique_key, unique_expires_at, custom_id, parent_id\
+    ) \
+    SELECT \
+        $1, u.id, $2, u.payload, u.state, u.run_at, u.created_at, \
+        0, u.max_attempts, u.ttl, u.timeout, u.priority, u.lifo, u.group_id, \
+        u.weight, '{}'::text[], NULL, NULL, NULL, NULL \
+    FROM UNNEST(\
+        $3::text[], $4::bytea[], $5::text[], $6::bigint[], $7::bigint[], \
+        $8::integer[], $9::bigint[], $10::bigint[], $11::double precision[], \
+        $12::boolean[], $13::text[], $14::bigint[]\
+    ) AS u(\
+        id, payload, state, run_at, created_at, \
+        max_attempts, ttl, timeout, priority, \
+        lifo, group_id, weight\
+    ) \
 ) \
-SELECT \
-    $1, u.id, $2, u.payload, u.state, u.run_at, u.created_at, \
-    0, u.max_attempts, u.ttl, u.timeout, u.priority, u.lifo, u.group_id, \
-    u.weight, '{}'::text[], NULL, NULL, NULL, NULL \
-FROM UNNEST(\
-    $3::text[], $4::bytea[], $5::text[], $6::bigint[], $7::bigint[], \
-    $8::integer[], $9::bigint[], $10::bigint[], $11::double precision[], \
-    $12::boolean[], $13::text[], $14::bigint[]\
-) AS u(\
-    id, payload, state, run_at, created_at, \
-    max_attempts, ttl, timeout, priority, \
-    lifo, group_id, weight\
-)";
+SELECT pg_notify('xqueue_jobs_changed', $2)";
 
 pub(super) fn is_plain_pg_batch(prepared: &[(CompactJobId, Option<usize>, JobInput)]) -> bool {
     prepared.len() > 1
@@ -81,45 +84,31 @@ impl PostgresEngine {
             ids.push(job.id);
         }
 
-        let mut client = self.get_conn().await?;
+        let client = self.get_conn().await?;
         let stmt = client
             .prepare_cached(UNNEST_INSERT_SQL)
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        let notify_stmt = client
-            .prepare_cached("SELECT pg_notify('xqueue_jobs_changed', $1)")
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
-
-        let tx = client
-            .transaction()
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        tx.execute(
-            &stmt,
-            &[
-                &self.config.namespace,
-                &queue,
-                &id_strs,
-                &payloads,
-                &states,
-                &run_ats,
-                &created_ats,
-                &max_attempts,
-                &ttls,
-                &timeouts,
-                &priorities,
-                &lifos,
-                &group_ids,
-                &weights,
-            ],
-        )
-        .await
-        .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        tx.execute(&notify_stmt, &[&queue])
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        tx.commit()
+        client
+            .execute(
+                &stmt,
+                &[
+                    &self.config.namespace,
+                    &queue,
+                    &id_strs,
+                    &payloads,
+                    &states,
+                    &run_ats,
+                    &created_ats,
+                    &max_attempts,
+                    &ttls,
+                    &timeouts,
+                    &priorities,
+                    &lifos,
+                    &group_ids,
+                    &weights,
+                ],
+            )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
 

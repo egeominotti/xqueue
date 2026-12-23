@@ -217,6 +217,18 @@ impl PostgresEngine {
         tokens: Option<Vec<Option<String>>>,
         remove_on_completes: Option<Vec<Option<KeepJobsPolicy>>>,
     ) -> XResult<BatchAckOutcome> {
+        if ids.len() > 1
+            && let Some(outcome) = self
+                .ack_batch_fast_impl(
+                    &ids,
+                    results.as_deref(),
+                    tokens.as_deref(),
+                    remove_on_completes.as_deref(),
+                )
+                .await?
+        {
+            return Ok(outcome);
+        }
         let mut outcome = BatchAckOutcome::default();
         let mut r_it = results.map(|v| v.into_iter());
         let mut t_it = tokens.map(|v| v.into_iter());

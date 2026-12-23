@@ -4,15 +4,32 @@
 
 use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
-use crate::shard::ActiveJobEntry;
+use crate::shard::{ActiveJobEntry, ProcessingShard};
 use std::sync::atomic::Ordering;
 use xqueue_core::codec::encode_job_record_into;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{
-    CompactJobId, DEFAULT_LOCK_TTL_MS, EventType, GroupSym, JobLocation, JobLock, JobRecord,
-    MAX_FRAME_SIZE, MAX_PULLB_COUNT, PullOptions, QueueId, SlotKey, generate_uuid_v7_string,
+    CompactJobId, CompactStr, DEFAULT_LOCK_TTL_MS, EventType, GroupSym, JobLocation, JobLock,
+    JobRecord, MAX_FRAME_SIZE, MAX_PULLB_COUNT, PullOptions, QueueId, SlotKey, generate_job_id,
     now_ms,
 };
+
+#[inline]
+fn insert_active_entry(
+    pshard: &mut ProcessingShard,
+    id: &CompactJobId,
+    mut entry: ActiveJobEntry,
+) -> u32 {
+    if let Some(prev) = pshard.active.remove(id)
+        && let Some(prev_lk) = prev.lock
+    {
+        pshard.stale_active_tokens.insert(id.clone(), prev_lk.token);
+    }
+    let g = pshard.alloc_gen();
+    entry.delivery_gen = g;
+    pshard.active.insert(id.clone(), entry);
+    g
+}
 
 struct EncodedClaimSummary {
     count: usize,
@@ -58,24 +75,12 @@ impl ShardedMemoryEngine {
         let (summary, _) =
             self.try_claim_batch_with(queue, count, &opts, &[], now, |sidx, qid, claimed| {
                 self.publish_and_encode_claimed(
-                    queue,
-                    sidx,
-                    qid,
-                    &opts,
-                    now,
-                    has_owner,
-                    req_id,
-                    is_persistent,
-                    claimed,
-                    out,
+                    queue, sidx, qid, &opts, now, has_owner, req_id, is_persistent, claimed, out,
                 )
             });
 
         if let Some(requested) = summary.frame_too_large {
-            return Some(Err(XQueueError::FrameTooLarge {
-                requested,
-                max: MAX_FRAME_SIZE,
-            }));
+            return Some(Err(XQueueError::FrameTooLarge { requested, max: MAX_FRAME_SIZE }));
         }
         if summary.count > 0 {
             if is_persistent && !summary.active_updates.is_empty() {
@@ -88,8 +93,7 @@ impl ShardedMemoryEngine {
             }
             self.emit_compact_batch(queue, summary.events);
             self.throughput.inc_pull(summary.count as u64);
-            self.pull_latency
-                .observe_ms(t0.elapsed().as_secs_f64() * 1000.0);
+            self.pull_latency.observe_ms(t0.elapsed().as_secs_f64() * 1000.0);
         }
         Some(Ok(()))
     }
@@ -113,13 +117,7 @@ impl ShardedMemoryEngine {
         let frame_start = out.len();
         out.extend_from_slice(&[0u8; 4]);
 
-        let mut fields = 2u32;
-        if has_owner {
-            fields += 1;
-        }
-        if req_id.is_some() {
-            fields += 1;
-        }
+        let fields = 2u32 + u32::from(has_owner) + u32::from(req_id.is_some());
         let _ = rmp::encode::write_map_len(out, fields);
         let _ = rmp::encode::write_str(out, "ok");
         let _ = rmp::encode::write_bool(out, true);
@@ -130,23 +128,23 @@ impl ShardedMemoryEngine {
             .lock_ttl_ms
             .filter(|&t| t > 0)
             .unwrap_or(self.config.default_lock_ttl_ms.max(DEFAULT_LOCK_TTL_MS));
-        let client_id_owned = if opts.detach {
-            None
-        } else {
-            opts.client_id.clone()
-        };
+        let client_id_compact = (!opts.detach)
+            .then(|| opts.client_id.as_deref().map(CompactStr::from_str_slice))
+            .flatten();
+        let queue_compact = CompactStr::from_str_slice(queue);
 
-        let mut tokens: Vec<Option<String>> = if has_owner {
-            Vec::with_capacity(count)
-        } else {
-            Vec::new()
-        };
-        let mut active_updates = if is_persistent {
-            Vec::with_capacity(count)
-        } else {
-            Vec::new()
-        };
+        let mut tokens: Vec<Option<CompactJobId>> =
+            if has_owner { Vec::with_capacity(count) } else { Vec::new() };
+        let mut active_updates =
+            if is_persistent { Vec::with_capacity(count) } else { Vec::new() };
         let mut events = Vec::with_capacity(count);
+        let mut tracked_ids =
+            if client_id_compact.is_some() { Vec::with_capacity(count) } else { Vec::new() };
+
+        // Co-located fast path: hold `processing_shards[sidx]` + `job_index[sidx]` ONCE
+        // for all shard-pinned UUIDv7 jobs (99.99% of jobs). Lock order: shards -> proc -> job_index.
+        let mut local_pshard = (count > 0).then(|| self.processing_shards[sidx].write());
+        let mut local_jidx = (count > 0).then(|| self.job_index.shard_write(sidx));
 
         for (rec, gsym_opt) in claimed_records {
             let _ = encode_job_record_into(out, &rec, queue, &self.interner);
@@ -162,11 +160,11 @@ impl ShardedMemoryEngine {
                 let att = rec.extras.as_deref().map(|e| e.attempts_started).unwrap_or(1);
                 active_updates.push((id.clone(), started_at, pb, att));
             }
-            let (lock, token) = if let Some(ref owner) = opts.owner {
-                let tok = generate_uuid_v7_string();
+            let (lock, tok_id_opt) = if let Some(ref owner) = opts.owner {
+                let tok_id = generate_job_id();
                 let lk = JobLock {
                     job_id: id.clone(),
-                    token: tok.clone(),
+                    token: tok_id.to_string_owned(),
                     owner: owner.clone(),
                     created_at: now,
                     expires_at: now.saturating_add(lock_ttl),
@@ -174,46 +172,43 @@ impl ShardedMemoryEngine {
                     renewal_count: 0,
                     ttl: lock_ttl,
                 };
-                (Some(lk), Some(tok))
+                (Some(lk), Some(tok_id))
             } else {
                 (None, None)
             };
             if has_owner {
-                tokens.push(token);
+                tokens.push(tok_id_opt);
             }
 
-            let deliv_gen = {
-                let mut pshard = self.processing_shards[pidx].write();
-                if let Some(prev) = pshard.active.remove(&id)
-                    && let Some(prev_lk) = prev.lock
-                {
-                    pshard.stale_active_tokens.insert(id.clone(), prev_lk.token);
-                }
-                let g = pshard.alloc_gen();
-                pshard.active.insert(
-                    id.clone(),
-                    ActiveJobEntry {
-                        record: rec,
-                        queue_name: queue.to_string(),
-                        lock,
-                        delivery_gen: g,
-                        client_id: client_id_owned.clone(),
-                        group_sym: gsym_opt,
-                    },
-                );
-                g
+            let entry = ActiveJobEntry {
+                record: rec,
+                queue_name: queue_compact.clone(),
+                lock,
+                delivery_gen: 0,
+                client_id: client_id_compact.clone(),
+                group_sym: gsym_opt,
             };
+            if pidx == sidx {
+                let g = insert_active_entry(local_pshard.as_mut().unwrap(), &id, entry);
+                local_jidx
+                    .as_mut()
+                    .unwrap()
+                    .insert(id.clone(), JobLocation::processing(sidx, qid, SlotKey::NONE, g));
+            } else {
+                drop(local_jidx.take());
+                drop(local_pshard.take());
+                let g = {
+                    let mut pshard = self.processing_shards[pidx].write();
+                    insert_active_entry(&mut pshard, &id, entry)
+                };
+                self.job_index
+                    .insert(id.clone(), JobLocation::processing(sidx, qid, SlotKey::NONE, g));
+                local_pshard = Some(self.processing_shards[sidx].write());
+                local_jidx = Some(self.job_index.shard_write(sidx));
+            }
 
-            self.job_index.insert(
-                id.clone(),
-                JobLocation::processing(sidx, qid, SlotKey::NONE, deliv_gen),
-            );
-            if let Some(ref cid) = client_id_owned {
-                self.client_jobs
-                    .write()
-                    .entry(cid.clone())
-                    .or_default()
-                    .insert(id.clone());
+            if client_id_compact.is_some() {
+                tracked_ids.push(id.clone());
             }
             events.push(CompactEvent {
                 event_type: EventType::Pulled,
@@ -224,14 +219,33 @@ impl ShardedMemoryEngine {
                 group_sym: gsym_opt,
             });
         }
+        drop(local_jidx);
+        drop(local_pshard);
+
+        // Single global `client_jobs.write()` lock per batch instead of N locks!
+        if let Some(cid) = client_id_compact
+            && !tracked_ids.is_empty()
+        {
+            let mut cj = self.client_jobs.write();
+            if let Some(set) = cj.get_mut(cid.as_str()) {
+                for id in tracked_ids {
+                    set.insert(id);
+                }
+            } else {
+                let set = cj.entry(cid.into_string()).or_default();
+                for id in tracked_ids {
+                    set.insert(id);
+                }
+            }
+        }
 
         if has_owner {
             let _ = rmp::encode::write_str(out, "tokens");
             let _ = rmp::encode::write_array_len(out, tokens.len() as u32);
             for tok in &tokens {
                 match tok {
-                    Some(s) => {
-                        let _ = rmp::encode::write_str(out, s);
+                    Some(tid) => {
+                        let _ = tid.with_str(|s| rmp::encode::write_str(out, s));
                     }
                     None => {
                         let _ = rmp::encode::write_nil(out);

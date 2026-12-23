@@ -161,7 +161,7 @@ impl ShardedMemoryEngine {
                     .active
                     .get_mut(id)
                     .ok_or_else(|| XQueueError::not_found(format!("Job {id} not found")))?;
-                entry.record.data_msgpack = data_msgpack;
+                entry.record.data_msgpack = data_msgpack.into();
                 let view = entry.record.to_job_view(&self.interner);
                 let _ = self.persistence.update_job_full(&view, JobState::Active);
                 Ok(())
@@ -183,7 +183,7 @@ impl ShardedMemoryEngine {
                     .slab
                     .get_mut(loc.slot)
                     .ok_or_else(|| XQueueError::not_found("Job not found"))?;
-                rec.data_msgpack = data_msgpack;
+                rec.data_msgpack = data_msgpack.into();
                 let view = rec.to_job_view(&self.interner);
                 let st = rec.state;
                 let _ = self.persistence.update_job_full(&view, st);

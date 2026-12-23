@@ -1,3 +1,4 @@
+use super::inline_buf::CompactStr;
 use crate::id::{CompactJobId, TagId};
 use crate::types::{
     BackoffConfig, DlqRetryState, JobInput, JobTelemetry, JobTimelineEntry, KeepJobsPolicy,
@@ -39,11 +40,11 @@ pub struct JobExtras {
     pub debounce_id: Option<Box<str>>,
     pub debounce_ttl: Option<i64>,
     pub weight: u64,
-    pub processed_by: Option<Box<str>>,
+    pub processed_by: Option<CompactStr>,
     pub checkpoint_result_msgpack: Option<Box<[u8]>>,
     pub deferred_failure: Option<Box<str>>,
     pub telemetry: Option<JobTelemetry>,
-    pub timeline: Vec<JobTimelineEntry>,
+    pub timeline: SmallVec<[JobTimelineEntry; 2]>,
     pub dlq_retry_state: Option<Box<DlqRetryState>>,
     pub group_fifo_order: u64,
     pub remove_on_complete_policy: Option<KeepJobsPolicy>,
@@ -87,7 +88,7 @@ impl JobExtras {
             checkpoint_result_msgpack: None,
             deferred_failure: None,
             telemetry: None,
-            timeline: Vec::new(),
+            timeline: SmallVec::new(),
             dlq_retry_state: None,
             group_fifo_order: 0,
             remove_on_complete_policy: None,

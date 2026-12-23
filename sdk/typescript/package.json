@@ -1,6 +1,6 @@
 {
   "name": "xqueue-client",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Zero-dependency cross-runtime TypeScript client for xqueue",
   "license": "MIT",
   "type": "module",

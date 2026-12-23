@@ -3,6 +3,7 @@
 use super::SqliteStore;
 use super::job_upsert::{UPSERT_JOB_SQL, execute_upsert_job};
 use super::write_buffer::flush_batch_with_isolation;
+use std::sync::atomic::Ordering;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, Job};
 use xqueue_engine::persistence::AdmissionPersistence;
@@ -20,37 +21,46 @@ impl SqliteStore {
             .unwrap_or(&[]);
 
         if durable || retire_id.is_some() {
-            // Immediate ACID transaction bypassing WriteBuffer!
+            // Immediate ACID write bypassing WriteBuffer!
             let mut conn = self.conn.lock();
-            let res = (|| -> rusqlite::Result<()> {
-                let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                if let Some(old_id) = retire_id {
-                    let old_s = old_id.to_string_owned();
-                    tx.execute("DELETE FROM jobs WHERE id = ?1", [&old_s])?;
-                    tx.execute("DELETE FROM job_results WHERE job_id = ?1", [&old_s])?;
-                    tx.execute("DELETE FROM dlq WHERE job_id = ?1", [&old_s])?;
-                    tx.execute(
-                        "DELETE FROM dependency_completions WHERE job_id = ?1",
-                        [&old_s],
-                    )?;
-                    tx.execute(
-                        "DELETE FROM flow_failures WHERE parent_id = ?1 OR child_id = ?1",
-                        [&old_s],
-                    )?;
-                }
-                for pin in pins {
-                    let ps = pin.to_string_owned();
-                    tx.execute(
-                        "UPDATE dependency_completions SET pinned = 1 WHERE job_id = ?1",
-                        [&ps],
-                    )?;
-                }
-                {
-                    let mut stmt = tx.prepare_cached(UPSERT_JOB_SQL)?;
-                    execute_upsert_job(&mut stmt, job)?;
-                }
-                tx.commit()
-            })();
+            let res = if retire_id.is_none() && pins.is_empty() {
+                // Single auto-commit WAL statement skips BEGIN IMMEDIATE / COMMIT VDBE overhead.
+                (|| -> rusqlite::Result<()> {
+                    let mut stmt = conn.prepare_cached(UPSERT_JOB_SQL)?;
+                    execute_upsert_job(&mut stmt, job)
+                })()
+            } else {
+                (|| -> rusqlite::Result<()> {
+                    let tx =
+                        conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    if let Some(old_id) = retire_id {
+                        let old_s = old_id.to_string_owned();
+                        tx.execute("DELETE FROM jobs WHERE id = ?1", [&old_s])?;
+                        tx.execute("DELETE FROM job_results WHERE job_id = ?1", [&old_s])?;
+                        tx.execute("DELETE FROM dlq WHERE job_id = ?1", [&old_s])?;
+                        tx.execute(
+                            "DELETE FROM dependency_completions WHERE job_id = ?1",
+                            [&old_s],
+                        )?;
+                        tx.execute(
+                            "DELETE FROM flow_failures WHERE parent_id = ?1 OR child_id = ?1",
+                            [&old_s],
+                        )?;
+                    }
+                    for pin in pins {
+                        let ps = pin.to_string_owned();
+                        tx.execute(
+                            "UPDATE dependency_completions SET pinned = 1 WHERE job_id = ?1",
+                            [&ps],
+                        )?;
+                    }
+                    {
+                        let mut stmt = tx.prepare_cached(UPSERT_JOB_SQL)?;
+                        execute_upsert_job(&mut stmt, job)?;
+                    }
+                    tx.commit()
+                })()
+            };
             drop(conn);
             if let Some(old_id) = retire_id {
                 self.remove_from_buffer(old_id);
@@ -80,6 +90,7 @@ impl SqliteStore {
             let (lock, cv) = &*self.buffer;
             let mut st = lock.lock();
             st.pending.push_back(job.clone());
+            self.buffer_non_empty.store(true, Ordering::Release);
             if st.pending.len() >= self.write_buffer_size {
                 cv.notify_one();
             }
@@ -99,6 +110,7 @@ impl SqliteStore {
         for j in jobs {
             st.pending.push_back(j.clone());
         }
+        self.buffer_non_empty.store(true, Ordering::Release);
         if st.pending.len() >= self.write_buffer_size {
             cv.notify_one();
         }

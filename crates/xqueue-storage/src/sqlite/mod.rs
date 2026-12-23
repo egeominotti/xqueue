@@ -28,7 +28,7 @@ mod write_buffer;
 pub use config::{SQLITE_SCHEMA_VERSION, SqliteConfig};
 
 use parking_lot::{Condvar, Mutex};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,6 +43,7 @@ pub struct SqliteStore {
     pub(crate) path: PathBuf,
     pub(crate) conn: Arc<Mutex<Connection>>,
     pub(crate) buffer: Arc<(Mutex<WriteBufferState>, Condvar)>,
+    pub(crate) buffer_non_empty: Arc<AtomicBool>,
     pub(crate) health: Arc<Mutex<StorageHealthStatus>>,
     pub(crate) write_buffer_size: usize,
     pub(crate) closed: AtomicBool,
@@ -58,7 +59,12 @@ impl SqliteStore {
                 .map_err(|e| XQueueError::Storage(format!("Failed to create DB dir: {e}")))?;
         }
 
-        let conn = Connection::open(&config.path)
+        // Access to `Connection` is strictly serialized by `self.conn: Mutex<Connection>`,
+        // so `SQLITE_OPEN_NO_MUTEX` eliminates redundant internal SQLite pthread mutex locking.
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&config.path, flags)
             .map_err(|e| XQueueError::Storage(format!("Failed to open SQLite: {e}")))?;
 
         // Apply busy_timeout first before schema check
@@ -109,10 +115,12 @@ impl SqliteStore {
             }),
             Condvar::new(),
         ));
+        let buffer_non_empty = Arc::new(AtomicBool::new(false));
         let health = Arc::new(Mutex::new(StorageHealthStatus::default()));
         let flush_ms = config.write_buffer_flush_ms.max(1);
         let flusher = spawn_flusher_thread(
             Arc::clone(&buffer),
+            Arc::clone(&buffer_non_empty),
             Arc::clone(&conn_arc),
             Arc::clone(&health),
             flush_ms,
@@ -122,6 +130,7 @@ impl SqliteStore {
             path: config.path,
             conn: conn_arc,
             buffer,
+            buffer_non_empty,
             health,
             write_buffer_size: config.write_buffer_size.max(1),
             closed: AtomicBool::new(false),

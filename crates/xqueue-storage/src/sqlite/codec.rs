@@ -2,7 +2,7 @@
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use xqueue_core::codec::{encode_js_safe_value, json_to_rmpv};
+use xqueue_core::codec::json_to_msgpack_bytes;
 use xqueue_core::{
     BackoffConfig, CompactJobId, CronJobOptions, Job, JobState, JobTelemetry, JobTimelineEntry,
     KeepJobsPolicy, RepeatConfig,
@@ -70,7 +70,9 @@ pub(crate) const SELECT_JOB_COLS: &str = r#"
 
 pub(crate) fn encode_json_blob<T: Serialize>(v: &T) -> Vec<u8> {
     let j = serde_json::to_value(v).unwrap_or(serde_json::Value::Null);
-    encode_js_safe_value(&json_to_rmpv(&j)).unwrap_or_else(|_| vec![0xc0])
+    json_to_msgpack_bytes(&j)
+        .map(Vec::from)
+        .unwrap_or_else(|_| vec![0xc0])
 }
 
 pub(crate) fn decode_json_blob<T: for<'de> Deserialize<'de>>(bytes: Option<Vec<u8>>) -> Option<T> {

@@ -1,7 +1,9 @@
 use super::DEFAULT_STACK_TRACE_LIMIT;
 use super::policy::{BackoffConfig, DeduplicationPolicy, KeepJobsPolicy, RepeatConfig};
 use crate::id::CompactJobId;
+use crate::slab::{CompactBytes, CompactStr};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// OpenTelemetry job propagation options.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -17,12 +19,12 @@ pub struct JobTelemetry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobTimelineEntry {
-    pub state: String,
+    pub state: Cow<'static, str>,
     pub timestamp: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub worker: Option<String>,
+    pub worker: Option<CompactStr>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -35,17 +37,18 @@ pub struct JobLogEntry {
     pub message: String,
 }
 
-/// Compact ~64-byte plain job creation input for the zero-AST hot path (`PUSH`/`PUSHB`).
-/// Avoids zeroing/copying the 928-byte `JobInput` and skips wasted `Default` heap allocations.
+/// Compact plain job creation input for the zero-AST hot path (`PUSH`/`PUSHB`).
+/// Uses inline-or-heap `CompactStr` / `CompactBytes` (zero heap alloc for <= 22B names & payloads).
 #[derive(Debug, Clone)]
 pub struct PlainJobInput {
-    pub name: String,
-    pub data_msgpack: Box<[u8]>,
+    pub name: CompactStr,
+    pub data_msgpack: CompactBytes,
     pub priority: f64,
     pub delay: i64,
     pub max_attempts: u32,
     pub timeout: Option<i64>,
     pub lifo: bool,
+    pub durable: bool,
     pub weight: u64,
 }
 
@@ -53,13 +56,14 @@ impl PlainJobInput {
     #[inline]
     pub fn into_job_input(self) -> JobInput {
         JobInput {
-            name: self.name,
-            data_msgpack: self.data_msgpack,
+            name: self.name.into_string(),
+            data_msgpack: self.data_msgpack.into_boxed_slice(),
             priority: self.priority,
             delay: self.delay,
             max_attempts: self.max_attempts,
             timeout: self.timeout,
             lifo: self.lifo,
+            durable: self.durable,
             weight: self.weight,
             ..JobInput::default()
         }

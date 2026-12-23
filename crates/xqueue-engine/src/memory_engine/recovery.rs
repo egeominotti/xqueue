@@ -51,8 +51,7 @@ impl ShardedMemoryEngine {
                 let qid = self.interner.intern_queue(&qname);
                 comp.insert(cid.clone());
                 self.job_index
-                    .entry(cid)
-                    .or_insert_with(|| JobLocation::completed(sidx, qid));
+                    .insert_if_absent(cid, JobLocation::completed(sidx, qid));
             }
         }
         for cron in snap.crons {

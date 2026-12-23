@@ -21,13 +21,14 @@ impl ShardedMemoryEngine {
 
         match target {
             JobState::Completed => {
+                let qid = self.interner.intern_queue(queue);
                 let mut snaps = self.completed_job_snapshots.write();
                 let matching: Vec<CompactJobId> = snaps
                     .keys()
                     .filter_map(|id| {
-                        let j = snaps.peek(id)?;
-                        let ts = j.completed_at.unwrap_or(j.created_at);
-                        if j.queue == queue && ts <= cutoff {
+                        let rec = snaps.peek(id)?;
+                        let ts = rec.completed_at().unwrap_or(rec.created_at);
+                        if rec.queue == qid && ts <= cutoff {
                             Some(id.clone())
                         } else {
                             None

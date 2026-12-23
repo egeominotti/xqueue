@@ -6,6 +6,7 @@ use parking_lot::{Condvar, Mutex};
 use rusqlite::Connection;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use xqueue_core::error::{XQueueError, XResult};
@@ -19,6 +20,7 @@ pub(crate) struct WriteBufferState {
 
 pub(crate) fn spawn_flusher_thread(
     buffer: Arc<(Mutex<WriteBufferState>, Condvar)>,
+    buffer_non_empty: Arc<AtomicBool>,
     conn: Arc<Mutex<Connection>>,
     health: Arc<Mutex<StorageHealthStatus>>,
     flush_ms: u64,
@@ -39,7 +41,9 @@ pub(crate) fn spawn_flusher_thread(
                     if st.pending.is_empty() {
                         continue;
                     }
-                    st.pending.drain(..).collect()
+                    let drained: Vec<Job> = st.pending.drain(..).collect();
+                    buffer_non_empty.store(false, Ordering::Release);
+                    drained
                 };
 
                 if let Err(err) = flush_batch_with_isolation(&conn, &batch, &health) {
@@ -50,6 +54,7 @@ pub(crate) fn spawn_flusher_thread(
                         for j in batch.into_iter().rev() {
                             st.pending.push_front(j);
                         }
+                        buffer_non_empty.store(!st.pending.is_empty(), Ordering::Release);
                         let backoff_ms =
                             (100u64.saturating_mul(1u64 << (st.retry_attempts - 1).min(9)))
                                 .min(30_000);
@@ -72,7 +77,9 @@ impl SqliteStore {
     pub(crate) fn flush_buffer_now(&self) -> XResult<()> {
         let batch: Vec<Job> = {
             let mut st = self.buffer.0.lock();
-            st.pending.drain(..).collect()
+            let drained: Vec<Job> = st.pending.drain(..).collect();
+            self.buffer_non_empty.store(false, Ordering::Release);
+            drained
         };
         if batch.is_empty() {
             return Ok(());
@@ -81,8 +88,14 @@ impl SqliteStore {
     }
 
     pub(crate) fn remove_from_buffer(&self, id: &CompactJobId) {
+        if !self.buffer_non_empty.load(Ordering::Acquire) {
+            return;
+        }
         let mut st = self.buffer.0.lock();
         st.pending.retain(|j| &j.id != id);
+        if st.pending.is_empty() {
+            self.buffer_non_empty.store(false, Ordering::Release);
+        }
     }
 }
 

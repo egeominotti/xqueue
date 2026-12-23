@@ -36,15 +36,22 @@ impl<K: Eq + Hash + Clone> BoundedFifoSet<K> {
 
     pub fn insert(&mut self, k: K) -> Vec<K> {
         let mut evicted = Vec::new();
+        self.insert_into(k, &mut evicted);
+        evicted
+    }
+
+    pub fn insert_into(&mut self, k: K, evicted: &mut Vec<K>) {
         if self.set.contains(&k) {
-            return evicted;
+            return;
         }
         if self.set.len() >= self.max_size {
             let drop_n = (self.max_size / 10).max(1);
-            while evicted.len() < drop_n {
+            let mut dropped = 0;
+            while dropped < drop_n {
                 if let Some(old) = self.order.pop_front() {
                     if self.set.remove(&old) {
                         evicted.push(old);
+                        dropped += 1;
                     }
                 } else {
                     break;
@@ -53,7 +60,6 @@ impl<K: Eq + Hash + Clone> BoundedFifoSet<K> {
         }
         self.set.insert(k.clone());
         self.order.push_back(k);
-        evicted
     }
 
     pub fn remove(&mut self, k: &K) -> bool {

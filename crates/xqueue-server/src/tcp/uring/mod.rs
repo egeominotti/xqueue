@@ -5,6 +5,7 @@ mod bridge;
 mod buf_ring;
 mod conn;
 mod conn_fast;
+mod conn_flush;
 mod conn_frames;
 mod mesh;
 mod mesh_encode;

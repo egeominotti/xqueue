@@ -96,7 +96,7 @@ impl PostgresEngine {
 
         if job.timeline.len() < MAX_TIMELINE_ENTRIES {
             job.timeline.push(JobTimelineEntry {
-                state: "failed".to_string(),
+                state: std::borrow::Cow::Borrowed("failed"),
                 timestamp: now,
                 attempt: Some(job.attempts),
                 worker: None,

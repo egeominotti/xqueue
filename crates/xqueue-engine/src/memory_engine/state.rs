@@ -5,7 +5,7 @@ use crate::cron::CronScheduler;
 use crate::events::EventsManager;
 use crate::persistence::{NoopPersistence, PersistenceSink};
 use crate::relay_manager::RelayManager;
-use crate::shard::{ProcessingShard, QueueShard};
+use crate::shard::{ProcessingShard, QueueShard, ShardedJobIndex};
 use crate::streams::JobStreamManager;
 use crate::waiters::WaiterManager;
 use crate::webhooks::WebhookManager;
@@ -21,7 +21,7 @@ use xqueue_core::dedup::{
     BoundedFifoSet, DependencyCompletionTracker, LruMap, RemovedResultsRing,
 };
 use xqueue_core::metrics::{LatencyHistogram, ThroughputTracker};
-use xqueue_core::{CompactJobId, Job, JobLocation, JobLogEntry, SymbolInterner, now_ms};
+use xqueue_core::{CompactJobId, JobLogEntry, JobRecord, SymbolInterner, now_ms};
 
 pub struct ShardedMemoryEngine {
     pub(crate) config: EngineConfig,
@@ -30,9 +30,9 @@ pub struct ShardedMemoryEngine {
     pub(crate) interner: Arc<SymbolInterner>,
     pub(crate) shards: Vec<RwLock<QueueShard>>,
     pub(crate) processing_shards: Vec<RwLock<ProcessingShard>>,
-    pub(crate) job_index: DashMap<CompactJobId, JobLocation, ahash::RandomState>,
+    pub(crate) job_index: ShardedJobIndex,
     pub(crate) completed_jobs: RwLock<BoundedFifoSet<CompactJobId>>,
-    pub(crate) completed_job_snapshots: RwLock<LruMap<CompactJobId, Job>>,
+    pub(crate) completed_job_snapshots: RwLock<LruMap<CompactJobId, JobRecord>>,
     pub(crate) dep_completions: RwLock<DependencyCompletionTracker>,
     pub(crate) job_results: RwLock<LruMap<CompactJobId, Box<[u8]>>>,
     /// Retained child results for `GetChildrenValues` even when child had `removeOnComplete: true`.
@@ -88,6 +88,7 @@ impl ShardedMemoryEngine {
         let processing_shards = (0..config.shard_count)
             .map(|_| RwLock::new(ProcessingShard::new()))
             .collect();
+        let job_index = ShardedJobIndex::new(config.shard_count);
         let interner = Arc::new(SymbolInterner::new());
         let events = Arc::new(EventsManager::with_interner(Arc::clone(&interner)));
         let streams = Arc::new(JobStreamManager::new());
@@ -126,7 +127,7 @@ impl ShardedMemoryEngine {
             interner,
             shards,
             processing_shards,
-            job_index: DashMap::with_hasher(ahash::RandomState::new()),
+            job_index,
             persistence,
             events,
             streams,

@@ -19,6 +19,13 @@ pub(super) fn apply_cors_headers(
     cors: &CorsPolicy,
     req_origin: Option<&str>,
 ) -> Response {
+    if cors.allow_all {
+        res.headers_mut().insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        return res;
+    }
     let (allow_origin, vary_origin) = cors.resolve_header_value(req_origin);
     if let Some(allow) = allow_origin {
         if let Ok(val) = HeaderValue::from_str(&allow) {
@@ -193,6 +200,13 @@ pub(super) fn parse_query_multi(uri: &Uri, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+pub(super) fn pct_decode_cow(s: &str) -> Result<std::borrow::Cow<'_, str>, &'static str> {
+    if !s.as_bytes().contains(&b'%') {
+        return Ok(std::borrow::Cow::Borrowed(s));
+    }
+    pct_decode(s).map(std::borrow::Cow::Owned)
+}
+
 pub(super) fn pct_decode(s: &str) -> Result<String, &'static str> {
     let mut out = Vec::with_capacity(s.len());
     let bytes = s.as_bytes();
@@ -215,12 +229,12 @@ pub(super) fn pct_decode(s: &str) -> Result<String, &'static str> {
     String::from_utf8(out).map_err(|_| "Malformed URL encoding")
 }
 
-/// Strictly parse a JSON object request body with 16 MiB cap & 415 CSRF Content-Type guard
+/// Read raw HTTP request body bytes enforcing 16 MiB cap & 415 CSRF Content-Type guard
 /// (`httpEndpoints.ts:24-44`, `httpSecurity.ts:103-126`).
-pub(super) async fn read_json_body(
+pub(super) async fn read_json_body_bytes(
     req: Request<Body>,
     allow_empty: bool,
-) -> Result<serde_json::Map<String, serde_json::Value>, (StatusCode, &'static str)> {
+) -> Result<bytes::Bytes, (StatusCode, &'static str)> {
     let (parts, body) = req.into_parts();
     let bytes = axum::body::to_bytes(body, MAX_HTTP_BODY_BYTES)
         .await
@@ -230,9 +244,21 @@ pub(super) async fn read_json_body(
     }
     if bytes.is_empty() || bytes.iter().all(|b| b.is_ascii_whitespace()) {
         if allow_empty {
-            return Ok(serde_json::Map::new());
+            return Ok(bytes::Bytes::new());
         }
         return Err((StatusCode::BAD_REQUEST, "Invalid JSON body"));
+    }
+    Ok(bytes)
+}
+
+/// Strictly parse a JSON object request body with 16 MiB cap & 415 CSRF Content-Type guard.
+pub(super) async fn read_json_body(
+    req: Request<Body>,
+    allow_empty: bool,
+) -> Result<serde_json::Map<String, serde_json::Value>, (StatusCode, &'static str)> {
+    let bytes = read_json_body_bytes(req, allow_empty).await?;
+    if bytes.is_empty() {
+        return Ok(serde_json::Map::new());
     }
     let val: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| (StatusCode::BAD_REQUEST, "Invalid JSON body"))?;

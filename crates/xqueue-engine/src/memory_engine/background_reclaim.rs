@@ -2,8 +2,8 @@
 
 use crate::memory_engine::ShardedMemoryEngine;
 use xqueue_core::{
-    CompactJobId, EventType, FlowFailureMode, FlowFailureRecord, JobLocation, JobRecord, JobState,
-    now_ms,
+    CompactJobId, EventType, FlowFailureMode, FlowFailureRecord, JobLocation, JobLocationKind,
+    JobRecord, JobState, now_ms,
 };
 
 impl ShardedMemoryEngine {
@@ -42,7 +42,7 @@ impl ShardedMemoryEngine {
             }
         }
         if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid)
+            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
         {
             set.remove(id);
         }
@@ -116,13 +116,17 @@ impl ShardedMemoryEngine {
                 Some(&dlq_entry),
                 ff.as_ref(),
             );
-            {
+            let evicted_dlq = {
                 let mut shard = self.shards[sidx].write();
                 let q = shard.get_or_create(qname, qid);
                 if let Some(uk) = job_view.unique_key.as_deref() {
                     q.unique_keys.release_if_owner(uk, id);
                 }
-                q.dlq.push(dlq_entry);
+                q.dlq.push(dlq_entry)
+            };
+            if let Some(ev_id) = evicted_dlq {
+                self.job_index.remove_if_kind(&ev_id, JobLocationKind::Dlq);
+                let _ = self.persistence.delete_dlq_entry(qname, &ev_id);
             }
             self.job_index.insert(id.clone(), JobLocation::dlq(sidx, qid));
             self.streams.close_stream(

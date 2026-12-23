@@ -2,6 +2,7 @@
 //! (eliminates `JobRecord::to_job_view` struct materialization, `data_msgpack` clone,
 //! and per-field `String`/`Vec` allocations on the `PULLB` hot path).
 
+use super::plain_blocks::{is_plain_mid, is_plain_tail, plain_mid_bytes, plain_tail_bytes};
 use super::writers::{
     write_backoff_config, write_keep_jobs_policy, write_kv_bool, write_kv_f64_compact,
     write_kv_i64, write_kv_opt_i64, write_kv_opt_str, write_kv_str, write_kv_u64, write_telemetry,
@@ -65,7 +66,7 @@ pub fn encode_job_record_into<W: Write>(
     } else {
         w.write_all(&rec.data_msgpack)?;
     }
-    // 5..16
+    // 5..13
     write_kv_f64_compact(w, "priority", rec.priority)?;
     write_kv_i64(w, "createdAt", rec.created_at)?;
     write_kv_bool(w, "lifo", rec.flags.has(JobFlags::LIFO))?;
@@ -75,105 +76,95 @@ pub fn encode_job_record_into<W: Write>(
     write_kv_u64(w, "attempts", rec.attempts as u64)?;
     write_kv_u64(w, "maxAttempts", rec.max_attempts_u32() as u64)?;
     write_kv_f64_compact(w, "backoff", rec.backoff_f64())?;
-    write_backoff_config(w, ex.and_then(|e| e.backoff_config.as_ref()))?;
-    write_kv_opt_i64(w, "ttl", ex.and_then(|e| e.ttl))?;
-    write_kv_opt_i64(w, "timeout", ex.and_then(|e| e.timeout))?;
-    // 17..18
-    write_kv_opt_str(w, "uniqueKey", ex.and_then(|e| e.unique_key.as_deref()))?;
-    write_kv_opt_str(w, "customId", ex.and_then(|e| e.custom_id.as_deref()))?;
-    // 19. dependsOn
-    rmp::encode::write_str(w, "dependsOn")?;
-    let deps = ex.map(|e| e.depends_on.as_slice()).unwrap_or(&[]);
-    rmp::encode::write_array_len(w, deps.len() as u32)?;
-    for dep in deps {
-        dep.with_str(|s| rmp::encode::write_str(w, s))?;
-    }
-    // 20. parentId
-    rmp::encode::write_str(w, "parentId")?;
-    match ex.and_then(|e| e.parent_id.as_ref()) {
-        Some(p) => p.with_str(|s| rmp::encode::write_str(w, s))?,
-        None => rmp::encode::write_nil(w)?,
-    }
-    // 21..22. childrenIds & childrenCompleted
-    rmp::encode::write_str(w, "childrenIds")?;
-    let children = ex.map(|e| e.children_ids.as_slice()).unwrap_or(&[]);
-    rmp::encode::write_array_len(w, children.len() as u32)?;
-    for c in children {
-        c.with_str(|s| rmp::encode::write_str(w, s))?;
-    }
-    write_kv_u64(w, "childrenCompleted", ex.map(|e| e.children_completed).unwrap_or(0) as u64)?;
-    // 23. tags
-    rmp::encode::write_str(w, "tags")?;
-    let tags = rec.tags_slice();
-    if tags.is_empty() {
-        rmp::encode::write_array_len(w, 0)?;
+
+    // 14..30 (fast static memcpy for plain jobs!)
+    if is_plain_mid(rec, ex) {
+        w.write_all(plain_mid_bytes())?;
     } else {
-        let mut resolved = smallvec::SmallVec::<[String; 4]>::new();
-        for t in tags {
-            if let Some(s) = interner.resolve(t.0) {
-                resolved.push(s);
+        write_backoff_config(w, ex.and_then(|e| e.backoff_config.as_ref()))?;
+        write_kv_opt_i64(w, "ttl", ex.and_then(|e| e.ttl))?;
+        write_kv_opt_i64(w, "timeout", ex.and_then(|e| e.timeout))?;
+        write_kv_opt_str(w, "uniqueKey", ex.and_then(|e| e.unique_key.as_deref()))?;
+        write_kv_opt_str(w, "customId", ex.and_then(|e| e.custom_id.as_deref()))?;
+        rmp::encode::write_str(w, "dependsOn")?;
+        let deps = ex.map(|e| e.depends_on.as_slice()).unwrap_or(&[]);
+        rmp::encode::write_array_len(w, deps.len() as u32)?;
+        for dep in deps { dep.with_str(|s| rmp::encode::write_str(w, s))?; }
+        rmp::encode::write_str(w, "parentId")?;
+        match ex.and_then(|e| e.parent_id.as_ref()) {
+            Some(p) => p.with_str(|s| rmp::encode::write_str(w, s))?,
+            None => rmp::encode::write_nil(w)?,
+        }
+        rmp::encode::write_str(w, "childrenIds")?;
+        let children = ex.map(|e| e.children_ids.as_slice()).unwrap_or(&[]);
+        rmp::encode::write_array_len(w, children.len() as u32)?;
+        for c in children { c.with_str(|s| rmp::encode::write_str(w, s))?; }
+        write_kv_u64(w, "childrenCompleted", ex.map(|e| e.children_completed).unwrap_or(0) as u64)?;
+        rmp::encode::write_str(w, "tags")?;
+        let tags = rec.tags_slice();
+        if tags.is_empty() {
+            rmp::encode::write_array_len(w, 0)?;
+        } else {
+            let mut resolved = smallvec::SmallVec::<[String; 4]>::new();
+            for t in tags {
+                if let Some(s) = interner.resolve(t.0) { resolved.push(s); }
             }
+            rmp::encode::write_array_len(w, resolved.len() as u32)?;
+            for s in &resolved { rmp::encode::write_str(w, s)?; }
         }
-        rmp::encode::write_array_len(w, resolved.len() as u32)?;
-        for s in &resolved {
-            rmp::encode::write_str(w, s)?;
+        rmp::encode::write_str(w, "groupId")?;
+        if rec.group_sym == UNLINKED {
+            rmp::encode::write_nil(w)?;
+        } else {
+            interner.with_resolved(rec.group_sym, |opt| -> std::io::Result<()> {
+                match opt { Some(s) => rmp::encode::write_str(w, s)?, None => rmp::encode::write_nil(w)? }
+                Ok(())
+            })?;
         }
-    }
-    // 24. groupId
-    rmp::encode::write_str(w, "groupId")?;
-    if rec.group_sym == UNLINKED {
-        rmp::encode::write_nil(w)?;
-    } else {
-        interner.with_resolved(rec.group_sym, |opt| -> std::io::Result<()> {
-            match opt {
-                Some(s) => rmp::encode::write_str(w, s)?,
-                None => rmp::encode::write_nil(w)?,
+        write_kv_u64(w, "progress", rec.progress as u64)?;
+        write_kv_opt_str(w, "progressMessage", ex.and_then(|e| e.progress_message.as_deref()))?;
+        rmp::encode::write_str(w, "stacktrace")?;
+        match ex.and_then(|e| e.stacktrace.as_ref()) {
+            Some(st) => {
+                rmp::encode::write_array_len(w, st.len() as u32)?;
+                for line in st { rmp::encode::write_str(w, line)?; }
             }
-            Ok(())
-        })?;
-    }
-    // 25..27
-    write_kv_u64(w, "progress", rec.progress as u64)?;
-    write_kv_opt_str(w, "progressMessage", ex.and_then(|e| e.progress_message.as_deref()))?;
-    rmp::encode::write_str(w, "stacktrace")?;
-    match ex.and_then(|e| e.stacktrace.as_ref()) {
-        Some(st) => {
-            rmp::encode::write_array_len(w, st.len() as u32)?;
-            for line in st {
-                rmp::encode::write_str(w, line)?;
+            None => rmp::encode::write_nil(w)?,
+        }
+        write_keep_jobs_policy(w, "removeOnComplete", &rec.remove_on_complete_policy())?;
+        write_keep_jobs_policy(w, "removeOnFail", &rec.remove_on_fail_policy())?;
+        rmp::encode::write_str(w, "repeat")?;
+        match ex.and_then(|e| e.repeat.as_ref()) {
+            Some(rep) => {
+                let j = serde_json::to_value(rep).unwrap_or(serde_json::Value::Null);
+                let rmpv_val = crate::codec::js_safe::json_to_rmpv(&j);
+                crate::codec::js_safe::encode_js_safe_value_into(w, &rmpv_val)?;
             }
+            None => rmp::encode::write_nil(w)?,
         }
-        None => rmp::encode::write_nil(w)?,
     }
-    // 28..30
-    write_keep_jobs_policy(w, "removeOnComplete", &rec.remove_on_complete_policy())?;
-    write_keep_jobs_policy(w, "removeOnFail", &rec.remove_on_fail_policy())?;
-    rmp::encode::write_str(w, "repeat")?;
-    match ex.and_then(|e| e.repeat.as_ref()) {
-        Some(rep) => {
-            let j = serde_json::to_value(rep).unwrap_or(serde_json::Value::Null);
-            let rmpv_val = crate::codec::js_safe::json_to_rmpv(&j);
-            crate::codec::js_safe::encode_js_safe_value_into(w, &rmpv_val)?;
-        }
-        None => rmp::encode::write_nil(w)?,
-    }
-    // 31..47
+
+    // 31..47 (fast static memcpy for fields 32..46!)
     write_kv_i64(w, "lastHeartbeat", ex.map(|e| e.last_heartbeat).unwrap_or(rec.created_at))?;
-    write_kv_opt_i64(w, "stallTimeout", ex.and_then(|e| e.stall_timeout))?;
-    write_kv_u64(w, "stallCount", rec.stall_count as u64)?;
-    write_kv_u64(w, "stackTraceLimit", ex.map(|e| e.stack_trace_limit).unwrap_or(DEFAULT_STACK_TRACE_LIMIT) as u64)?;
-    write_kv_opt_i64(w, "keepLogs", ex.and_then(|e| e.keep_logs.map(|v| v as i64)))?;
-    write_kv_opt_i64(w, "sizeLimit", ex.and_then(|e| e.size_limit.map(|v| v as i64)))?;
-    write_kv_bool(w, "failParentOnFailure", rec.flags.has(JobFlags::FAIL_PARENT_ON_FAILURE))?;
-    write_kv_bool(w, "removeDependencyOnFailure", rec.flags.has(JobFlags::REMOVE_DEP_ON_FAILURE))?;
-    write_kv_bool(w, "continueParentOnFailure", rec.flags.has(JobFlags::CONTINUE_PARENT_ON_FAILURE))?;
-    write_kv_bool(w, "ignoreDependencyOnFailure", rec.flags.has(JobFlags::IGNORE_DEP_ON_FAILURE))?;
-    write_kv_opt_i64(w, "deduplicationTtl", ex.and_then(|e| e.deduplication_ttl))?;
-    write_kv_bool(w, "deduplicationExtend", rec.flags.has(JobFlags::DEDUP_EXTEND))?;
-    write_kv_bool(w, "deduplicationReplace", rec.flags.has(JobFlags::DEDUP_REPLACE))?;
-    write_kv_opt_str(w, "debounceId", ex.and_then(|e| e.debounce_id.as_deref()))?;
-    write_kv_opt_i64(w, "debounceTtl", ex.and_then(|e| e.debounce_ttl))?;
-    write_kv_bool(w, "durable", rec.flags.has(JobFlags::DURABLE))?;
+    if is_plain_tail(rec, ex) {
+        w.write_all(plain_tail_bytes())?;
+    } else {
+        write_kv_opt_i64(w, "stallTimeout", ex.and_then(|e| e.stall_timeout))?;
+        write_kv_u64(w, "stallCount", rec.stall_count as u64)?;
+        write_kv_u64(w, "stackTraceLimit", ex.map(|e| e.stack_trace_limit).unwrap_or(DEFAULT_STACK_TRACE_LIMIT) as u64)?;
+        write_kv_opt_i64(w, "keepLogs", ex.and_then(|e| e.keep_logs.map(|v| v as i64)))?;
+        write_kv_opt_i64(w, "sizeLimit", ex.and_then(|e| e.size_limit.map(|v| v as i64)))?;
+        write_kv_bool(w, "failParentOnFailure", rec.flags.has(JobFlags::FAIL_PARENT_ON_FAILURE))?;
+        write_kv_bool(w, "removeDependencyOnFailure", rec.flags.has(JobFlags::REMOVE_DEP_ON_FAILURE))?;
+        write_kv_bool(w, "continueParentOnFailure", rec.flags.has(JobFlags::CONTINUE_PARENT_ON_FAILURE))?;
+        write_kv_bool(w, "ignoreDependencyOnFailure", rec.flags.has(JobFlags::IGNORE_DEP_ON_FAILURE))?;
+        write_kv_opt_i64(w, "deduplicationTtl", ex.and_then(|e| e.deduplication_ttl))?;
+        write_kv_bool(w, "deduplicationExtend", rec.flags.has(JobFlags::DEDUP_EXTEND))?;
+        write_kv_bool(w, "deduplicationReplace", rec.flags.has(JobFlags::DEDUP_REPLACE))?;
+        write_kv_opt_str(w, "debounceId", ex.and_then(|e| e.debounce_id.as_deref()))?;
+        write_kv_opt_i64(w, "debounceTtl", ex.and_then(|e| e.debounce_ttl))?;
+        write_kv_bool(w, "durable", rec.flags.has(JobFlags::DURABLE))?;
+    }
     write_timeline(w, ex.map(|e| e.timeline.as_slice()).unwrap_or(&[]))?;
 
     // Optional fields (up to 11)
@@ -215,13 +206,14 @@ mod tests {
             plain_id,
             qid,
             PlainJobInput {
-                name: "welcome".to_string(),
-                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({"a": 1, "ts": 1700000000000i64})).unwrap(),
+                name: "welcome".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({"a": 1, "ts": 1700000000000i64})).unwrap().into(),
                 priority: 5.0,
                 delay: 0,
                 max_attempts: 4,
                 timeout: Some(5000),
                 lifo: true,
+                durable: false,
                 weight: 2,
             },
             1_700_000_000_000,
@@ -253,10 +245,10 @@ mod tests {
         rich_rec.extras_mut().attempts_started = 1;
         rich_rec.extras_mut().processed_by = Some("w-1".into());
         rich_rec.push_timeline(JobTimelineEntry {
-            state: "active".to_string(),
+            state: std::borrow::Cow::Borrowed("active"),
             timestamp: 1_700_000_000_600,
             attempt: Some(1),
-            worker: Some("w-1".to_string()),
+            worker: Some("w-1".into()),
             error: None,
         });
         let mut c = Vec::new();

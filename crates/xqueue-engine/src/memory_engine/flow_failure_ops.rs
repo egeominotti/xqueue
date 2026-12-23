@@ -77,7 +77,7 @@ impl ShardedMemoryEngine {
             let pidx = self.proc_shard_idx(&ff.parent_id);
             let entry = self.processing_shards[pidx].write().active.remove(&ff.parent_id)?;
             if let Some(ref cid) = entry.client_id
-                && let Some(set) = self.client_jobs.write().get_mut(cid)
+                && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
             {
                 set.remove(&ff.parent_id);
             }
@@ -143,13 +143,15 @@ impl ShardedMemoryEngine {
         let _ = self
             .persistence
             .delete_flow_failure(&ff.parent_id, &ff.child_id);
-        {
+        let evicted_dlq = {
             let mut shard = self.shards[sidx].write();
             let q = shard.get_or_create(qname, loc.queue_id);
-            if let Some(ref uk) = pview.unique_key {
-                q.unique_keys.release_if_owner(uk, &ff.parent_id);
-            }
-            q.dlq.push(dlq_entry);
+            if let Some(ref uk) = pview.unique_key { q.unique_keys.release_if_owner(uk, &ff.parent_id); }
+            q.dlq.push(dlq_entry)
+        };
+        if let Some(ev_id) = evicted_dlq {
+            self.job_index.remove_if_kind(&ev_id, JobLocationKind::Dlq);
+            let _ = self.persistence.delete_dlq_entry(qname, &ev_id);
         }
         self.job_index
             .insert(ff.parent_id.clone(), JobLocation::dlq(sidx, loc.queue_id));

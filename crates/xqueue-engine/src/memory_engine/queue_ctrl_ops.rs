@@ -158,10 +158,11 @@ impl ShardedMemoryEngine {
         }
         // Clear completed snapshots belonging to this queue
         {
+            let qid = self.interner.intern_queue(queue);
             let mut snaps = self.completed_job_snapshots.write();
             let comp_ids: Vec<CompactJobId> = snaps
                 .keys()
-                .filter(|id| snaps.peek(id).is_some_and(|j| j.queue == queue))
+                .filter(|id| snaps.peek(id).is_some_and(|r| r.queue == qid))
                 .cloned()
                 .collect();
             let mut comp = self.completed_jobs.write();

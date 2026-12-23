@@ -5,8 +5,8 @@ use crate::memory_engine::ShardedMemoryEngine;
 use xqueue_core::error::XResult;
 use xqueue_core::{
     AttemptRecord, CompactJobId, EventType, FailureReason, FlowFailureMode, FlowFailureRecord,
-    JobEvent, JobInput, JobLocation, JobRecord, JobState, JobTimelineEntry, KeepJobsPolicy,
-    QueueId, TransitionOutcome,
+    JobEvent, JobInput, JobLocation, JobLocationKind, JobRecord, JobState, JobTimelineEntry,
+    KeepJobsPolicy, QueueId, TransitionOutcome,
 };
 
 impl ShardedMemoryEngine {
@@ -29,7 +29,7 @@ impl ShardedMemoryEngine {
         rec.state = JobState::Failed;
         rec.extras_mut().completed_at = Some(now);
         rec.push_timeline(JobTimelineEntry {
-            state: "failed".to_string(),
+            state: std::borrow::Cow::Borrowed("failed"),
             timestamp: now,
             attempt: Some(rec.attempts as u32),
             worker: None,
@@ -117,7 +117,6 @@ impl ShardedMemoryEngine {
             let mut evicted_ids = Vec::new();
             if !remove_immediately {
                 if let Some(ev_id) = q.dlq.push(dlq_entry) {
-                    self.job_index.remove(&ev_id);
                     evicted_ids.push(ev_id);
                 }
                 // Enforce KeepJobsPolicy count/age on DLQ if specified
@@ -136,6 +135,7 @@ impl ShardedMemoryEngine {
             (next, evicted_ids)
         };
         for ev_id in evicted_dlq_ids {
+            self.job_index.remove_if_kind(&ev_id, JobLocationKind::Dlq);
             let _ = self.persistence.delete_dlq_entry(queue, &ev_id);
         }
 

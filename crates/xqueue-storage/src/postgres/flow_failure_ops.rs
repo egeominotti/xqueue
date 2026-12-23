@@ -102,7 +102,7 @@ impl PostgresEngine {
         parent.failed_reason = Some(msg.clone());
         if parent.timeline.len() < MAX_TIMELINE_ENTRIES {
             parent.timeline.push(JobTimelineEntry {
-                state: "failed".to_string(),
+                state: std::borrow::Cow::Borrowed("failed"),
                 timestamp: now,
                 attempt: None,
                 worker: None,

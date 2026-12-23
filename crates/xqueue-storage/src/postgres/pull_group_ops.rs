@@ -12,11 +12,68 @@ pub(crate) struct ClaimCandidateRow {
     pub(crate) group_id: Option<String>,
 }
 
+/// Index-backed ungrouped candidate claim: splits LIFO (`xqueue_jobs_lifo_ready_idx`) and
+/// FIFO (`xqueue_jobs_fifo_ready_idx`) into top-K branches before merging at most `2 * $6` rows
+/// in RAM, avoiding full-queue external merge sorts on large backlogs while preserving exact
+/// `(priority DESC, lifo DESC, lifo-id DESC / fifo-run_at ASC, id ASC)` semantics.
+pub(crate) const UNGROUPED_CANDIDATES_SQL: &str = "\
+WITH lifo_c AS ( \
+    SELECT j.id, j.payload, j.weight, j.timeout, j.group_id, j.priority, j.lifo, j.run_at \
+    FROM xqueue_jobs AS j \
+    WHERE j.namespace = $1 AND j.queue = $2 \
+      AND j.group_id IS NULL AND j.lifo \
+      AND j.state IN ('waiting','prioritized','delayed') \
+      AND j.run_at <= $3 \
+      AND (j.ttl IS NULL OR j.created_at + j.ttl >= $4) \
+      AND ($5::TEXT[] = '{}' OR j.tags @> $5) \
+      AND NOT EXISTS ( \
+          SELECT 1 FROM xqueue_dependencies AS d \
+          WHERE d.namespace = j.namespace AND d.job_id = j.id \
+            AND NOT EXISTS ( \
+                SELECT 1 FROM xqueue_completions AS c \
+                WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id \
+            ) \
+      ) \
+    ORDER BY j.priority DESC, j.id DESC \
+    LIMIT $6 \
+    FOR UPDATE OF j SKIP LOCKED \
+), fifo_c AS ( \
+    SELECT j.id, j.payload, j.weight, j.timeout, j.group_id, j.priority, j.lifo, j.run_at \
+    FROM xqueue_jobs AS j \
+    WHERE j.namespace = $1 AND j.queue = $2 \
+      AND j.group_id IS NULL AND NOT j.lifo \
+      AND j.state IN ('waiting','prioritized','delayed') \
+      AND j.run_at <= $3 \
+      AND (j.ttl IS NULL OR j.created_at + j.ttl >= $4) \
+      AND ($5::TEXT[] = '{}' OR j.tags @> $5) \
+      AND NOT EXISTS ( \
+          SELECT 1 FROM xqueue_dependencies AS d \
+          WHERE d.namespace = j.namespace AND d.job_id = j.id \
+            AND NOT EXISTS ( \
+                SELECT 1 FROM xqueue_completions AS c \
+                WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id \
+            ) \
+      ) \
+    ORDER BY j.priority DESC, j.run_at ASC, j.id ASC \
+    LIMIT $6 \
+    FOR UPDATE OF j SKIP LOCKED \
+) \
+SELECT id, payload, weight, timeout, group_id \
+FROM (SELECT * FROM lifo_c UNION ALL SELECT * FROM fifo_c) AS merged \
+ORDER BY priority DESC, \
+         CASE WHEN lifo THEN 0 ELSE 1 END, \
+         CASE WHEN lifo THEN id END DESC, \
+         CASE WHEN NOT lifo THEN run_at END ASC, \
+         id ASC \
+LIMIT $6";
+
 impl PostgresEngine {
     /// Select ready ungrouped candidates (`group_id IS NULL`) enforcing TTL & unmet dependencies.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn select_ungrouped_candidates_tx(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
+        stmt: &tokio_postgres::Statement,
         queue: &str,
         now: i64,
         eligible_before: i64,
@@ -28,29 +85,7 @@ impl PostgresEngine {
         }
         let rows = tx
             .query(
-                "SELECT j.id, j.payload, j.weight, j.timeout, j.group_id
-                 FROM xqueue_jobs AS j
-                 WHERE j.namespace = $1 AND j.queue = $2
-                   AND j.group_id IS NULL
-                   AND j.state IN ('waiting','prioritized','delayed')
-                   AND j.run_at <= $3
-                   AND (j.ttl IS NULL OR j.created_at + j.ttl >= $4)
-                   AND ($5::TEXT[] = '{}' OR j.tags @> $5)
-                   AND NOT EXISTS (
-                       SELECT 1 FROM xqueue_dependencies AS d
-                       WHERE d.namespace = j.namespace AND d.job_id = j.id
-                         AND NOT EXISTS (
-                             SELECT 1 FROM xqueue_completions AS c
-                             WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id
-                         )
-                   )
-                 ORDER BY j.priority DESC,
-                          CASE WHEN j.lifo THEN 0 ELSE 1 END,
-                          CASE WHEN j.lifo THEN j.id END DESC,
-                          CASE WHEN NOT j.lifo THEN j.run_at END ASC,
-                          j.id ASC
-                 LIMIT $6
-                 FOR UPDATE OF j SKIP LOCKED",
+                stmt,
                 &[&self.config.namespace, &queue, &eligible_before, &now, &tags, &capacity],
             )
             .await

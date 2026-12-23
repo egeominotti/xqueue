@@ -90,6 +90,40 @@ pub fn generate_uuid_v7_u128() -> u128 {
     ((ts as u128) << 80) | ((ver_seq as u128) << 64) | (variant_rand as u128)
 }
 
+/// Reserve `count` consecutive monotonic UUIDv7 `(ts, seq)` slots with ONE single atomic CAS.
+/// Returns `(start_ts, start_seq)` where item `i` uses slot `(start_ts << 12) + start_seq + i`.
+#[inline]
+pub fn generate_uuid_v7_batch_u128(count: usize, now_ms_val: i64) -> (u64, u64) {
+    let n = count.max(1) as u64;
+    let now = (now_ms_val.max(0) as u64) & 0x0000_ffff_ffff_ffff;
+    let now_packed = now << 12;
+    loop {
+        let prev = LAST_UUID_TS_SEQ.load(AtomicOrdering::Relaxed);
+        let start = if now_packed > prev { now_packed } else { prev + 1 };
+        let end = start + n - 1;
+        if LAST_UUID_TS_SEQ
+            .compare_exchange_weak(prev, end, AtomicOrdering::Relaxed, AtomicOrdering::Relaxed)
+            .is_ok()
+        {
+            return (start >> 12, start & 0x0fff);
+        }
+    }
+}
+
+/// Construct a shard-pinned RFC 9562 UUIDv7 `CompactJobId` from a reserved batch slot offset.
+#[inline]
+pub fn generate_job_id_from_ts_seq(start_ts: u64, start_seq: u64, offset: usize, shard: usize) -> CompactJobId {
+    let packed = (start_ts << 12) + start_seq + (offset as u64);
+    let ts = packed >> 12;
+    let seq = packed & 0x0fff;
+    let rand_tail = next_uuid_rand64();
+    let ver_seq: u16 = 0x7000 | (seq as u16);
+    let variant_rand: u64 = (0b10u64 << 62) | (rand_tail & 0x3fff_ffff_ffff_ffff);
+    let mut bytes = (((ts as u128) << 80) | ((ver_seq as u128) << 64) | (variant_rand as u128)).to_be_bytes();
+    bytes[15] = (bytes[15] & 0xc0) | ((shard as u8) & 0x3f);
+    CompactJobId::UuidV7(bytes)
+}
+
 /// Generate a monotonic UUIDv7 job ID with zero heap allocation.
 #[inline]
 pub fn generate_job_id() -> CompactJobId {
@@ -193,13 +227,8 @@ impl PartialEq for CompactJobId {
 impl std::hash::Hash for CompactJobId {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Canonical lowercase UUID strings are always normalized to `UuidV7` by `from_str_smart`,
-        // so direct 16-byte hashing is collision-free and avoids 36-byte hex formatting on hot paths.
         match self {
-            Self::UuidV7(bytes) => {
-                state.write_u8(0);
-                state.write(bytes);
-            }
+            Self::UuidV7(bytes) => state.write_u128(u128::from_ne_bytes(*bytes)),
             Self::Custom(s) => {
                 state.write_u8(1);
                 s.as_bytes().hash(state);

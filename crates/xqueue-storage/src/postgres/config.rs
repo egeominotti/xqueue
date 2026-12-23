@@ -21,7 +21,7 @@ impl PostgresConfig {
             url: url.into(),
             namespace: "default".to_string(),
             broker_id: format!("broker-{}", generate_uuid_v7_string()),
-            pool_size: 8,
+            pool_size: 16,
             lease_duration_ms: DEFAULT_LOCK_TTL_MS,
             poll_interval_ms: 250,
             statement_timeout_ms: 30_000,

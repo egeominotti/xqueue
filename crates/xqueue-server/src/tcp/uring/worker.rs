@@ -138,7 +138,7 @@ impl WorkerState {
         if conn.send_inflight.is_some() || conn.write_pending.is_empty() {
             return;
         }
-        let buf = conn.write_pending.split().to_vec();
+        let buf = conn.write_pending.split();
         let ptr = buf.as_ptr();
         let len = buf.len() as u32;
         conn.send_inflight = Some((buf, 0));

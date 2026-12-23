@@ -79,6 +79,9 @@ CREATE INDEX IF NOT EXISTS xqueue_jobs_fifo_ready_idx
 CREATE INDEX IF NOT EXISTS xqueue_jobs_lifo_ready_idx
     ON xqueue_jobs (namespace, queue, priority DESC, id DESC)
     WHERE group_id IS NULL AND lifo AND state IN ('waiting','prioritized','delayed');
+CREATE INDEX IF NOT EXISTS xqueue_jobs_ttl_ready_idx
+    ON xqueue_jobs (namespace, queue, (created_at + ttl))
+    WHERE ttl IS NOT NULL AND state IN ('waiting','prioritized','delayed');
 CREATE INDEX IF NOT EXISTS xqueue_jobs_tags_gin_idx
     ON xqueue_jobs USING GIN (tags)
     WHERE state IN ('waiting','prioritized','delayed');

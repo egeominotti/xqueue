@@ -151,19 +151,19 @@ pub fn check_json_content_type(headers: &HeaderMap, body_bytes: &[u8]) -> Result
     let Some(raw_ct) = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
         return Ok(());
     };
-    let media_type = raw_ct
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if media_type.is_empty() || media_type == "application/json" || media_type.ends_with("+json") {
+    let media_type = raw_ct.split(';').next().unwrap_or("").trim();
+    let mt_bytes = media_type.as_bytes();
+    let is_plus_json =
+        mt_bytes.len() > 5 && mt_bytes[mt_bytes.len() - 5..].eq_ignore_ascii_case(b"+json");
+    if media_type.is_empty()
+        || media_type.eq_ignore_ascii_case("application/json")
+        || is_plus_json
+    {
         return Ok(());
     }
-    if matches!(
-        media_type.as_str(),
-        "application/x-www-form-urlencoded" | "multipart/form-data"
-    ) {
+    if media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        || media_type.eq_ignore_ascii_case("multipart/form-data")
+    {
         return Err("Unsupported Media Type: expected application/json");
     }
     let has_browser_signal = headers.contains_key(header::ORIGIN)

@@ -47,7 +47,7 @@ impl ShardedMemoryEngine {
         let started_at = rec.started_at().unwrap_or(now);
 
         if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid)
+            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
         {
             set.remove(id);
         }
@@ -210,7 +210,7 @@ impl ShardedMemoryEngine {
             JobState::Waiting
         };
         rec.push_timeline(JobTimelineEntry {
-            state: "retried".to_string(),
+            state: std::borrow::Cow::Borrowed("retried"),
             timestamp: now,
             attempt: Some(rec.attempts as u32),
             worker: None,

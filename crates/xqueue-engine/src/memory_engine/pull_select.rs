@@ -7,7 +7,8 @@ use crate::shard::QueueData;
 use xqueue_core::group::GroupDequeueOutcome;
 use xqueue_core::heap::{HeapSlotField, cmp_ready_ungrouped};
 use xqueue_core::{
-    GroupSym, JobRecord, JobState, JobTimelineEntry, PullOptions, QueueId, SlotKey, TagId,
+    CompactStr, GroupSym, JobRecord, JobState, JobTimelineEntry, PullOptions, QueueId, SlotKey,
+    TagId,
 };
 
 impl ShardedMemoryEngine {
@@ -39,11 +40,18 @@ impl ShardedMemoryEngine {
         let sidx = self.queue_shard_idx(queue);
         let qid = self.interner.intern_queue(queue);
 
-        let resolved_worker_name: Option<String> = opts.worker_name.clone().or_else(|| {
-            opts.owner
-                .as_deref()
-                .map(|o| self.workers.name_for_owner(o).unwrap_or_else(|| o.to_string()))
-        });
+        let resolved_worker_name: Option<CompactStr> = opts
+            .worker_name
+            .as_deref()
+            .map(CompactStr::from_str_slice)
+            .or_else(|| {
+                opts.owner.as_deref().map(|o| {
+                    self.workers
+                        .name_for_owner(o)
+                        .map(CompactStr::from)
+                        .unwrap_or_else(|| CompactStr::from_str_slice(o))
+                })
+            });
 
         let mut claimed_records: Vec<(JobRecord, Option<GroupSym>)> = Vec::with_capacity(count);
         let mut expired_records: Vec<JobRecord> = Vec::new();
@@ -133,11 +141,11 @@ impl ShardedMemoryEngine {
                     ex.last_heartbeat = now;
                     ex.attempts_started = ex.attempts_started.saturating_add(1);
                     if let Some(ref wn) = resolved_worker_name {
-                        ex.processed_by = Some(wn.clone().into_boxed_str());
+                        ex.processed_by = Some(wn.clone());
                     }
                 }
                 rec.push_timeline(JobTimelineEntry {
-                    state: "active".to_string(),
+                    state: std::borrow::Cow::Borrowed("active"),
                     timestamp: now,
                     attempt: Some(rec.attempts as u32 + 1),
                     worker: resolved_worker_name.clone(),

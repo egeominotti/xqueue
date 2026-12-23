@@ -14,6 +14,7 @@
 
 mod broadcast_snapshots;
 mod fast_push;
+mod fast_push_json;
 mod handler;
 mod health;
 mod helpers;

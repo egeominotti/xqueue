@@ -2,6 +2,7 @@
 
 use super::scanner::{read_u16, read_u32, scan_msgpack_value_flags};
 use crate::id::CompactJobId;
+use crate::slab::{CompactBytes, CompactStr};
 use crate::types::{MAX_BATCH_COMMAND_ITEMS, MAX_MSGPACK_DEPTH, PlainJobInput};
 use crate::validation::clamp_duration_ms;
 
@@ -32,7 +33,7 @@ pub(super) fn read_array_len(buf: &[u8], pos: &mut usize) -> Option<usize> {
 }
 
 #[inline]
-pub(super) fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
+pub(super) fn read_str_bytes<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
     let tag = *buf.get(*pos)?;
     *pos += 1;
     let len = match tag {
@@ -48,9 +49,14 @@ pub(super) fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
     };
     let end = pos.checked_add(len)?;
     let slice = buf.get(*pos..end)?;
-    let s = std::str::from_utf8(slice).ok()?;
     *pos = end;
-    Some(s)
+    Some(slice)
+}
+
+#[inline]
+pub(super) fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
+    let slice = read_str_bytes(buf, pos)?;
+    std::str::from_utf8(slice).ok()
 }
 
 #[inline]
@@ -120,19 +126,20 @@ pub(super) fn parse_plain_job_map(buf: &[u8], pos: &mut usize) -> Option<PlainJo
     let mut max_attempts = 3u32;
     let mut timeout: Option<i64> = None;
     let mut lifo = false;
+    let mut durable = false;
     let mut weight = 1u64;
 
     for _ in 0..pairs {
-        let key = read_str(buf, pos)?;
+        let key = read_str_bytes(buf, pos)?;
         if read_nil_or_ext0(buf, pos) {
-            if key == "data" {
+            if key == b"data" {
                 data_slice = Some(&[0xc0]);
             }
             continue;
         }
         match key {
-            "name" => name = Some(read_str(buf, pos)?),
-            "data" => {
+            b"name" => name = Some(read_str(buf, pos)?),
+            b"data" => {
                 let start = *pos;
                 let (end, needs_norm) =
                     scan_msgpack_value_flags(buf, start, MAX_MSGPACK_DEPTH - 2).ok()?;
@@ -142,17 +149,17 @@ pub(super) fn parse_plain_job_map(buf: &[u8], pos: &mut usize) -> Option<PlainJo
                 data_slice = Some(&buf[start..end]);
                 *pos = end;
             }
-            "priority" => priority = read_number_f64(buf, pos)?,
-            "delay" => delay = clamp_duration_ms(read_number_f64(buf, pos)?).ok()?,
-            "maxAttempts" | "attempts" => {
+            b"priority" => priority = read_number_f64(buf, pos)?,
+            b"delay" => delay = clamp_duration_ms(read_number_f64(buf, pos)?).ok()?,
+            b"maxAttempts" | b"attempts" => {
                 let a = read_number_f64(buf, pos)?;
                 if !a.is_finite() {
                     return None;
                 }
                 max_attempts = a.ceil().clamp(1.0, i32::MAX as f64) as u32;
             }
-            "timeout" => timeout = Some(clamp_duration_ms(read_number_f64(buf, pos)?).ok()?),
-            "lifo" => {
+            b"timeout" => timeout = Some(clamp_duration_ms(read_number_f64(buf, pos)?).ok()?),
+            b"lifo" => {
                 let tag = *buf.get(*pos)?;
                 *pos += 1;
                 lifo = match tag {
@@ -161,7 +168,16 @@ pub(super) fn parse_plain_job_map(buf: &[u8], pos: &mut usize) -> Option<PlainJo
                     _ => return None,
                 };
             }
-            "weight" => {
+            b"durable" => {
+                let tag = *buf.get(*pos)?;
+                *pos += 1;
+                durable = match tag {
+                    0xc2 => false,
+                    0xc3 => true,
+                    _ => return None,
+                };
+            }
+            b"weight" => {
                 let w = read_number_f64(buf, pos)?;
                 if !w.is_finite() || w.fract() != 0.0 || w <= 0.0 || w > 9_007_199_254_740_991.0 {
                     return None;
@@ -177,15 +193,16 @@ pub(super) fn parse_plain_job_map(buf: &[u8], pos: &mut usize) -> Option<PlainJo
         return None;
     }
     Some(PlainJobInput {
-        name: name.to_string(),
+        name: CompactStr::from_str_slice(name),
         data_msgpack: data_slice
-            .map(|ds| ds.to_vec().into_boxed_slice())
-            .unwrap_or_else(|| vec![0xc0].into_boxed_slice()),
+            .map(CompactBytes::from_slice)
+            .unwrap_or_else(CompactBytes::nil),
         priority,
         delay,
         max_attempts,
         timeout,
         lifo,
+        durable,
         weight,
     })
 }

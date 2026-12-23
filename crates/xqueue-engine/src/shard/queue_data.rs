@@ -95,6 +95,20 @@ impl QueueData {
         }
     }
 
+    /// Ultra-fast enqueue for pre-built plain ungrouped jobs (no tags, no deps, no group).
+    /// Skips `id.clone()`, `tags_slice().to_vec()`, and redundant slab generation lookups.
+    #[inline]
+    pub fn enqueue_plain_slot(&mut self, key: SlotKey, is_delayed: bool) {
+        self.temporal.push_back(key.index, &mut self.slab);
+        if is_delayed {
+            self.delayed_heap
+                .push(key, &mut self.slab, HeapSlotField::Delayed, cmp_delayed);
+        } else {
+            self.ready_heap
+                .push(key, &mut self.slab, HeapSlotField::Primary, cmp_ready_ungrouped);
+        }
+    }
+
     /// Insert an already-allocated `SlotKey` into the appropriate structure (waitingDeps,
     /// waitingChildren, group lane, delayed heap, or ready heap) + temporal list.
     pub fn enqueue_slot(

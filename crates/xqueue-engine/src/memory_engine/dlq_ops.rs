@@ -137,17 +137,18 @@ impl ShardedMemoryEngine {
         let targets: Vec<CompactJobId> = if let Some(jid) = id {
             vec![jid.clone()]
         } else {
+            let qid = self.interner.intern_queue(queue);
             let snaps = self.completed_job_snapshots.read();
             let cap = count.unwrap_or(100);
             snaps
                 .keys()
                 .filter_map(|k| {
-                    let j = snaps.peek(k)?;
-                    if j.queue != queue {
+                    let rec = snaps.peek(k)?;
+                    if rec.queue != qid {
                         return None;
                     }
                     if let Some(ts) = timestamp
-                        && j.completed_at.unwrap_or(j.created_at) < ts
+                        && rec.completed_at().unwrap_or(rec.created_at) < ts
                     {
                         return None;
                     }

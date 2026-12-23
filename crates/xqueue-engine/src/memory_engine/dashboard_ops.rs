@@ -10,7 +10,7 @@ use xqueue_core::{JobState, now_ms};
 impl ShardedMemoryEngine {
     pub(crate) fn dashboard_queues_impl(&self) -> Vec<DashboardQueuesEntry> {
         let now = now_ms();
-        let mut active_by_queue: HashMap<String, u64> = HashMap::new();
+        let mut active_by_queue: HashMap<xqueue_core::CompactStr, u64> = HashMap::new();
         for p in &self.processing_shards {
             for e in p.read().active.values() {
                 *active_by_queue.entry(e.queue_name.clone()).or_insert(0) += 1;
@@ -26,7 +26,7 @@ impl ShardedMemoryEngine {
                     waiting: w,
                     prioritized: p,
                     delayed: d,
-                    active: *active_by_queue.get(name).unwrap_or(&0),
+                    active: *active_by_queue.get(name.as_str()).unwrap_or(&0),
                     dlq: q.dlq.len() as u64,
                     paused: q.paused,
                 });

@@ -1,6 +1,6 @@
 //! Queue job push, pull, bulk push, batch pull, and job listing HTTP routes.
 
-use super::fast_push::try_fast_http_push;
+use super::fast_push::handle_post_queue_job;
 use super::helpers::{
     cmd_json_resp, err_resp, json_resp, parse_query_multi, pct_decode, read_json_body, run_cmd,
 };
@@ -29,56 +29,13 @@ pub(super) async fn handle_queue_jobs_route(
 ) -> Response {
     match segs {
         ["queues", raw_q, "jobs"] => {
+            if *method == Method::POST {
+                return handle_post_queue_job(state, req, req_origin).await;
+            }
             let queue = match pct_decode(raw_q) {
                 Ok(q) => q,
                 Err(e) => return err_resp(StatusCode::BAD_REQUEST, e, &state.cors, req_origin),
             };
-            if *method == Method::POST {
-                let mut body = match read_json_body(req, false).await {
-                    Ok(b) => b,
-                    Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
-                };
-                if let Some(resp) = try_fast_http_push(state, &queue, &body, req_origin) {
-                    return resp;
-                }
-                // Fixed 19-field allowlist matching `http-routes/queueJobs.ts:44-72` (zero-clone moves)
-                let mut cmd = serde_json::Map::with_capacity(body.len() + 3);
-                cmd.insert("cmd".into(), serde_json::Value::String("PUSH".into()));
-                cmd.insert("queue".into(), serde_json::Value::String(queue));
-                let name_val = match body.remove("name") {
-                    Some(v @ serde_json::Value::String(_)) => v,
-                    _ => serde_json::Value::String("default".into()),
-                };
-                cmd.insert("name".into(), name_val);
-                if let Some(v) = body.remove("maxAttempts").or_else(|| body.remove("attempts")) {
-                    cmd.insert("maxAttempts".into(), v);
-                }
-                for key in [
-                    "data",
-                    "priority",
-                    "delay",
-                    "backoff",
-                    "timeout",
-                    "jobId",
-                    "removeOnComplete",
-                    "removeOnFail",
-                    "durable",
-                    "ttl",
-                    "uniqueKey",
-                    "groupId",
-                    "dependsOn",
-                    "tags",
-                    "weight",
-                    "lifo",
-                    "repeat",
-                ] {
-                    if let Some(v) = body.remove(key) {
-                        cmd.insert(key.into(), v);
-                    }
-                }
-                let r = run_cmd(state, serde_json::Value::Object(cmd)).await;
-                return cmd_json_resp(r, StatusCode::BAD_REQUEST, &state.cors, req_origin);
-            }
             if *method == Method::GET {
                 let timeout = match query.get("timeout") {
                     None => 0i64,

@@ -8,7 +8,8 @@ use crate::shard::ActiveJobEntry;
 use xqueue_core::error::XResult;
 use xqueue_core::{
     CompactJobId, DEFAULT_LOCK_TTL_MS, EventType, FailureReason, GroupSym, Job, JobLocation,
-    JobLock, JobRecord, JobState, PullOptions, QueueId, SlotKey, generate_uuid_v7_string,
+    JobLocationKind, JobLock, JobRecord, JobState, PullOptions, QueueId, SlotKey,
+    generate_uuid_v7_string,
 };
 
 impl ShardedMemoryEngine {
@@ -34,10 +35,14 @@ impl ShardedMemoryEngine {
             let _ = self
                 .persistence
                 .commit_failed_job(&exp_id, queue, Some(&dlq_entry), None);
-            {
+            let evicted_dlq = {
                 let mut shard = self.shards[sidx].write();
                 let q = shard.get_or_create(queue, qid);
-                q.dlq.push(dlq_entry);
+                q.dlq.push(dlq_entry)
+            };
+            if let Some(ev_id) = evicted_dlq {
+                self.job_index.remove_if_kind(&ev_id, JobLocationKind::Dlq);
+                let _ = self.persistence.delete_dlq_entry(queue, &ev_id);
             }
             self.job_index
                 .insert(exp_id.clone(), JobLocation::dlq(sidx, qid));
@@ -117,10 +122,10 @@ impl ShardedMemoryEngine {
                     id.clone(),
                     ActiveJobEntry {
                         record: rec,
-                        queue_name: queue.to_string(),
+                        queue_name: xqueue_core::CompactStr::from_str_slice(queue),
                         lock,
                         delivery_gen: g,
-                        client_id: client_id_owned.clone(),
+                        client_id: client_id_owned.as_deref().map(xqueue_core::CompactStr::from_str_slice),
                         group_sym: gsym_opt,
                     },
                 );

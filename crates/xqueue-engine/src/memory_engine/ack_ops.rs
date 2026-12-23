@@ -115,25 +115,20 @@ impl ShardedMemoryEngine {
         let group_id = rec
             .group_sym_opt()
             .and_then(|g| self.interner.resolve(g.0));
-        let need_view = !remove_immediately || repeat_cfg.is_some();
-        let job_view = if need_view {
+        let need_rec = !remove_immediately || repeat_cfg.is_some();
+        if need_rec {
             rec.state = JobState::Completed;
             rec.extras_mut().completed_at = Some(now);
             rec.extras_mut().checkpoint_result_msgpack = None;
             rec.push_timeline(JobTimelineEntry {
-                state: "completed".to_string(),
+                state: std::borrow::Cow::Borrowed("completed"),
                 timestamp: now,
                 attempt: Some(rec.attempts as u32 + 1),
-                worker: rec
-                    .extras
-                    .as_deref()
-                    .and_then(|e| e.processed_by.as_deref().map(str::to_string)),
+                worker: rec.extras.as_deref().and_then(|e| e.processed_by.clone()),
                 error: None,
             });
-            Some(rec.to_job_view(&self.interner))
-        } else {
-            None
-        };
+        }
+        let repeat_view = repeat_cfg.is_some().then(|| rec.to_job_view(&self.interner));
 
         let any_rev_deps =
             self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
@@ -158,7 +153,7 @@ impl ShardedMemoryEngine {
 
         // Detach client ownership
         if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid)
+            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
         {
             set.remove(id);
         }
@@ -201,11 +196,6 @@ impl ShardedMemoryEngine {
                 .insert(id.clone(), res.clone());
         }
 
-        let repeat_view = if repeat_cfg.is_some() {
-            job_view.clone()
-        } else {
-            None
-        };
         if remove_immediately {
             self.removed_results
                 .lock()
@@ -218,14 +208,15 @@ impl ShardedMemoryEngine {
             if let Some(res) = result_msgpack {
                 self.job_results.write().insert(id.clone(), res);
             }
-            self.completed_jobs.write().insert(id.clone());
-            if let Some(view) = job_view {
-                self.completed_job_snapshots
-                    .write()
-                    .insert(id.clone(), view);
-            }
+            let evicted = self.completed_jobs.write().insert(id.clone());
+            self.completed_job_snapshots
+                .write()
+                .insert(id.clone(), rec);
             self.job_index
                 .insert(id.clone(), JobLocation::completed(sidx, qid));
+            if !evicted.is_empty() {
+                self.evict_completed_metadata(&evicted);
+            }
             // Enforce KeepJobsPolicy count/age retention if specified
             self.apply_keep_jobs_completed(&queue, &eff_policy, now);
         }

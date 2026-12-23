@@ -221,6 +221,7 @@ impl ShardedMemoryEngine {
                 q.slab.compact_if_empty();
             }
         }
+        self.job_index.shrink_if_oversized();
         self.removed_results.lock().evict_expired(now_ms());
     }
 }

@@ -16,12 +16,14 @@ pub(super) const MAX_FAILED_AUTH_ATTEMPTS: u32 = 5;
 pub(super) const MAX_REQ_ID_LENGTH: usize = 256;
 const RECV_CHUNK_BYTES: usize = 16 * 1024;
 const IDLE_BUF_CAP: usize = 8 * 1024;
+const SHRINK_THRESHOLD: usize = 256 * 1024;
 
 pub(super) struct UringConn {
     pub(super) fd: i32,
     pub(super) generation: u32,
     pub(super) conn_id: u64,
     pub(super) client_id: String,
+    pub(super) rl_shard: usize,
     pub(super) peer_ip: String,
     pub(super) authenticated: bool,
     pub(super) failed_auth: u32,
@@ -30,7 +32,8 @@ pub(super) struct UringConn {
     pub(super) recv_inflight: bool,
     pub(super) read_buf: BytesMut,
     pub(super) write_pending: BytesMut,
-    pub(super) send_inflight: Option<(Vec<u8>, usize)>,
+    pub(super) send_inflight: Option<(BytesMut, usize)>,
+    pub(super) pull_scratch: Vec<u8>,
     pub(super) queued_bytes: usize,
     pub(super) in_flight: usize,
     pub(super) awaiting_sub: bool,
@@ -52,6 +55,7 @@ impl UringConn {
         shared: &Arc<UringShared>,
     ) -> Self {
         let client_id = format!("tcp-{conn_id}");
+        let rl_shard = shared.rate_limiter.shard_for_key(&client_id);
         let (close_tx, close_rx) = watch::channel(false);
         let ctx = DispatchContext {
             backend: Arc::clone(&shared.backend),
@@ -66,6 +70,7 @@ impl UringConn {
             generation,
             conn_id,
             client_id,
+            rl_shard,
             peer_ip,
             authenticated: !shared.auth.is_enabled(),
             failed_auth: 0,
@@ -75,6 +80,7 @@ impl UringConn {
             read_buf: BytesMut::with_capacity(IDLE_BUF_CAP),
             write_pending: BytesMut::with_capacity(IDLE_BUF_CAP),
             send_inflight: None,
+            pull_scratch: Vec::new(),
             queued_bytes: 0,
             in_flight: 0,
             awaiting_sub: false,
@@ -227,11 +233,17 @@ impl UringConn {
     }
 
     pub(super) fn shrink_idle_buffers(&mut self) {
-        if self.read_buf.is_empty() && self.read_buf.capacity() > IDLE_BUF_CAP * 4 {
+        if self.in_flight > 0 {
+            return;
+        }
+        if self.read_buf.is_empty() && self.read_buf.capacity() > SHRINK_THRESHOLD {
             self.read_buf = BytesMut::with_capacity(IDLE_BUF_CAP);
         }
-        if self.write_pending.is_empty() && self.write_pending.capacity() > IDLE_BUF_CAP * 4 {
+        if self.write_pending.is_empty() && self.write_pending.capacity() > SHRINK_THRESHOLD {
             self.write_pending = BytesMut::with_capacity(IDLE_BUF_CAP);
+        }
+        if self.pull_scratch.capacity() > SHRINK_THRESHOLD {
+            self.pull_scratch = Vec::new();
         }
     }
 

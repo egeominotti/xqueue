@@ -8,6 +8,20 @@ use ahash::AHashSet;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, Job, JobInput, JobState, generate_job_id, now_ms};
 
+const PLAIN_PUSH_CTE_SQL: &str = "\
+WITH ins AS ( \
+    INSERT INTO xqueue_jobs ( \
+        namespace, id, queue, payload, state, run_at, created_at, \
+        attempts, max_attempts, ttl, timeout, priority, lifo, group_id, \
+        weight, tags, unique_key, unique_expires_at, custom_id, parent_id \
+    ) VALUES ( \
+        $1, $2, $3, $4, $5, $6, $7, \
+        $8, $9, $10, $11, $12, $13, $14, \
+        $15, $16, $17, $18, $19, $20 \
+    ) \
+) \
+SELECT pg_notify('xqueue_jobs_changed', $3)";
+
 impl PostgresEngine {
     pub(crate) async fn insert_job_tx(
         &self,
@@ -157,17 +171,67 @@ impl PostgresEngine {
             .unwrap_or_else(generate_job_id);
         let job = build_job_from_input(queue, id, input, now);
         let mut client = self.get_conn().await?;
-        let tx = client
-            .transaction()
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        let saved = self.insert_job_tx(&tx, &job, now, group_max, None).await?;
-        tx.execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&queue])
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        tx.commit()
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let saved = if group_max.is_none()
+            && job.custom_id.is_none()
+            && job.unique_key.is_none()
+            && job.depends_on.is_empty()
+        {
+            let stmt = client
+                .prepare_cached(PLAIN_PUSH_CTE_SQL)
+                .await
+                .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            let id_str = job.id.to_string_owned();
+            let payload = encode_pg_job(&job);
+            let state_str = job.state.unwrap_or(JobState::Waiting).as_str();
+            let weight = job.weight.unwrap_or(1) as i64;
+            let unique_exp = job
+                .deduplication_ttl
+                .filter(|&t| t > 0)
+                .map(|t| now.saturating_add(t));
+            let parent_str = job.parent_id.as_ref().map(|p| p.to_string_owned());
+            client
+                .execute(
+                    &stmt,
+                    &[
+                        &self.config.namespace,
+                        &id_str,
+                        &job.queue,
+                        &payload,
+                        &state_str,
+                        &job.run_at,
+                        &job.created_at,
+                        &(job.attempts as i32),
+                        &(job.max_attempts as i32),
+                        &job.ttl,
+                        &job.timeout,
+                        &job.priority,
+                        &job.lifo,
+                        &job.group_id,
+                        &weight,
+                        &job.tags,
+                        &job.unique_key,
+                        &unique_exp,
+                        &job.custom_id,
+                        &parent_str,
+                    ],
+                )
+                .await
+                .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            job
+        } else {
+            let tx = client
+                .transaction()
+                .await
+                .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            let saved = self.insert_job_tx(&tx, &job, now, group_max, None).await?;
+            tx.execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&queue])
+                .await
+                .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            tx.commit()
+                .await
+                .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            saved
+        };
         self.throughput.inc_push(1);
         self.waiters.notify(queue, 1);
         Ok(saved)

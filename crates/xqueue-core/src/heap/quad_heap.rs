@@ -38,6 +38,11 @@ impl IndexedQuadHeap {
     }
 
     #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        self.nodes.reserve(additional);
+    }
+
+    #[inline]
     pub fn as_slice(&self) -> &[SlotKey] {
         &self.nodes
     }

@@ -80,13 +80,14 @@ impl ShardedMemoryEngine {
         }
 
         if want(JobState::Completed) {
+            let qid = self.interner.intern_queue(queue);
             let snaps = self.completed_job_snapshots.read();
             let mut res_map = self.job_results.write();
             for id in snaps.keys() {
-                if let Some(j) = snaps.peek(id)
-                    && j.queue == queue
+                if let Some(rec) = snaps.peek(id)
+                    && rec.queue == qid
                 {
-                    let mut cloned = j.clone();
+                    let mut cloned = rec.to_job_view(&self.interner);
                     cloned.state = Some(JobState::Completed);
                     let res = res_map.get(id).cloned();
                     enrich_job_view(&mut cloned, res);

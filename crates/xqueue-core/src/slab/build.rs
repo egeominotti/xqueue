@@ -1,23 +1,26 @@
+use super::inline_buf::CompactBytes;
 use super::record::{JobExtras, JobFlags, JobRecord, UNLINKED};
-use crate::id::{CompactJobId, QueueId, SymbolInterner};
+use crate::id::{CompactJobId, NameId, QueueId, SymbolInterner};
 use crate::types::{JobInput, JobState, KeepJobsPolicy, PlainJobInput};
 
 impl JobRecord {
-    /// Construct a compact `JobRecord` directly from a 64-byte validated `PlainJobInput`
-    /// without touching the 928-byte `JobInput` or allocating `JobExtras` in the common case.
+    /// Construct a compact `JobRecord` directly from a validated `PlainJobInput` with a
+    /// pre-interned `NameId` (avoids repeated `SymbolInterner` lookups in `PUSHB` loops).
     #[inline]
-    pub fn from_plain(
+    pub fn from_plain_with_name_id(
         id: CompactJobId,
         queue: QueueId,
+        name: NameId,
         input: PlainJobInput,
         now: i64,
-        interner: &SymbolInterner,
     ) -> Self {
         let run_at = now.saturating_add(input.delay);
-        let name = interner.intern_name(&input.name);
         let mut flags = JobFlags::default();
         if input.lifo {
             flags.set(JobFlags::LIFO, true);
+        }
+        if input.durable {
+            flags.set(JobFlags::DURABLE, true);
         }
         let state = if run_at > now {
             JobState::Delayed
@@ -61,6 +64,19 @@ impl JobRecord {
             state,
             extras,
         }
+    }
+
+    /// Construct a compact `JobRecord` directly from a validated `PlainJobInput`.
+    #[inline]
+    pub fn from_plain(
+        id: CompactJobId,
+        queue: QueueId,
+        input: PlainJobInput,
+        now: i64,
+        interner: &SymbolInterner,
+    ) -> Self {
+        let name = interner.intern_name(input.name.as_str());
+        Self::from_plain_with_name_id(id, queue, name, input, now)
     }
 
     /// Construct a compact `JobRecord` from a validated `JobInput` without allocating `JobExtras`
@@ -201,7 +217,7 @@ impl JobRecord {
 
         Self {
             id,
-            data_msgpack: input.data_msgpack,
+            data_msgpack: CompactBytes::from_boxed(input.data_msgpack),
             priority: input.priority,
             created_at,
             run_at,

@@ -3,7 +3,7 @@
 
 use super::UringShared;
 use super::conn::{MAX_IN_FLIGHT_PER_CONN, UringConn};
-use super::conn_frames::PendingPlainPush;
+use super::conn_flush::PendingPlainPush;
 use super::mesh::{CoreMesh, CoreMsg, PullBatchMsg};
 use crate::tcp_dispatch::{error_reply, json_data, json_error};
 use std::sync::Arc;
@@ -14,6 +14,7 @@ impl UringConn {
     /// Handle hot authenticated commands directly from the validated raw frame slice
     /// without allocating `rmpv::Value` ASTs or 928-byte `JobInput`s.
     /// Routes non-local queues to their exclusive owner core via the lock-free SPSC mesh.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_handle_fast_frame(
         &mut self,
         slot: usize,
@@ -22,19 +23,21 @@ impl UringConn {
         pending_plain: &mut Vec<PendingPlainPush>,
         mesh: &Arc<CoreMesh>,
         shared: &Arc<UringShared>,
+        now: i64,
     ) -> bool {
         match try_scan_fast_frame(payload) {
             FastFrame::PlainPush { queue, req_id, input } => {
-                if !shared.rate_limiter.is_allowed(&self.client_id) {
-                    self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
-                    self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                if input.durable
+                    && shared.active_conns.load(std::sync::atomic::Ordering::Relaxed) > 2
+                {
+                    self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                    return false;
                 }
                 let max_batch = MAX_IN_FLIGHT_PER_CONN.saturating_sub(self.in_flight).max(1);
                 let same_q = pending_plain.first().is_none_or(|p| p.queue == queue)
                     && pending_plain.len() < max_batch;
                 if !same_q {
-                    self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
+                    self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 }
                 pending_plain.push(PendingPlainPush {
                     queue: queue.to_string(),
@@ -44,8 +47,8 @@ impl UringConn {
                 true
             }
             FastFrame::PlainPushBatch { queue, req_id, inputs } => {
-                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
-                if !shared.rate_limiter.is_allowed(&self.client_id) {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
@@ -97,8 +100,8 @@ impl UringConn {
                 lock_ttl_ms,
                 req_id,
             } => {
-                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
-                if !shared.rate_limiter.is_allowed(&self.client_id) {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
@@ -134,29 +137,32 @@ impl UringConn {
                     client_id: Some(self.client_id.clone()),
                     ..PullOptions::default()
                 };
-                let mut frame = Vec::with_capacity(64 + count.min(64) * 224);
-                if let Some(res) = shared.backend.try_pull_batch_encoded_sync(
+                let mut frame = std::mem::take(&mut self.pull_scratch);
+                frame.clear();
+                let res = shared.backend.try_pull_batch_encoded_sync(
                     queue,
                     count,
                     opts,
                     has_owner,
                     req_id,
                     &mut frame,
-                ) {
-                    match res {
-                        Ok(()) => {
-                            self.queue_frame(&frame);
-                        }
-                        Err(e) => {
-                            self.queue_payload(&error_reply(e, req_id).into_msgpack());
-                        }
+                );
+                let handled = match res {
+                    Some(Ok(())) => {
+                        self.queue_frame(&frame);
+                        true
                     }
-                    return true;
-                }
-                false
+                    Some(Err(e)) => {
+                        self.queue_payload(&error_reply(e, req_id).into_msgpack());
+                        true
+                    }
+                    None => false,
+                };
+                self.pull_scratch = frame;
+                handled
             }
             FastFrame::PlainAck { id, token, req_id } => {
-                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if let Some(res) = shared.backend.try_ack_sync(
                     &CompactJobId::from_str_smart(id),
                     None,
@@ -188,7 +194,7 @@ impl UringConn {
                 false
             }
             FastFrame::PlainAckBatch { ids, tokens, req_id } => {
-                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
                 let uniform_target = (active > 4)
                     .then(|| {
@@ -252,8 +258,8 @@ impl UringConn {
                 false
             }
             FastFrame::Ping { req_id } => {
-                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
-                if !shared.rate_limiter.is_allowed(&self.client_id) {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
@@ -261,8 +267,8 @@ impl UringConn {
                 true
             }
             FastFrame::GetState { id, req_id } => {
-                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared);
-                if !shared.rate_limiter.is_allowed(&self.client_id) {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }

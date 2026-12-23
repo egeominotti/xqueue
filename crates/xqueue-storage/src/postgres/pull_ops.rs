@@ -66,7 +66,6 @@ impl PostgresEngine {
             if remaining == 0 || deferred_skips >= MAX_DEFERRED_FAILURE_SKIPS {
                 break;
             }
-            let _ = self.expire_pending_ttl_jobs(queue).await;
             let raw_claimed = self.claim_batch_once_tx(queue, remaining, &opts, lock_ttl).await?;
 
             if !raw_claimed.is_empty() {
@@ -126,12 +125,16 @@ impl PostgresEngine {
         lock_ttl: i64,
     ) -> XResult<Vec<(Job, Option<String>)>> {
         let mut client = self.get_conn().await?;
+        let _ = self.expire_pending_ttl_jobs_conn(&mut client, queue).await;
+        let stmts = Self::prepare_pull_stmts(&client).await?;
         let tx = client
             .transaction()
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
 
-        let mut qs = self.load_queue_claim_state_tx(&tx, queue).await?;
+        let mut qs = self
+            .load_queue_claim_state_tx(&tx, queue, &stmts.broker, &stmts.qstate)
+            .await?;
         let now = qs.now;
         if qs.paused {
             tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
@@ -172,8 +175,16 @@ impl PostgresEngine {
         let mut candidates: Vec<ClaimCandidateRow> = if affinity_specific {
             Vec::new()
         } else {
-            self.select_ungrouped_candidates_tx(&tx, queue, now, eligible_before, eff_cap, &opts.tags)
-                .await?
+            self.select_ungrouped_candidates_tx(
+                &tx,
+                &stmts.ungrouped,
+                queue,
+                now,
+                eligible_before,
+                eff_cap,
+                &opts.tags,
+            )
+            .await?
         };
         if (candidates.len() as i64) < eff_cap && !affinity_ungrouped {
             qs.group_seq = self.ensure_group_states_tx(&tx, queue, qs.group_seq).await?;
@@ -192,8 +203,12 @@ impl PostgresEngine {
                 .map(|o| self.workers.name_for_owner(o).unwrap_or_else(|| o.to_string()))
         });
 
-        let mut claimed: Vec<(Job, Option<String>)> = Vec::new();
+        let mut claimed: Vec<(Job, Option<String>)> = Vec::with_capacity(candidates.len());
         let mut claimed_groups: Vec<(String, i64)> = Vec::new();
+        let mut upd_ids: Vec<String> = Vec::with_capacity(candidates.len());
+        let mut upd_payloads: Vec<Vec<u8>> = Vec::with_capacity(candidates.len());
+        let mut upd_tokens: Vec<Option<String>> = Vec::with_capacity(candidates.len());
+        let mut upd_lease_untils: Vec<i64> = Vec::with_capacity(candidates.len());
         for row in candidates {
             if let Some(rl) = qs.rate_limit {
                 let needed = row.weight.max(1);
@@ -219,25 +234,34 @@ impl PostgresEngine {
             let tok = opts.owner.as_ref().map(|_| generate_uuid_v7_string());
             let lease_until = claim_lease_until(now, lock_ttl, job.stall_timeout, row.timeout);
 
-            tx.execute(
-                "UPDATE xqueue_jobs
-                 SET state = 'active', payload = $1, started_at = $2, last_heartbeat = $2,
-                     lease_owner = $3, lease_broker_id = $4, lease_broker_session_id = $5,
-                     lease_token = $6, lease_until = $7, lease_duration_ms = $8, lease_renewals = 0,
-                     version = version + 1
-                 WHERE namespace = $9 AND id = $10",
-                &[
-                    &new_payload, &now, &opts.owner, &self.config.broker_id, &self.session_id,
-                    &tok, &lease_until, &lock_ttl, &self.config.namespace, &row.id,
-                ],
-            )
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
-
+            upd_ids.push(row.id);
+            upd_payloads.push(new_payload);
+            upd_tokens.push(tok.clone());
+            upd_lease_untils.push(lease_until);
             if let Some(gid) = row.group_id {
                 claimed_groups.push((gid, row.weight));
             }
             claimed.push((job, tok));
+        }
+
+        if !upd_ids.is_empty() {
+            tx.execute(
+                &stmts.claim_upd,
+                &[
+                    &self.config.namespace,
+                    &now,
+                    &opts.owner,
+                    &self.config.broker_id,
+                    &self.session_id,
+                    &lock_ttl,
+                    &upd_ids,
+                    &upd_payloads,
+                    &upd_tokens,
+                    &upd_lease_untils,
+                ],
+            )
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
         }
 
         if !claimed_groups.is_empty() {

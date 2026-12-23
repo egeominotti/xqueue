@@ -5,6 +5,7 @@ use super::health::{handle_health, handle_prometheus, handle_ready};
 use super::helpers::{
     apply_cors_headers, check_auth, cors_preflight_response, err_resp, parse_query_map, pct_decode,
 };
+use super::fast_push::handle_post_queue_job;
 use super::routes_dashboard::handle_dashboard_route;
 use super::routes_jobs::handle_jobs_route;
 use super::routes_queues::handle_queues_route;
@@ -18,7 +19,8 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::header;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
-use std::net::SocketAddr;
+use std::borrow::Cow;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 
 /// Master HTTP dispatcher covering every xqueue REST, SSE & WebSocket endpoint.
@@ -27,48 +29,37 @@ pub(super) async fn http_master_handler(
     req: Request<Body>,
 ) -> Response {
     let connect_info = req.extensions().get::<ConnectInfo<SocketAddr>>().copied();
-    let method = req.method().clone();
-    let uri = req.uri().clone();
-    let path = uri.path().to_string();
-    let headers = req.headers().clone();
-    let req_origin = headers
+    let req_origin = req
+        .headers()
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .map(ToString::to_string);
-    let host_hdr = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(ToString::to_string);
-    let sec_fetch_site = headers
-        .get("sec-fetch-site")
-        .and_then(|v| v.to_str().ok())
-        .map(ToString::to_string);
-    let query = parse_query_map(&uri);
 
     // 1. CORS preflight (handles REST, SSE, and /ws paths uniformly)
-    if method == Method::OPTIONS {
+    if *req.method() == Method::OPTIONS {
         return cors_preflight_response(&state.cors, req_origin.as_deref());
     }
 
     // 2. Browser cross-origin defense (CSRF / CSWSH + Sec-Fetch-Site)
-    let is_ws_upgrade = path == "/ws" || path.starts_with("/ws/");
+    let path_ref = req.uri().path();
+    let is_ws_upgrade = path_ref == "/ws" || path_ref.starts_with("/ws/");
     if let Err(msg) = state.cors.check_browser_origin(
-        method.as_str(),
-        host_hdr.as_deref(),
+        req.method().as_str(),
+        req.headers().get(header::HOST).and_then(|v| v.to_str().ok()),
         req_origin.as_deref(),
-        sec_fetch_site.as_deref(),
+        req.headers().get("sec-fetch-site").and_then(|v| v.to_str().ok()),
         is_ws_upgrade,
     ) {
         return err_resp(StatusCode::FORBIDDEN, msg, &state.cors, req_origin.as_deref());
     }
 
     // 3. Unauthenticated health/liveness/readiness endpoints (GET & HEAD, no auth, no rate limit)
-    let is_get_or_head = method == Method::GET || method == Method::HEAD;
-    if path == "/health" && is_get_or_head {
-        return handle_health(&state, method == Method::HEAD, req_origin.as_deref()).await;
+    let is_get_or_head = *req.method() == Method::GET || *req.method() == Method::HEAD;
+    if path_ref == "/health" && is_get_or_head {
+        return handle_health(&state, *req.method() == Method::HEAD, req_origin.as_deref()).await;
     }
-    if (path == "/healthz" || path == "/live") && is_get_or_head {
-        let body = if method == Method::HEAD {
+    if (path_ref == "/healthz" || path_ref == "/live") && is_get_or_head {
+        let body = if *req.method() == Method::HEAD {
             Body::empty()
         } else {
             Body::from("OK")
@@ -80,23 +71,29 @@ pub(super) async fn http_master_handler(
             .unwrap();
         return apply_cors_headers(res, &state.cors, req_origin.as_deref());
     }
-    if path == "/ready" && is_get_or_head {
-        return handle_ready(&state, method == Method::HEAD, req_origin.as_deref()).await;
+    if path_ref == "/ready" && is_get_or_head {
+        return handle_ready(&state, *req.method() == Method::HEAD, req_origin.as_deref()).await;
     }
 
     // 4. Per-IP Rate Limiting (authenticated settlement routes bypass)
-    let peer_ip = connect_info
-        .map(|ci| ci.0.ip().to_string())
-        .unwrap_or_else(|| "127.0.0.1".to_string());
-    let client_ip = resolve_client_ip(
-        &peer_ip,
-        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
-        headers.get("x-real-ip").and_then(|v| v.to_str().ok()),
-        state.trust_proxy,
-        state.trust_proxy_hops,
-    );
-    let auth_ok = check_auth(&headers, &state.auth).is_ok();
-    let settlement_bypass = auth_ok && is_http_settlement_route(method.as_str(), &path);
+    let peer_ip: Cow<'static, str> = match connect_info.map(|ci| ci.0.ip()) {
+        None | Some(IpAddr::V4(Ipv4Addr::LOCALHOST)) => Cow::Borrowed("127.0.0.1"),
+        Some(IpAddr::V6(Ipv6Addr::LOCALHOST)) => Cow::Borrowed("::1"),
+        Some(ip) => Cow::Owned(ip.to_string()),
+    };
+    let client_ip: Cow<'static, str> = if !state.trust_proxy {
+        peer_ip
+    } else {
+        Cow::Owned(resolve_client_ip(
+            &peer_ip,
+            req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()),
+            req.headers().get("x-real-ip").and_then(|v| v.to_str().ok()),
+            state.trust_proxy,
+            state.trust_proxy_hops,
+        ))
+    };
+    let auth_ok = check_auth(req.headers(), &state.auth).is_ok();
+    let settlement_bypass = auth_ok && is_http_settlement_route(req.method().as_str(), path_ref);
     if !settlement_bypass && !state.rate_limiter.is_allowed(&client_ip) {
         return err_resp(
             StatusCode::TOO_MANY_REQUESTS,
@@ -116,11 +113,12 @@ pub(super) async fn http_master_handler(
                 req_origin.as_deref(),
             );
         }
+        let path = path_ref.to_string();
         return handle_ws_upgrade_request(state, req, &path, req_origin.as_deref()).await;
     }
 
     // 6. Prometheus metrics (`/prometheus`) — optional METRICS_AUTH
-    if path == "/prometheus" && method == Method::GET {
+    if path_ref == "/prometheus" && *req.method() == Method::GET {
         return handle_prometheus(&state, auth_ok, req_origin.as_deref()).await;
     }
 
@@ -134,8 +132,20 @@ pub(super) async fn http_master_handler(
         );
     }
 
-    // 8. SSE endpoints: `/events` and `/events/queues/:queue`
-    if (path == "/events" || path.starts_with("/events/queues/")) && method == Method::GET {
+    // 8. Zero-clone fast route for `POST /queues/:queue/jobs` (skips HeaderMap/Uri/query/segs allocs)
+    if *req.method() == Method::POST
+        && let Some(rest) = path_ref.strip_prefix("/queues/")
+        && let Some(raw_q) = rest.strip_suffix("/jobs")
+        && !raw_q.is_empty()
+        && !raw_q.contains('/')
+    {
+        return handle_post_queue_job(&state, req, req_origin.as_deref()).await;
+    }
+
+    // 9. SSE endpoints: `/events` and `/events/queues/:queue`
+    if (path_ref == "/events" || path_ref.starts_with("/events/queues/"))
+        && *req.method() == Method::GET
+    {
         if state.counters.sse.load(Ordering::Relaxed) >= MAX_SSE_CONNECTIONS {
             return err_resp(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -144,7 +154,7 @@ pub(super) async fn http_master_handler(
                 req_origin.as_deref(),
             );
         }
-        let queue_filter = match path.strip_prefix("/events/queues/") {
+        let queue_filter = match path_ref.strip_prefix("/events/queues/") {
             Some(raw_q) => match pct_decode(raw_q) {
                 Ok(q) => Some(q),
                 Err(e) => {
@@ -158,14 +168,19 @@ pub(super) async fn http_master_handler(
             },
             None => None,
         };
-        let last_event_id = headers
+        let last_event_id = req
+            .headers()
             .get("last-event-id")
             .and_then(|v| v.to_str().ok())
             .map(ToString::to_string);
         return build_events_sse_response(state, queue_filter, last_event_id, req_origin.as_deref());
     }
 
-    // 9. Segmented REST routing
+    // 10. Segmented REST routing
+    let method = req.method().clone();
+    let uri = req.uri().clone();
+    let path = uri.path().to_string();
+    let query = parse_query_map(&uri);
     let segs: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match segs.first().copied() {
         Some("dashboard") => {
@@ -176,6 +191,7 @@ pub(super) async fn http_master_handler(
                 .await
         }
         Some("jobs") => {
+            let headers = req.headers().clone();
             handle_jobs_route(
                 state,
                 &method,

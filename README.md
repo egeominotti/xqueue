@@ -21,21 +21,21 @@
 
 ## Benchmarks
 
-Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO `v0.1.1` release binary):
+Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO `v0.1.2` release binary):
 
 | Benchmark | Result |
 | :--- | :--- |
-| Idle RAM | 26.85 MiB (`io_uring`), 20.75 MiB (`tokio`) |
-| Serial push (10k) | 21,575 jobs/s (p50 0.045 ms, p99 0.061 ms) |
-| Pipelined push x48 (50k) | 304,223 jobs/s (p50 0.135 ms, p99 0.767 ms) |
-| Multi-connection push 32x16 (64k) | 333,464 jobs/s (`tokio`), 256,278 jobs/s (`io_uring`) |
-| Bulk push x100 (100k) | 1,114,479 jobs/s |
-| Bulk enqueue (1M jobs) | 2,451,529 jobs/s (482.22 MiB RSS, ~477 B/job) |
-| Full drain 4 workers (50k) | 355,921 jobs/s |
-| HTTP REST push x16 (10k) | 116,623 req/s (p50 0.132 ms, p99 0.243 ms) |
-| Native Relay pub/sub (20k live fan-out) | 116,566 msgs/s (20,000/20,000 lossless) |
-| Durable SQLite WAL (2k) | 7,675 jobs/s (`tokio`, 36.04 MiB), 6,111 jobs/s (`io_uring`, 46.34 MiB) |
-| PostgreSQL 19 HA bulk x100 (20k) | 30,154 jobs/s (29.73 MiB idle RSS) |
+| Idle RAM | 26.67 MiB (`io_uring`), 18.84 MiB (`tokio`) |
+| Serial push (10k) | 21,174 jobs/s (p50 0.044 ms, p99 0.067 ms) |
+| Pipelined push x48 (50k) | 309,909 jobs/s (p50 0.133 ms, p99 0.884 ms) |
+| Multi-connection push 32x16 (64k) | 336,244 jobs/s (`tokio`), 258,476 jobs/s (`io_uring`) |
+| Bulk push x100 (100k) | 1,229,022 jobs/s |
+| Bulk enqueue (1M jobs) | 3,241,641 jobs/s (`io_uring`); 410.48 MiB RSS (~411 B/job on `tokio`) |
+| Full drain 4 workers (50k) | 356,110 jobs/s |
+| HTTP REST push x16 (10k) | 136,163 req/s (p50 0.102 ms, p99 0.253 ms) |
+| Native Relay pub/sub (20k live fan-out) | 118,664 msgs/s (20,000/20,000 lossless) |
+| Durable SQLite WAL (2k) | 11,566 jobs/s (`io_uring`, 45.63 MiB), 10,260 jobs/s (`tokio`, 38.01 MiB) |
+| PostgreSQL 19 HA bulk x100 / drain 4w | 33,348 jobs/s bulk, 13,227 jobs/s drain (29.61 MiB idle RSS) |
 
 ## Install
 
@@ -90,4 +90,4 @@ XQUEUE_STORAGE_DRIVER=postgres \
 
 ## Status
 
-`v0.1.1`, MIT License.
+`v0.1.2`, MIT License.
