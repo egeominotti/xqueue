@@ -1,11 +1,11 @@
 /**
- * Keep words such as `--limit` or `x86-64` whole inside inline code. Browsers may break a
- * line after a hyphen; each short hyphenated word is wrapped in a span that does not wrap.
+ * Keep short words such as `--limit`, `default` or `524288` whole inside inline code, so a
+ * line never breaks in the middle of one. Longer words, such as URLs, may still break.
  * The text itself is unchanged, so copy and search still work.
  */
 const MAX_WORD = 26;
 
-export function rehypeWholeFlags() {
+export function rehypeWholeWords() {
   return (tree) => visit(tree, false);
 }
 
@@ -22,7 +22,7 @@ function split(value) {
     .split(/(\s+)/)
     .filter((word) => word !== '')
     .map((word) =>
-      word.includes('-') && word.length <= MAX_WORD
+      word.trim() !== '' && word.length <= MAX_WORD
         ? {
             type: 'element',
             tagName: 'span',

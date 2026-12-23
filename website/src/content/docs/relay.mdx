@@ -24,7 +24,7 @@ A `namespace` keeps topics apart: subscribers see only messages published in the
 
 ## Topics and patterns
 
-A topic is a list of segments separated by dots, such as `orders.eu.created`. You publish to a topic and subscribe with a pattern.
+A topic is a list of segments separated by dots, such as `orders.eu.created`. It can have up to 128 segments and 1024 bytes. You publish to a topic and subscribe with a pattern.
 
 | Rule | Example |
 | :--- | :--- |
@@ -34,7 +34,6 @@ A topic is a list of segments separated by dots, such as `orders.eu.created`. Yo
 | `>` is only allowed as the last segment. | `orders.>.created` is rejected. |
 | Published topics have no wildcards. | Publishing to `orders.*` is rejected. |
 | No empty segments, spaces, or dots at either end. | `orders..created` and `.orders` are rejected. |
-| At most 128 segments and 1024 bytes. | |
 
 ## Options
 

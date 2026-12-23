@@ -2,14 +2,14 @@ import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import linksValidator from 'starlight-links-validator';
-import { rehypeWholeFlags } from './src/lib/rehype-whole-flags.mjs';
+import { rehypeWholeWords } from './src/lib/rehype-whole-words.mjs';
 
 export default defineConfig({
   // Canonical tags and the sitemap exist only when the public URL is known.
   site: process.env.SITE_URL || undefined,
   trailingSlash: 'always',
   devToolbar: { enabled: false },
-  markdown: { processor: unified({ gfm: true, rehypePlugins: [rehypeWholeFlags] }) },
+  markdown: { processor: unified({ gfm: true, rehypePlugins: [rehypeWholeWords] }) },
   vite: { server: { fs: { allow: ['..'] } } },
   integrations: [
     starlight({

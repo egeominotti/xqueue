@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import benchmarks from '../src/data/benchmarks.json';
 import { region } from '../src/lib/region';
-import { rehypeWholeFlags } from '../src/lib/rehype-whole-flags.mjs';
+import { rehypeWholeWords } from '../src/lib/rehype-whole-words.mjs';
 import { parseVersion } from '../src/lib/version';
 
 /** Rows of the table under "## Benchmarks" in the root README, as [benchmark, result]. */
@@ -45,13 +45,13 @@ test('every headline number appears in the row it cites', () => {
   }
 });
 
-test('rehypeWholeFlags wraps short hyphenated words in inline code only', () => {
+test('rehypeWholeWords keeps short words whole in inline code only', () => {
   const code = (value: string) => ({ type: 'element', tagName: 'code', children: [{ type: 'text', value }] });
-  const inline = code('push --limit <n>');
+  const inline = code('push --limit https://example.com/a/long/address');
   const block = { type: 'element', tagName: 'pre', children: [code('push --limit')] };
-  rehypeWholeFlags()({ type: 'root', children: [inline, block] });
+  rehypeWholeWords()({ type: 'root', children: [inline, block] });
   expect(inline.children.map((child) => ('tagName' in child ? child.tagName : child.value))).toEqual([
-    'push', ' ', 'span', ' ', '<n>',
+    'span', ' ', 'span', ' ', 'https://example.com/a/long/address',
   ]);
   expect(block.children[0]?.children).toHaveLength(1);
 });

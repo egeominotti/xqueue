@@ -14,7 +14,7 @@ kbd {
   font-synthesis: none;
 }
 
-/* Set by rehype-whole-flags: a flag never splits after its hyphens. */
+/* Set by rehype-whole-words: a short word never splits. */
 code .whole {
   white-space: nowrap;
 }
