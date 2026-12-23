@@ -17,10 +17,9 @@ Neither client is on npm or crates.io yet. Clone the repository at the release t
 
 <Sample code={tsInstall} lang="sh" title="Terminal" />
 
-The client has no runtime dependencies. It runs on Node.js 20 or later, Bun, and Deno.
-This program adds one job to the `emails` queue, and a worker processes it:
+The client has no runtime dependencies. It runs on Node.js 20 or later, Bun, and Deno. This program adds one job to the `emails` queue, and a worker processes it:
 
-<Sample code={tsApp} lang="ts" title="app.ts" />
+<Sample code={tsApp} lang="ts" title="quickstart.ts" />
 
 ## Rust
 
@@ -36,15 +35,15 @@ Both programs expect a broker on `127.0.0.1:6789`. Start one with `xqueue start`
 
 ## Compare
 
-| | TypeScript | Rust |
-| :--- | :--- | :--- |
-| Runs on | Node.js 20+, Bun, Deno | Tokio |
-| Connects over | TCP, TLS, Unix socket | TCP, TLS, Unix socket, or an embedded broker in the same process |
-| Auth | `token` option | `token` field of `ConnectionOptions` |
-| `Queue`, `Worker`, `FlowProducer`, `QueueEvents`, `RelayClient` | Yes | Yes |
-| `XQueue` simple mode, `BrokerAdmin`, `ConnectionPool` | Yes | No |
-| `Forwarder`, a local SQLite outbox for edge devices | No | Yes |
-| Workflows and sagas | No | Yes, in the `xqueue-workflow` crate |
+Both clients connect over TCP, TLS, or a Unix socket, and send a `token` when the broker requires one.
+
+| Feature | Available in |
+| :--- | :--- |
+| `Queue`, `Worker`, `FlowProducer`, `QueueEvents`, `RelayClient` | TypeScript and Rust. |
+| `XQueue` simple mode, `BrokerAdmin`, `ConnectionPool` | TypeScript. |
+| An embedded broker in the same process | Rust. |
+| `Forwarder`, a local SQLite outbox for edge devices | Rust. |
+| Workflows and sagas | Rust, in the `xqueue-workflow` crate. |
 
 Choose TypeScript for web services and scripts. Choose Rust to embed the broker in your own binary or to run [workflows](/workflows/).
 

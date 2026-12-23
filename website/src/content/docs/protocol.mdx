@@ -37,15 +37,15 @@ Send `Authorization: Bearer <token>` when the broker has auth tokens. The most u
 
 | Method and path | Does |
 | :--- | :--- |
-| `POST /queues/:queue/jobs` | Add a job: `{"name","data","jobId"}` and job options |
-| `GET /queues/:queue/jobs?timeout=1000` | Pull the next job, waiting up to `timeout` ms |
-| `POST /jobs/:id/ack` | Complete a job, with an optional `result` |
-| `POST /jobs/:id/fail` | Fail a job, so it retries or moves to the dead letter queue |
-| `GET /jobs/:id` | Read a job |
-| `GET /queues/:queue/counts` | Count jobs by state |
-| `POST /queues/:queue/pause` and `/resume` | Stop and restart processing |
-| `GET /health`, `/ready` | Health and readiness, without auth |
-| `GET /prometheus` | Prometheus metrics |
+| `POST /queues/:queue/jobs` | Add a job: `{"name","data","jobId"}` and job options. |
+| `GET /queues/:queue/jobs?timeout=1000` | Pull the next job, waiting up to `timeout` ms. |
+| `POST /jobs/:id/ack` | Complete a job, with an optional `result`. |
+| `POST /jobs/:id/fail` | Fail a job, so it retries or moves to the dead letter queue. |
+| `GET /jobs/:id` | Read a job. |
+| `GET /queues/:queue/counts` | Count jobs by state. |
+| `POST /queues/:queue/pause` and `/resume` | Stop and restart processing. |
+| `GET /health`, `/ready` | Health and readiness, without auth. |
+| `GET /prometheus` | Prometheus metrics. |
 
 ## Server-sent events
 
