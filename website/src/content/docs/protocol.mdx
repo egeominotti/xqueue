@@ -27,11 +27,11 @@ Every request and reply is one frame: a 4-byte big-endian length, then a Message
 
 ## Handshake
 
-Clients start with `{"cmd":"Hello"}`. The broker answers with its protocol version and capabilities:
+When the broker has auth tokens (`AUTH_TOKENS`), send `{"cmd":"Auth","token":"..."}` before anything else. Every other command fails with `Not authenticated` until then. The broker closes the connection after 10 seconds without a valid token (`TCP_AUTH_TIMEOUT_MS`) or after 5 wrong tokens.
+
+Then send `{"cmd":"Hello"}`. The broker answers with its protocol version and capabilities:
 
 <Code code={hello} lang="json" />
-
-When the broker has auth tokens (`AUTH_TOKENS`), send `{"cmd":"Auth","token":"..."}` first. The broker closes the connection after 10 seconds without a valid token (`TCP_AUTH_TIMEOUT_MS`) or after 5 wrong tokens.
 
 ## HTTP
 

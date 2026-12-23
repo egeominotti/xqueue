@@ -46,13 +46,13 @@ HTTP clients send `Authorization: Bearer <token>`. The CLI sends `--token`, or r
 
 ### TLS
 
-The `xqueue` CLI cannot connect to a broker that uses TLS, and `healthcheck` and `doctor` fail too. Use an SDK, or check it with `curl https://<host>:6790/health`.
-
-Replace the certificate and key files, then send `SIGHUP`. The broker loads the new pair for new connections, without a restart. If the new files are invalid, it logs an error and keeps the old pair.
+Set `TLS_CERT_FILE` and `TLS_KEY_FILE` to serve both ports over TLS. To renew the certificate, replace the two files and send `SIGHUP`. The broker loads the new pair for new connections, without a restart. If the new files are invalid, it logs an error and keeps the old pair.
 
 ```sh
 kill -HUP "$(pgrep -x xqueue)"
 ```
+
+The `xqueue` CLI cannot connect to a broker that uses TLS, and `healthcheck` and `doctor` fail too. Use an SDK, or check it with `curl https://<host>:6790/health`.
 
 ### CORS
 
