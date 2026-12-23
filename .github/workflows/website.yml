@@ -1,0 +1,92 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'sdk/typescript/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'README.md'
+      - '.github/workflows/website.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'sdk/typescript/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'README.md'
+      - '.github/workflows/website.yml'
+
+jobs:
+  website:
+    name: Docs Build, Example Tests & Line Limits
+    runs-on: ubuntu-latest
+    env:
+      XQUEUE_BIN: ${{ github.workspace }}/target/debug/xqueue
+      XQUEUE_MCP_BIN: ${{ github.workspace }}/target/debug/xqueue-mcp
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enforce line limits (<= 300 per website file, < 600 lines of CSS)
+        run: |
+          OVER=$(find website -type f \( -name '*.ts' -o -name '*.astro' -o -name '*.mdx' -o -name '*.css' -o -name '*.mjs' \) \
+            -not -path '*/node_modules/*' -not -path '*/dist/*' -not -path '*/.astro/*' -print0 \
+            | xargs -0 wc -l | awk '$2 != "total" && $1 > 300 {print $0}')
+          if [ -n "$OVER" ]; then
+            echo "Website files exceeding 300 lines:" >&2
+            echo "$OVER" >&2
+            exit 1
+          fi
+          CSS=$(cat website/src/styles/*.css | wc -l)
+          if [ "$CSS" -ge 600 ]; then
+            echo "Website CSS has $CSS lines (limit: under 600)" >&2
+            exit 1
+          fi
+          if grep -rnE '(npm install|bun add|cargo add) xqueue-client' website/src website/examples; then
+            echo "xqueue-client is not published: install it from the repository" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build broker and MCP server
+        run: cargo build --bin xqueue --bin xqueue-mcp
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Install website dependencies
+        working-directory: website
+        run: bun install --frozen-lockfile
+
+      - name: Build website (fails on broken links)
+        working-directory: website
+        run: bun run build
+
+      - name: Run website tests against a real broker
+        working-directory: website
+        run: bun test
+
+      - name: Run Rust examples against a broker on 6789
+        run: |
+          DATA=$(mktemp -d)
+          # Redirect the whole subshell, so the broker holds no pipe open and the step can end.
+          (cd "$DATA" && XQUEUE_HOST=127.0.0.1 XQUEUE_STORAGE_DRIVER=memory exec "$XQUEUE_BIN" start) > "$DATA/broker.log" 2>&1 < /dev/null &
+          for _ in $(seq 1 100); do
+            curl -fsS http://127.0.0.1:6790/health > /dev/null 2>&1 && break
+            sleep 0.1
+          done
+          curl -fsS http://127.0.0.1:6790/health > /dev/null || { cat "$DATA/broker.log" >&2; exit 1; }
+          cargo run -p xqueue-client --example quickstart | tee "$DATA/quickstart.out"
+          grep -q 'sent to user@example.com' "$DATA/quickstart.out"
+          cargo run -p xqueue-workflow --example order_saga | tee "$DATA/order_saga.out"
+          grep -q 'compensated: reserve' "$DATA/order_saga.out"
