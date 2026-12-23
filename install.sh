@@ -1,7 +1,7 @@
 #!/bin/sh
 # xqueue installer (macOS, Linux glibc & musl/Alpine)
 # Usage: curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh
-#        curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh -s -- --version 0.0.0
+#        curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh -s -- --version 0.1.0
 #        curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sudo sh -s -- --systemd
 set -eu
 
