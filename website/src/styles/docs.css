@@ -72,6 +72,9 @@ code .whole {
 }
 
 /* Names in the first column stay whole; long values elsewhere may wrap. */
+.sl-markdown-content td:first-child code:not(:where(.not-content *)) {
+  white-space: nowrap;
+}
 .sl-markdown-content td:not(:first-child) code:not(:where(.not-content *)) {
   overflow-wrap: anywhere;
 }
@@ -221,8 +224,9 @@ mobile-starlight-toc .toggle.toggle {
   .sl-markdown-content table:not(:where(.not-content *)) {
     margin-block-start: 1rem;
   }
-  .sl-markdown-content td code:not(:where(.not-content *)) {
+  .sl-markdown-content td:is(:first-child, *) code:not(:where(.not-content *)) {
     overflow-wrap: anywhere;
+    white-space: normal;
   }
 }
 
