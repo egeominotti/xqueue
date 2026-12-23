@@ -3,4 +3,57 @@ title: Queues
 description: Add jobs with priorities, delays, deduplication, groups, and limits.
 ---
 
-Add jobs with priorities, delays, deduplication, groups, and limits.
+import Sample from '@components/Sample.astro';
+import queues from '@examples/queues.ts?raw';
+
+A queue holds jobs in the broker until a worker takes them.
+
+## Add jobs
+
+This example adds a normal job, then an urgent one with a higher priority. The worker starts after both are in the queue, so the urgent job runs first.
+
+<Sample code={queues} lang="ts" title="queues.ts" />
+
+```text title="Output"
+urgent to bo@example.com
+normal to ana@example.com
+```
+
+A queue is created the first time you add a job to it. The TypeScript client comes from the repository, not from npm: see [SDKs](/sdks/).
+
+## Job options
+
+Pass options as the third argument of `queue.add(name, data, options)`.
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `priority` | `0` | Higher numbers run first. Inside a group, lower numbers run first. |
+| `delay` | `0` | Milliseconds before the job can run. |
+| `attempts` | `3` | Total tries before the job fails for good. |
+| `backoff` | exponential, `1000` | Wait between tries in ms, or `{ type: 'fixed' \| 'exponential', delay, jitter, maxDelay }`. |
+| `timeout` | none | Fails the attempt when processing takes longer, in ms. |
+| `jobId` | generated | Your own id for the job. |
+| `deduplication` | none | `{ id, ttl }`. Adding a job with an id in use returns the existing job. `ttl` limits that window in ms. |
+| `groupId` | none | Puts the job in a group. Groups take turns; jobs in a group run in order. |
+| `lifo` | `false` | Runs the job before older jobs of the same priority. |
+| `removeOnComplete` | `false` | Deletes the job when it completes: `true`, a count to keep, or `{ age, count }`. |
+| `removeOnFail` | `false` | The same, for jobs that fail for good. |
+
+Retries and backoff are covered in [Workers](/workers/). Parent and child jobs are covered in [Flows & Cron](/flows-and-cron/).
+
+## Queue limits
+
+These methods change a whole queue or one group, for every worker.
+
+| Method | Effect |
+| :--- | :--- |
+| `setGlobalConcurrency(n)` | At most `n` active jobs in the queue. |
+| `setGlobalRateLimit(max, duration)` | At most `max` jobs per `duration` ms (default `1000`). |
+| `setGroupConcurrency(groupId, n)` | At most `n` active jobs in one group. Groups have no limit until you set one. |
+| `setGroupRateLimit(groupId, max, duration)` | At most `max` jobs per `duration` ms in one group. |
+| `pause()`, `resume()` | Stops and restarts delivery to workers. |
+
+## Next
+
+- [Workers](/workers/): process jobs, retry them, and handle the dead letter queue.
+- [Flows & Cron](/flows-and-cron/): jobs that wait for other jobs, and jobs on a schedule.

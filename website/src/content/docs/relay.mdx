@@ -3,4 +3,51 @@ title: Relay
 description: Publish and subscribe to topics with wildcards.
 ---
 
-Publish and subscribe to topics with wildcards.
+import Sample from '@components/Sample.astro';
+import relay from '@examples/relay.ts?raw';
+
+The relay sends each published message to every subscriber whose pattern matches its topic.
+
+## Publish and subscribe
+
+This example subscribes to `orders.*`, then publishes to `orders.created`.
+
+<Sample code={relay} lang="ts" title="relay.ts" />
+
+```text title="Output"
+orders.created paid
+```
+
+Relay messages are not jobs. They are not retried and do not wait for a worker. Use a [queue](/queues/) when each message must be processed once.
+
+A `namespace` keeps topics apart: subscribers see only messages published in their own namespace. The default namespace is `default`.
+
+## Topics and patterns
+
+A topic is a list of segments separated by dots, such as `orders.eu.created`. You publish to a topic and subscribe with a pattern.
+
+| Rule | Example |
+| :--- | :--- |
+| `*` matches exactly one segment. | `orders.*` matches `orders.created`, not `orders.eu.created`. |
+| `>` matches one or more segments at the end. | `orders.>` matches `orders.created` and `orders.eu.created`, not `orders`. |
+| A wildcard is a whole segment. | `orders.*ed` is rejected. |
+| `>` is only allowed as the last segment. | `orders.>.created` is rejected. |
+| Published topics have no wildcards. | Publishing to `orders.*` is rejected. |
+| No empty segments, spaces, or dots at either end. | `orders..created` and `.orders` are rejected. |
+| At most 128 segments and 1024 bytes. | |
+
+## Options
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `namespace` | `default` | Group of topics this client publishes and subscribes in. |
+| `maxMessageSize` | `524288` | Largest message, in bytes of JSON. |
+| `inboxMaxLength` | `10000` | Undelivered messages the broker keeps for this client. Older ones are dropped. |
+| `publish(topic, data, { retain })` | `0` | Keeps the last message on the topic for `retain` ms. A new subscriber to that exact topic, without wildcards, receives it at once. |
+
+`subscribe` returns an object with `unsubscribe()`. `relay.close()` ends every subscription of the client.
+
+## Next
+
+- [Queues](/queues/): jobs that a worker must process.
+- [SDKs](/sdks/): how to use the TypeScript and Rust clients.
