@@ -3,4 +3,65 @@ title: Storage
 description: Choose between memory, SQLite, and PostgreSQL.
 ---
 
-Choose between memory, SQLite, and PostgreSQL.
+import Sample from '@components/Sample.astro';
+import storage from '@examples/storage.sh?raw';
+
+A broker keeps jobs in memory, in a SQLite file, or in a PostgreSQL database shared by several brokers.
+
+## Example
+
+This script starts a broker on SQLite, pushes a job, stops the broker, and starts it again. The job is still waiting.
+
+<Sample code={storage} lang="sh" title="storage.sh" />
+
+## Choose a driver
+
+| Driver | Choose it when | Enable it with |
+| :--- | :--- | :--- |
+| Memory | Jobs can be lost on restart: tests, caches, recomputable work. Fastest. | nothing, it is the default |
+| SQLite | One broker must keep jobs across restarts and crashes. | `XQUEUE_DATA_PATH=./data/xqueue.db` |
+| PostgreSQL | Several brokers share one set of queues, so one can fail without stopping work. | `XQUEUE_POSTGRES_URL=postgres://user:pass@host:5432/xqueue` |
+
+`XQUEUE_STORAGE_DRIVER` accepts `auto` (the default), `memory`, `sqlite`, or `postgres`. With `auto`, a PostgreSQL URL selects PostgreSQL, a data path selects SQLite, and nothing selects memory. With `sqlite` and no data path, the file is `./data/xqueue.db`. The startup line shows the driver, as in `driver=Sqlite`.
+
+## SQLite
+
+The broker writes to SQLite in batches, every 10 ms or every 100 jobs, so a crash can lose the last batch. A clean stop with `SIGTERM` or `Ctrl+C` writes everything first. A job pushed with `durable: true`, or `xqueue push --durable`, is committed before the push returns.
+
+### Backups to S3
+
+The broker can copy the SQLite file to any S3-compatible bucket on a timer. Each backup is a consistent snapshot, compressed with gzip and checked with SHA-256.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `S3_BACKUP_ENABLED` | `false` | Turn backups on. |
+| `S3_ENDPOINT` | none, required | Endpoint URL, such as `https://s3.us-east-1.amazonaws.com`. |
+| `S3_BUCKET` | none, required | Bucket name. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | none, required | Credentials. |
+| `S3_REGION` | `us-east-1` | Region used to sign requests. |
+| `S3_PREFIX` | `backups/` | Key prefix inside the bucket. |
+| `S3_BACKUP_INTERVAL` | `21600000` (6 hours) | Milliseconds between backups. At least `60000`. |
+| `S3_BACKUP_RETENTION` | `7` | Number of backups to keep. |
+
+:::caution[Set the data path in the environment]
+Backups find the database through `XQUEUE_DATA_PATH` (or `DATA_PATH`). A path given only with `--data-path` or a config file is not seen by the backup.
+:::
+
+The [CLI](/cli/) runs backups by hand with the same variables: `xqueue backup now`, `xqueue backup list`, `xqueue backup status`, and `xqueue backup restore --key <key> --force`. Stop the broker before a restore; the command refuses to run without `--force`.
+
+## PostgreSQL
+
+Every broker started with the same `XQUEUE_POSTGRES_URL` serves the same queues. Brokers claim jobs with leases, so a job held by a broker that stops is handed to another one. The project tests this driver against PostgreSQL 19.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `XQUEUE_POSTGRES_URL` | none | Connection URL. Required for this driver. |
+| `XQUEUE_POSTGRES_NAMESPACE` | `default` | Separates independent sets of queues in one database. |
+| `XQUEUE_POSTGRES_POOL_SIZE` | `20` | Connections per broker, from 1 to 256. |
+| `XQUEUE_BROKER_ID` | random | Name of this broker in the shared tables. |
+
+## Next
+
+- [Configuration](/configuration/): ports, tokens, and TLS.
+- [CLI](/cli/): inspect queues and run backups.
+- [Benchmarks](/benchmarks/): throughput of each driver.

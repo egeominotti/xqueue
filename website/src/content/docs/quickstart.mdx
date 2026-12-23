@@ -3,4 +3,52 @@ title: Quickstart
 description: Start a broker, push a job, and process it.
 ---
 
-Start a broker, push a job, and process it.
+import Sample from '@components/Sample.astro';
+import shell from '@examples/quickstart.sh?raw';
+import typescript from '@examples/quickstart.ts?raw';
+
+Start a broker, push a job to a queue, and process it with a worker.
+
+## 1. Start a broker
+
+[Install the `xqueue` binary](/installation/), then start a broker in its own terminal:
+
+```sh
+XQUEUE_HOST=127.0.0.1 xqueue start
+```
+
+The broker keeps jobs in memory, accepts the binary protocol on TCP port 6789, and serves HTTP on port 6790. `XQUEUE_HOST=127.0.0.1` keeps it off the network, because authentication is off until you [set a token](/configuration/).
+
+## 2. Push a job
+
+In a second terminal, push a job to the `emails` queue and read the queue's counts:
+
+<Sample code={shell} lang="sh" title="quickstart.sh" />
+
+The counts show one job in `waiting`.
+
+## 3. Process it
+
+A worker takes jobs from a queue and runs your function on each one. This TypeScript program adds a job and processes it:
+
+<Sample code={typescript} lang="ts" title="quickstart.ts" />
+
+It prints `sent to user@example.com` twice: the worker also takes the job you pushed in step 2. The function's return value becomes the job's result.
+
+The TypeScript client is not published to npm yet. Use it from the repository, as [SDKs](/sdks/) explains.
+
+## Defaults
+
+| Setting | Default | Change it with |
+| :--- | :--- | :--- |
+| Storage | memory, lost on restart | `XQUEUE_STORAGE_DRIVER`, see [Storage](/storage/) |
+| TCP port | `6789` | `XQUEUE_TCP_PORT` |
+| HTTP port | `6790` | `XQUEUE_HTTP_PORT` |
+| Listen address | `0.0.0.0`, all interfaces | `XQUEUE_HOST` |
+| Authentication | off | `AUTH_TOKENS` |
+
+## Next
+
+- [Queues](/queues/): priority, delay, deduplication, and rate limits.
+- [Workers](/workers/): concurrency, retries, and the dead letter queue.
+- [Storage](/storage/): keep jobs across restarts.

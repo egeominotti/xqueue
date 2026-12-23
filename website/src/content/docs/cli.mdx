@@ -3,4 +3,77 @@ title: CLI
 description: Run, inspect, and control a broker from the terminal.
 ---
 
-Run, inspect, and control a broker from the terminal.
+import Sample from '@components/Sample.astro';
+import cli from '@examples/cli.sh?raw';
+
+The `xqueue` binary is both the broker and a command-line client for it.
+
+## Example
+
+This script pushes a job, pauses and resumes its queue, then completes the job by hand. The last state is `completed`.
+
+<Sample code={cli} lang="sh" title="cli.sh" />
+
+Client commands print the broker's JSON reply. They exit with `0` on success, `1` when the broker returns an error or cannot be reached, and `2` for an unknown action. Run `xqueue <command> --help` for every flag.
+
+## Server
+
+| Command | What it does |
+| :--- | :--- |
+| `xqueue start` | Start a broker. Plain `xqueue` does the same. See [Configuration](/configuration/). |
+| `xqueue version` | Print the version and protocol version. |
+| `xqueue healthcheck` | Call `GET /health`. Exit `0` if healthy, `1` if not. |
+| `xqueue health` | Same as `healthcheck`. |
+| `xqueue ping` | Send a ping over TCP. |
+| `xqueue doctor --deep` | Check TCP, HTTP, and storage. `--deep` also pushes, pulls, and acknowledges a test job, then deletes its queue. |
+| `xqueue top` | Live dashboard in the terminal. |
+| `xqueue backup now` | S3 backup actions: `now`, `list`, `status`, `restore --key <key> --force`. See [Storage](/storage/#backups-to-s3). |
+
+## Jobs
+
+| Command | What it does |
+| :--- | :--- |
+| `xqueue push <queue> [data]` | Add a job. Flags: `--name`, `--job-id`, `--priority`, `--delay` (ms), `--attempts`, `--durable`. |
+| `xqueue pull <queue>` | Take the next job and make it active. `--timeout` waits up to that many ms. |
+| `xqueue ack <id>` | Complete an active job. `--result` sets its result as JSON. |
+| `xqueue fail <id>` | Fail an active job. `--error` sets the message. |
+| `xqueue job <action> <id>` | `get`, `state`, `result`, `logs`, `wait`, `cancel`, `promote`, `discard`, or `priority --value <n>`. |
+
+## Queues and limits
+
+| Command | What it does |
+| :--- | :--- |
+| `xqueue queue <action> [queue]` | `list`, `pause`, `resume`, `count`, `counts`, `jobs`, `drain`, `clean`, or `obliterate`. `jobs` and `clean` take `--state` and `--limit`. |
+| `xqueue dlq <action> <queue>` | [Dead letter queue](/workers/): `list`, `stats`, `retry`, or `purge`. `retry --job-id` retries one job. |
+| `xqueue cron <action> [name]` | `list`, `get`, `delete`, or `add --queue <q>` with `--schedule <cron>` or `--every <ms>`. |
+| `xqueue rate-limit <action> <queue>` | `set --limit <n> --duration <ms>`, or `clear`. |
+| `xqueue concurrency <action> <queue>` | `set --limit <n>`, or `clear`. |
+| `xqueue worker list` | List connected workers. |
+| `xqueue webhook <action>` | `list`, `add --url <url>`, or `remove --id <id>`. Added webhooks receive completed and failed jobs. |
+| `xqueue stats` | Totals and rates for the whole broker. |
+| `xqueue metrics` | Broker metrics. |
+
+`drain` removes the jobs that are not active yet, delayed ones included. `obliterate` deletes the queue and all its jobs, without asking.
+
+## Global flags
+
+Client commands use these flags to find the broker. On `xqueue start`, `--host`, `--port`, `--http-port`, `--token`, and `--socket` set the broker's own address, ports, token, and socket instead.
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
+| `--host` | `127.0.0.1` | Broker address. Also `XQUEUE_HOST`, except for `healthcheck` and `health`. |
+| `-p`, `--port` | `6789` | TCP port. Also `XQUEUE_TCP_PORT`. |
+| `--http-port` | `6790` | HTTP port, for `healthcheck` and `doctor`. Also `XQUEUE_HTTP_PORT`. |
+| `-t`, `--token` | none | Auth token. Also `XQUEUE_TOKEN`. |
+| `--socket` | none | Connect through a Unix socket. |
+| `--json` | off | JSON output for `version`, `top`, `doctor`, and errors. |
+
+## top
+
+`xqueue top` shows queues, workers, and throughput, refreshed every second. Press `q` to quit, `t` to change the theme, `/` to search, and `r` to refresh. `--once` prints one line and exits, `--interval <ms>` changes the refresh rate, and `--demo` shows sample data without a broker.
+
+## Next
+
+- [Configuration](/configuration/): start flags and variables.
+- [Storage](/storage/): backups and drivers.
+- [Queues](/queues/): the same operations from code.
