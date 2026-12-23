@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "xqueue": {
+      "command": "xqueue-mcp",
+      "env": {
+        "XQUEUE_HOST": "127.0.0.1",
+        "XQUEUE_PORT": "6789"
+      }
+    }
+  }
+}

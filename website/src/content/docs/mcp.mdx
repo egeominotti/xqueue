@@ -3,4 +3,69 @@ title: MCP
 description: Let AI agents operate a broker through tools.
 ---
 
-Let AI agents operate a broker through tools.
+import Sample from '@components/Sample.astro';
+import config from '@examples/mcp-config.json?raw';
+
+`xqueue-mcp` is a Model Context Protocol server: it lets an AI agent add jobs, inspect queues, and manage a broker through tools.
+
+## Connect a client
+
+Most MCP clients start servers from a config like this one. The `xqueue-mcp` binary must be on your `PATH`. The install script installs only `xqueue`, so download the `xqueue-mcp` archive from the [GitHub release](https://github.com/egeominotti/xqueue/releases) or build it with `cargo build --release --bin xqueue-mcp`.
+
+<Sample code={config} lang="json" title="mcp-config.json" whole />
+
+The server connects to the broker over TCP and lists 79 tools, grouped in toolsets such as `jobs`, `queues`, `dlq`, `cron`, and `monitoring`. Set `XQUEUE_MCP_WORKFLOW_DB` to the path of a workflow SQLite database to add the three `workflows` tools.
+
+Run `xqueue-mcp --doctor` to check the configuration and the broker connection.
+
+## Transports
+
+**stdio** is the default. The client starts `xqueue-mcp` and sends JSON-RPC messages, one per line. Logs go to stderr.
+
+**Streamable HTTP** serves many clients from one process:
+
+```sh
+xqueue-mcp --transport http   # listens on http://127.0.0.1:6791/mcp
+```
+
+`--host`, `--port`, and `--path` change the address. The server refuses to listen on a non-loopback address unless `XQUEUE_MCP_HTTP_TOKEN` is set; clients then send `Authorization: Bearer <token>`. It also checks the `Host` and `Origin` headers against an allowlist.
+
+## Profiles
+
+Set `XQUEUE_MCP_PROFILE=agent` for agents that work better with few tools. The server then lists only three tools: `xqueue_find_tools`, `xqueue_enable_toolsets`, and `xqueue_call_tool`. The agent loads toolsets when it needs them. The profile also turns on the confirmation guard.
+
+To load fixed toolsets instead, list them: `XQUEUE_MCP_TOOLSETS=jobs,queues`.
+
+## Confirmation guard
+
+With `XQUEUE_MCP_CONFIRM=destructive`, tools that delete data, such as `xqueue_drain_queue` and `xqueue_obliterate_queue`, do not run on the first call. They return the impact, for example how many jobs a queue holds, and ask for approval. The agent shows it to you, then calls again with `confirm` set to the target:
+
+```json
+{ "queue": "emails", "confirm": "emails" }
+```
+
+## Reference
+
+| Variable | Default | Effect |
+| :--- | :--- | :--- |
+| `XQUEUE_HOST` | `127.0.0.1` | Broker host |
+| `XQUEUE_PORT` | `6789` | Broker TCP port |
+| `XQUEUE_TOKEN` | none | Broker auth token |
+| `TCP_SOCKET_PATH` | none | Broker Unix socket, used instead of TCP |
+| `XQUEUE_MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
+| `XQUEUE_MCP_HTTP_HOST` | `127.0.0.1` | HTTP bind address |
+| `XQUEUE_MCP_HTTP_PORT` | `6791` | HTTP port |
+| `XQUEUE_MCP_HTTP_PATH` | `/mcp` | HTTP endpoint path |
+| `XQUEUE_MCP_HTTP_TOKEN` | none | Comma-separated bearer tokens |
+| `XQUEUE_MCP_HTTP_ALLOWED_HOSTS` | bind address and port | Extra `Host` values to accept |
+| `XQUEUE_MCP_HTTP_ALLOWED_ORIGINS` | bind address and port | Extra `Origin` values to accept |
+| `XQUEUE_MCP_PROFILE` | none | `agent` |
+| `XQUEUE_MCP_TOOLSETS` | `all` | Comma-separated toolsets, plus `dynamic` |
+| `XQUEUE_MCP_CONFIRM` | `off` | `destructive` or `off` |
+| `XQUEUE_MCP_WORKFLOW_DB` | none | Workflow database; adds the `workflows` tools |
+
+## Next
+
+- [Protocol](/protocol/): the TCP and HTTP interfaces the tools use.
+- [Workflows](/workflows/): the runs the `workflows` tools inspect.
+- [Configuration](/configuration/): auth tokens on the broker.

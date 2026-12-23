@@ -1,0 +1,7 @@
+# Cargo.toml of a project next to the cloned repository. Checked by hand on 2026-12-23.
+# #region docs
+[dependencies]
+xqueue-client = { path = "../xqueue/crates/xqueue-client" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# #endregion

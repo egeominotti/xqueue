@@ -3,4 +3,70 @@ title: Protocol
 description: Talk to a broker over TCP, HTTP, SSE, or WebSocket.
 ---
 
-Talk to a broker over TCP, HTTP, SSE, or WebSocket.
+import Sample from '@components/Sample.astro';
+import { Code } from '@astrojs/starlight/components';
+import pingFrame from '@examples/ping-frame.ts?raw';
+import { site } from '../../data/site';
+
+export const hello = `{ "ok": true, "protocolVersion": 3, "capabilities": ["pipelining", "separate-job-name"], "server": "xqueue", "version": "${site.version}" }`;
+
+A broker speaks a binary protocol over TCP on port `6789` and JSON over HTTP on port `6790`. The SDKs use TCP; use this page to write your own client or call the broker from any language.
+
+## TCP frames
+
+Every request and reply is one frame: a 4-byte big-endian length, then a MessagePack map. This program sends `{"cmd":"Ping"}` with no library:
+
+<Sample code={pingFrame} lang="ts" title="ping-frame.ts" />
+
+- The map holds the command name in `cmd` and its fields. Replies carry `ok: true`, or `ok: false` with an `error`.
+- Add a `reqId` string, up to 256 characters, to match replies to requests. The broker copies it into the reply.
+- You can send many requests without waiting for replies. The broker sends replies in any order, so match them by `reqId`.
+- A frame can hold up to 64 MiB. Before authentication the limit is 16 KiB.
+
+## Handshake
+
+Clients start with `{"cmd":"Hello"}`. The broker answers with its protocol version and capabilities:
+
+<Code code={hello} lang="json" />
+
+When the broker has auth tokens (`AUTH_TOKENS`), send `{"cmd":"Auth","token":"..."}` first. The broker closes the connection after 10 seconds without a valid token (`TCP_AUTH_TIMEOUT_MS`) or after 5 wrong tokens.
+
+## HTTP
+
+Send `Authorization: Bearer <token>` when the broker has auth tokens. The most used routes:
+
+| Method and path | Does |
+| :--- | :--- |
+| `POST /queues/:queue/jobs` | Add a job: `{"name","data","jobId"}` and job options |
+| `GET /queues/:queue/jobs?timeout=1000` | Pull the next job, waiting up to `timeout` ms |
+| `POST /jobs/:id/ack` | Complete a job, with an optional `result` |
+| `POST /jobs/:id/fail` | Fail a job, so it retries or moves to the dead letter queue |
+| `GET /jobs/:id` | Read a job |
+| `GET /queues/:queue/counts` | Count jobs by state |
+| `POST /queues/:queue/pause` and `/resume` | Stop and restart processing |
+| `GET /health`, `/ready` | Health and readiness, without auth |
+| `GET /prometheus` | Prometheus metrics |
+
+## Server-sent events
+
+`GET /events` streams every job and queue event. `GET /events/queues/:queue` streams one queue. After a reconnect, the `Last-Event-ID` header replays the events you missed. `GET /jobs/:id/stream` streams the chunks one job writes.
+
+## WebSocket
+
+Connect to `/ws`, or `/ws/queues/:queue` for one queue, and subscribe to events by name or pattern:
+
+```json
+{ "cmd": "Subscribe", "events": ["job:completed", "queue:*"] }
+```
+
+The same socket accepts the JSON form of any TCP command, such as `{"cmd":"Ping"}`.
+
+## Full list
+
+The source lists every command and route: [TCP commands](https://github.com/egeominotti/xqueue/tree/main/crates/xqueue-server/src/tcp_dispatch) and [HTTP routes](https://github.com/egeominotti/xqueue/tree/main/crates/xqueue-server/src/http).
+
+## Next
+
+- [SDKs](/sdks/): clients that already speak this protocol.
+- [Configuration](/configuration/): ports, auth tokens, TLS, and rate limits.
+- [MCP](/mcp/): operate the broker from an AI agent.
