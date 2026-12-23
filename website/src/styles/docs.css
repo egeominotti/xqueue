@@ -1,0 +1,127 @@
+/* Documentation pages. Square ends, hairlines, no fills: the logo's drawing rules. */
+h1,
+h2,
+h3,
+h4,
+.site-title {
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+
+pre,
+code,
+kbd {
+  font-synthesis: none;
+}
+
+.sl-markdown-content :is(h2, h3) {
+  margin-top: 2.5rem;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--sl-color-white);
+  text-decoration: underline;
+  text-decoration-color: var(--xq-stroke);
+  text-underline-offset: 0.2em;
+}
+.sl-markdown-content a:hover:not(:where(.not-content *)) {
+  text-decoration-color: currentColor;
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) {
+  display: table;
+  width: 100%;
+  font-size: var(--sl-text-sm);
+}
+@media (max-width: 50em) {
+  .sl-markdown-content table:not(:where(.not-content *)) {
+    display: block;
+    overflow-x: auto;
+  }
+}
+.sl-markdown-content th:not(:where(.not-content *)) {
+  color: var(--sl-color-gray-3);
+  font-weight: 400;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sl-color-white);
+  outline-offset: 2px;
+}
+
+/* Header: mark and wordmark, quiet controls. */
+.site-title {
+  gap: 0.625rem;
+}
+.site-title img {
+  height: 1.75rem;
+}
+site-search button[data-open-modal] {
+  border-radius: 0;
+}
+.header .social-icons::after {
+  display: none;
+}
+
+/* Sidebar: the diamond at the center of the logo's X marks the current page. */
+#starlight__sidebar .group-label .large {
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
+  font-weight: 400;
+}
+#starlight__sidebar .caret {
+  opacity: 0.5;
+}
+#starlight__sidebar ul ul li {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+#starlight__sidebar a {
+  position: relative;
+  padding-inline-start: 1.25rem;
+}
+#starlight__sidebar a[aria-current='page'] {
+  background: none;
+  color: var(--sl-color-white);
+}
+#starlight__sidebar a[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(50% - 3px);
+  inset-inline-start: 0.5rem;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+/* Callouts are told apart by icon and label, not by hue. */
+.starlight-aside {
+  --sl-color-asides-text-accent: var(--sl-color-white);
+  background: none;
+  border: 1px solid var(--sl-color-hairline);
+  border-inline-start: 3px solid var(--xq-stroke);
+  color: var(--sl-color-text);
+}
+.starlight-aside--danger,
+.starlight-aside--caution {
+  border-inline-start-color: var(--sl-color-white);
+}
+.starlight-aside__title {
+  font-size: var(--sl-text-base);
+}
+
+/* Table of contents, previous and next. */
+.right-sidebar h2 {
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.pagination-links a {
+  border-radius: 0;
+}
+.pagination-links .link-title {
+  font-size: var(--sl-text-lg);
+}

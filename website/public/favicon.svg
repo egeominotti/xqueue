@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-72 -72 144 144">
+  <style>
+    .on { stroke: #09090B } .off { stroke: #A1A1AA }
+    @media (prefers-color-scheme: dark) { .on { stroke: #FAFAFA } .off { stroke: #71717A } }
+  </style>
+  <g fill="none" stroke-width="14">
+    <circle class="off" r="62"/>
+    <path class="on" d="M -43.84 -43.84 A 62 62 0 1 1 -43.84 43.84"/>
+    <line class="off" x1="26" y1="-26" x2="-26" y2="26"/>
+    <line class="on" x1="-26" y1="-26" x2="56" y2="56"/>
+  </g>
+</svg>

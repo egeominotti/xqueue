@@ -1,0 +1,18 @@
+---
+/** Header links: Docs and GitHub. Replaces Starlight's social icons. */
+import { site } from '../data/site';
+---
+
+<a href="/quickstart/">Docs</a>
+<a href={site.repo}>GitHub</a>
+
+<style>
+  a {
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--sl-color-white);
+  }
+</style>

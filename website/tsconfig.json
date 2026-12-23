@@ -1,0 +1,14 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": [".astro/types.d.ts", "src", "tests", "examples"],
+  "exclude": ["dist", ".examples-tmp"],
+  "compilerOptions": {
+    "types": ["bun"],
+    "paths": {
+      "@examples/*": ["./examples/*"],
+      "@crates/*": ["../crates/*"],
+      "@components/*": ["./src/components/*"],
+      "xqueue-client": ["../sdk/typescript/src/index.ts"]
+    }
+  }
+}

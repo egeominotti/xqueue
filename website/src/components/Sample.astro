@@ -1,0 +1,19 @@
+---
+/** Render a tested sample file from examples/ or crates/. Shows its `docs` region. */
+import { Code } from '@astrojs/starlight/components';
+import { region } from '../lib/region';
+
+interface Props {
+  code: string;
+  lang: string;
+  title?: string;
+  /** Region name inside the file. */
+  name?: string;
+  /** Show the file as is, for formats without comments such as JSON. */
+  whole?: boolean;
+}
+
+const { code, lang, title, name, whole = false } = Astro.props;
+---
+
+<Code code={whole ? code.trim() : region(code, name)} lang={lang} title={title} />
