@@ -1,5 +1,81 @@
 ---
-/** Home content. Starlight renders this in place of its default hero. */
+/**
+ * The whole home page. Starlight renders this in place of its own hero, so the
+ * headline and tagline come from the `hero` frontmatter of index.mdx.
+ */
+import { site } from '../../data/site';
+import CodeTabs from './CodeTabs.astro';
+import Metrics from './Metrics.astro';
+import RingDiagram from './RingDiagram.astro';
+import StoragePath from './StoragePath.astro';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline } = data.hero ?? {};
 ---
 
-<h1 id="_top">The job queue that idles at 27 MiB.</h1>
+<div class="xq-home not-content">
+  <section class="xq-hero" aria-labelledby="_top">
+    <div class="xq-hero-head">
+      <h1 id="_top" data-page-title>{title}</h1>
+      {tagline && <p class="xq-tagline">{tagline}</p>}
+    </div>
+    <div class="xq-hero-act">
+      <figure class="xq-install" data-install>
+        <figcaption>Install on Linux</figcaption>
+        <div class="xq-cmd">
+          <code tabindex="0" aria-label="Install command">{site.linuxInstall}</code>
+          <button type="button" class="xq-copy" data-copy>Copy</button>
+        </div>
+        <p class="xq-install-other">
+          On macOS or Windows, <a href="/installation/#build-from-source">build from source</a>.
+        </p>
+        <span class="sr-only" role="status" data-copy-status></span>
+      </figure>
+      <script is:inline>
+        document.currentScript.previousElementSibling.dataset.enhanced = '';
+      </script>
+      <a class="xq-start" href="/quickstart/">Read the quickstart</a>
+    </div>
+    <RingDiagram />
+  </section>
+  <Metrics />
+  <CodeTabs />
+  <StoragePath />
+  <footer class="xq-foot">
+    <a href="/quickstart/">Docs</a>
+    <a href={site.repo}>GitHub</a>
+    <span>v{site.version}</span>
+    <span>MIT license</span>
+  </footer>
+</div>
+
+<script>
+  import { copyCommand } from '../../lib/copy';
+
+  const figure = document.querySelector<HTMLElement>('[data-install]');
+  const button = figure?.querySelector<HTMLButtonElement>('[data-copy]');
+  const command = figure?.querySelector('code');
+  const status = figure?.querySelector('[data-copy-status]');
+  let reset: ReturnType<typeof setTimeout> | undefined;
+
+  button?.addEventListener('click', async () => {
+    if (!command || !status) return;
+    const result = await copyCommand(command.textContent ?? '', command, {
+      write: (text) => navigator.clipboard.writeText(text),
+      select: (target) => {
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        getSelection()?.removeAllRanges();
+        getSelection()?.addRange(range);
+      },
+    });
+    button.textContent = result === 'copied' ? 'Copied' : 'Selected';
+    status.textContent =
+      result === 'copied' ? 'Command copied.' : 'Clipboard unavailable. The command is selected; copy it by hand.';
+    clearTimeout(reset);
+    reset = setTimeout(() => {
+      button.textContent = 'Copy';
+      status.textContent = '';
+    }, 2500);
+  });
+</script>
