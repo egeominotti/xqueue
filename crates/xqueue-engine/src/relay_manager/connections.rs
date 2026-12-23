@@ -2,6 +2,7 @@
 
 use crate::relay_manager::RelayManager;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use tokio::sync::broadcast;
 use xqueue_core::error::RelayError;
@@ -20,7 +21,7 @@ pub(crate) struct TrackedConn {
     conn_id: u64,
     address: String,
     connected_at: i64,
-    last_activity_at: AtomicI64,
+    last_activity_at: Arc<AtomicI64>,
 }
 
 impl RelayManager {
@@ -47,10 +48,10 @@ impl RelayManager {
         namespace: &str,
         node_id: &str,
     ) -> broadcast::Receiver<RelayDeliveryEvent> {
-        let key = (namespace.trim().to_string(), node_id.trim().to_string());
         let mut subs = self.subscribers.write();
-        let tx = subs
-            .entry(key)
+        let ns_map = subs.entry(namespace.trim().to_string()).or_default();
+        let tx = ns_map
+            .entry(node_id.trim().to_string())
             .or_insert_with(|| broadcast::channel(16_384).0);
         tx.subscribe()
     }
@@ -58,7 +59,10 @@ impl RelayManager {
     /// Broadcast a live delivery event to local subscribers (used by PostgreSQL LISTEN/NOTIFY).
     pub fn broadcast_delivery(&self, ev: RelayDeliveryEvent) {
         let subs = self.subscribers.read();
-        if let Some(tx) = subs.get(&(ev.namespace.clone(), ev.node_id.clone())) {
+        if let Some(tx) = subs
+            .get(ev.namespace.as_str())
+            .and_then(|m| m.get(ev.node_id.as_str()))
+        {
             let _ = tx.send(ev);
         }
     }
@@ -69,20 +73,23 @@ impl RelayManager {
         node_id: &str,
         conn_id: u64,
         address: String,
-    ) {
+    ) -> Arc<AtomicI64> {
         let now = now_ms();
         let key = (namespace.trim().to_string(), node_id.trim().to_string());
         let mut map = self.connections.write();
         let list = map.entry(key).or_default();
         if let Some(existing) = list.iter_mut().find(|c| c.conn_id == conn_id) {
             existing.last_activity_at.store(now, Ordering::Relaxed);
+            Arc::clone(&existing.last_activity_at)
         } else {
+            let activity = Arc::new(AtomicI64::new(now));
             list.push(TrackedConn {
                 conn_id,
                 address,
                 connected_at: now,
-                last_activity_at: AtomicI64::new(now),
+                last_activity_at: Arc::clone(&activity),
             });
+            activity
         }
     }
 

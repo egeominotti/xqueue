@@ -1,14 +1,13 @@
-//! CQE completion handlers (`on_accept`, `on_recv`, `on_send`, `drain_bridge_inbox`,
-//! `check_auth_timeouts`) for Linux `io_uring` workers.
+//! CQE completion handlers (`on_accept`, `on_recv`, `on_send`, `drain_spsc_inbox`,
+//! `drain_bridge_inbox`, `check_auth_timeouts`) for Linux `io_uring` workers.
 
-use super::{URING_NEXT_CONN_ID, UringShared, extract_peer_ip};
 use super::bridge::BridgeEvent;
 use super::conn::UringConn;
-use super::mesh::{CoreMesh, CoreMsg};
+use super::mesh_squash::execute_spsc_batch;
 use super::worker::{OP_SEND, WorkerState, pack_ud};
+use super::{URING_NEXT_CONN_ID, extract_peer_ip};
 use crate::tcp_dispatch::json_error;
 use io_uring::{IoUring, cqueue, opcode, types};
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -112,23 +111,18 @@ impl WorkerState {
             conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
         }
         let is_closing = conn.closing;
-        self.arm_send(slot, ring);
         if is_closing {
+            self.arm_send(slot, ring);
             self.initiate_close(slot, false);
         } else {
+            self.mark_send_dirty(slot);
             self.arm_recv(slot, ring);
         }
     }
 
     pub(super) fn on_send(&mut self, slot: usize, generation: u32, res: i32, ring: &mut IoUring) {
-        let valid = self
-            .conns
-            .get(slot)
-            .and_then(Option::as_ref)
-            .is_some_and(|c| c.generation == generation);
-        if !valid {
-            return;
-        }
+        let Some(conn) = self.conns.get(slot).and_then(Option::as_ref) else { return; };
+        if conn.generation != generation { return; }
         let conn = self.conns[slot].as_mut().unwrap();
         let Some((buf, offset)) = conn.send_inflight.take() else {
             return;
@@ -164,76 +158,77 @@ impl WorkerState {
         }
         conn.queued_bytes = conn.queued_bytes.saturating_sub(buf.len());
         conn.shrink_idle_buffers();
-        self.arm_send(slot, ring);
+        self.mark_send_dirty(slot);
         let should_shut = self.conns[slot].as_ref().is_some_and(|c| {
             c.closing && c.send_inflight.is_none() && c.write_pending.is_empty()
         });
         if should_shut {
-            unsafe {
-                libc::shutdown(self.conns[slot].as_ref().unwrap().fd, libc::SHUT_RDWR);
-            }
+            unsafe { libc::shutdown(self.conns[slot].as_ref().unwrap().fd, libc::SHUT_RDWR); }
             self.try_reap(slot);
         }
     }
 
-    pub(super) fn drain_spsc_inbox(&mut self, ring: &mut IoUring) {
+    pub(super) fn drain_spsc_inbox(&mut self, ring: &mut IoUring) -> bool {
         let my_id = self.worker_id;
-        let n = self.mesh.worker_count;
+        let mut mask = self.mesh.take_pending_mask(my_id);
+        let has_ovf = self.mesh.has_pending(my_id);
+        if mask == 0 && !has_ovf {
+            return false;
+        }
+        let mut scratch = std::mem::take(&mut self.spsc_scratch);
+        scratch.clear();
+        while mask != 0 {
+            let src = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if src < self.mesh.worker_count {
+                while let Some(msg) = self.mesh.try_pop_from(src, my_id) {
+                    scratch.push(msg);
+                }
+            }
+        }
+        for msg in self.mesh.drain_overflow(my_id) {
+            scratch.push(msg);
+        }
+        if scratch.is_empty() {
+            self.spsc_scratch = scratch;
+            return false;
+        }
         let mesh = Arc::clone(&self.mesh);
         let shared = Arc::clone(&self.shared);
-        for src in 0..n {
-            while let Some(msg) = mesh.try_pop_from(src, my_id) {
-                self.handle_core_msg(msg, &mesh, &shared, ring);
+        execute_spsc_batch(my_id, &mut scratch, &mesh, &shared, |slot, generation, frame| {
+            let valid = self
+                .conns
+                .get(slot)
+                .and_then(Option::as_ref)
+                .is_some_and(|c| c.generation == generation);
+            if !valid {
+                return;
             }
-        }
-        for msg in mesh.drain_overflow(my_id) {
-            self.handle_core_msg(msg, &mesh, &shared, ring);
-        }
-    }
-
-    fn handle_core_msg(
-        &mut self,
-        msg: CoreMsg,
-        mesh: &Arc<CoreMesh>,
-        shared: &Arc<UringShared>,
-        ring: &mut IoUring,
-    ) {
-        match msg {
-            CoreMsg::ReplyFrame {
-                slot,
-                generation,
-                frame,
-            } => {
-                let valid = self
-                    .conns
-                    .get(slot)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|c| c.generation == generation);
-                if !valid {
-                    return;
-                }
-                let worker_id = self.worker_id;
-                let bridge = self.bridge.clone();
-                let conn = self.conns[slot].as_mut().unwrap();
-                conn.in_flight = conn.in_flight.saturating_sub(1);
-                conn.queue_frame(&frame);
-                if conn.can_parse_more() && !conn.read_buf.is_empty() {
-                    conn.drain_frames(slot, worker_id, mesh, shared, &bridge);
-                }
-                let is_closing = conn.closing;
+            let bridge = self.bridge.clone();
+            let conn = self.conns[slot].as_mut().unwrap();
+            conn.in_flight = conn.in_flight.saturating_sub(1);
+            conn.queue_frame(&frame);
+            if conn.can_parse_more() && !conn.read_buf.is_empty() {
+                conn.drain_frames(slot, my_id, &mesh, &shared, &bridge);
+            }
+            let is_closing = conn.closing;
+            if is_closing {
                 self.arm_send(slot, ring);
-                if is_closing {
-                    self.initiate_close(slot, false);
-                } else {
-                    self.arm_recv(slot, ring);
-                }
+                self.initiate_close(slot, false);
+            } else {
+                self.mark_send_dirty(slot);
+                self.arm_recv(slot, ring);
             }
-            req => mesh.execute_remote(self.worker_id, req, shared),
-        }
+        });
+        self.spsc_scratch = scratch;
+        true
     }
 
-    pub(super) fn drain_bridge_inbox(&mut self, ring: &mut IoUring) {
-        let events: VecDeque<BridgeEvent> = std::mem::take(&mut *self.bridge.inbox.lock());
+    pub(super) fn drain_bridge_inbox(&mut self, ring: &mut IoUring) -> bool {
+        let events = self.bridge.take_all();
+        if events.is_empty() {
+            return false;
+        }
         for ev in events {
             let (slot, generation) = match &ev {
                 BridgeEvent::AsyncReply { slot, generation, .. }
@@ -269,24 +264,24 @@ impl WorkerState {
                 conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
             }
             let is_closing = conn.closing;
-            self.arm_send(slot, ring);
             if is_closing {
+                self.arm_send(slot, ring);
                 self.initiate_close(slot, false);
             } else {
+                self.mark_send_dirty(slot);
                 self.arm_recv(slot, ring);
             }
         }
+        true
     }
 
     pub(super) fn check_auth_timeouts(&mut self, ring: &mut IoUring) {
         self.timeout_inflight = false;
         let now = Instant::now();
         for slot in 0..self.conns.len() {
-            let expired = self.conns[slot]
-                .as_ref()
-                .is_some_and(|c| !c.authenticated && !c.closing && now >= c.auth_deadline);
-            if expired {
-                let conn = self.conns[slot].as_mut().unwrap();
+            if let Some(conn) = self.conns[slot].as_mut()
+                && !conn.authenticated && !conn.closing && now >= conn.auth_deadline
+            {
                 conn.queue_payload(&json_error("Authentication timeout", None).into_msgpack());
                 conn.closing = true;
                 self.arm_send(slot, ring);

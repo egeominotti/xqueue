@@ -63,9 +63,13 @@ impl RelayManager {
         if removed {
             self.persistence
                 .persist_relay_unregister_node(namespace.trim(), node_id.trim())?;
-            self.subscribers
-                .write()
-                .remove(&(namespace.trim().to_string(), node_id.trim().to_string()));
+            let mut subs = self.subscribers.write();
+            if let Some(ns_map) = subs.get_mut(namespace.trim()) {
+                ns_map.remove(node_id.trim());
+                if ns_map.is_empty() {
+                    subs.remove(namespace.trim());
+                }
+            }
         }
         Ok(removed)
     }
@@ -77,9 +81,13 @@ impl RelayManager {
             let _ = self
                 .persistence
                 .persist_relay_unregister_node(namespace.trim(), nid);
-            self.subscribers
-                .write()
-                .remove(&(namespace.trim().to_string(), nid.clone()));
+            let mut subs = self.subscribers.write();
+            if let Some(ns_map) = subs.get_mut(namespace.trim()) {
+                ns_map.remove(nid.as_str());
+                if ns_map.is_empty() {
+                    subs.remove(namespace.trim());
+                }
+            }
         }
         Ok(swept)
     }
@@ -143,22 +151,23 @@ impl RelayManager {
         // Hold `store.write()` through persistence + broadcast send (strict lock order:
         // `store -> subscribers`) so concurrent publishers enqueue strictly monotonic `seq`
         // order into live subscriber broadcast channels with zero out-of-order drops.
+        let is_persistent = self.persistence.is_persistent();
+        let persist_data = if is_persistent && retain_ms > 0 {
+            Some(data.clone())
+        } else {
+            None
+        };
         let mut store = self.store.write();
-        let (result, events) =
-            store.publish(namespace, topic, data.clone(), retain_ms, cap, now)?;
+        let (result, events) = store.publish(namespace, topic, data, retain_ms, cap, now)?;
 
-        if self.persistence.is_persistent() {
-            let retained_entry = if retain_ms > 0 {
-                Some(RelayRetainedEntry {
-                    topic: topic.to_string(),
-                    mid: result.mid.clone(),
-                    ts: now,
-                    expires_at: now.saturating_add(retain_ms),
-                    data,
-                })
-            } else {
-                None
-            };
+        if is_persistent {
+            let retained_entry = persist_data.map(|d| RelayRetainedEntry {
+                topic: topic.to_string(),
+                mid: result.mid.clone(),
+                ts: now,
+                expires_at: now.saturating_add(retain_ms),
+                data: d,
+            });
             let persisted_deliveries: Vec<(String, RelayInboxEntry, u64, usize)> = events
                 .iter()
                 .map(|e| (e.node_id.clone(), e.entry.clone(), e.dropped, e.backlog))
@@ -172,7 +181,10 @@ impl RelayManager {
 
         let subs = self.subscribers.read();
         for ev in events {
-            if let Some(tx) = subs.get(&(ev.namespace.clone(), ev.node_id.clone())) {
+            if let Some(tx) = subs
+                .get(ev.namespace.as_str())
+                .and_then(|m| m.get(ev.node_id.as_str()))
+            {
                 let _ = tx.send(ev);
             }
         }

@@ -70,13 +70,33 @@ pub(super) enum BridgeEvent {
 #[derive(Clone)]
 pub(super) struct WorkerBridge {
     pub(super) inbox: Arc<Mutex<VecDeque<BridgeEvent>>>,
+    pub(super) has_items: Arc<AtomicBool>,
     pub(super) notifier: Arc<EventFdNotifier>,
 }
 
 impl WorkerBridge {
     pub(super) fn send(&self, ev: BridgeEvent) {
-        self.inbox.lock().push_back(ev);
+        {
+            let mut g = self.inbox.lock();
+            g.push_back(ev);
+            self.has_items.store(true, Ordering::Release);
+        }
         self.notifier.wake();
+    }
+
+    #[inline]
+    pub(super) fn has_pending(&self) -> bool {
+        self.has_items.load(Ordering::Acquire)
+    }
+
+    pub(super) fn take_all(&self) -> VecDeque<BridgeEvent> {
+        if !self.has_items.load(Ordering::Acquire) {
+            return VecDeque::new();
+        }
+        let mut g = self.inbox.lock();
+        let events = std::mem::take(&mut *g);
+        self.has_items.store(false, Ordering::Release);
+        events
     }
 }
 

@@ -7,6 +7,7 @@ pub mod validate;
 
 pub use job_encode::{
     dlq_entry_to_json_value, encode_dlq_entry_into, encode_job_into, encode_job_record_into,
+    encode_job_record_with_hints_into,
     job_to_json_value, parse_job_input_from_map, parse_keep_jobs_policy,
 };
 pub use js_safe::{

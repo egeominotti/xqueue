@@ -29,18 +29,9 @@ pub fn load_tls_acceptor(cert_path: &Path, key_path: &Path) -> XResult<TlsAccept
         ));
     }
 
-    // Validate leaf certificate X.509 structure & validity window via x509-parser
-    if let Ok((_, parsed)) = x509_parser::parse_x509_certificate(certs[0].as_ref()) {
-        if !parsed.validity().is_valid() {
-            return Err(XQueueError::Validation(
-                "TLS leaf certificate is expired or not yet valid".into(),
-            ));
-        }
-    } else {
-        return Err(XQueueError::Validation(
-            "TLS leaf certificate failed X.509 parsing".into(),
-        ));
-    }
+    // Validate leaf certificate X.509 DER structure & validity window
+    super::x509_validity::validate_x509_leaf_der(certs[0].as_ref(), chrono::Utc::now())
+        .map_err(|msg| XQueueError::Validation(msg.into()))?;
 
     let key_file = File::open(key_path).map_err(|e| {
         XQueueError::Validation(format!("Failed to open TLS key {}: {e}", key_path.display()))

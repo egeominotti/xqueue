@@ -21,21 +21,20 @@
 
 ## Benchmarks
 
-Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO `v0.1.2` release binary):
+Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO `v0.1.3` release binary):
 
 | Benchmark | Result |
 | :--- | :--- |
-| Idle RAM | 26.67 MiB (`io_uring`), 18.84 MiB (`tokio`) |
-| Serial push (10k) | 21,174 jobs/s (p50 0.044 ms, p99 0.067 ms) |
-| Pipelined push x48 (50k) | 309,909 jobs/s (p50 0.133 ms, p99 0.884 ms) |
-| Multi-connection push 32x16 (64k) | 336,244 jobs/s (`tokio`), 258,476 jobs/s (`io_uring`) |
-| Bulk push x100 (100k) | 1,229,022 jobs/s |
-| Bulk enqueue (1M jobs) | 3,241,641 jobs/s (`io_uring`); 410.48 MiB RSS (~411 B/job on `tokio`) |
-| Full drain 4 workers (50k) | 356,110 jobs/s |
-| HTTP REST push x16 (10k) | 136,163 req/s (p50 0.102 ms, p99 0.253 ms) |
-| Native Relay pub/sub (20k live fan-out) | 118,664 msgs/s (20,000/20,000 lossless) |
-| Durable SQLite WAL (2k) | 11,566 jobs/s (`io_uring`, 45.63 MiB), 10,260 jobs/s (`tokio`, 38.01 MiB) |
-| PostgreSQL 19 HA bulk x100 / drain 4w | 33,348 jobs/s bulk, 13,227 jobs/s drain (29.61 MiB idle RSS) |
+| Release archive size | 5.0 MB (`darwin-arm64`), 5.4 to 6.0 MB (`linux`); `xqueue-mcp` 2.5 to 2.8 MB |
+| Idle RAM | 28.25 MiB (`io_uring`), 19.61 MiB (`tokio`) |
+| Serial push (10k) | 21,129 jobs/s (p50 0.045 ms, p99 0.068 ms) |
+| Pipelined push x48 (50k) | 279,985 jobs/s (p50 0.139 ms) |
+| Multi-connection push 32x16 (64k) | 333,343 jobs/s (`tokio`), 262,639 jobs/s (`io_uring`) |
+| Bulk push x100 (100k) | 1,206,619 jobs/s |
+| Bulk enqueue (1M jobs) | 2,702,986 jobs/s (`io_uring`); 430.22 MiB RSS (~431 B/job on `tokio`) |
+| Full drain 4 workers (50k) | 366,903 jobs/s (`tokio`), 361,718 jobs/s (`io_uring`) |
+| Durable SQLite WAL | 11,110 jobs/s serial, 19,598 jobs/s concurrent x16 (ACID group commit) |
+| PostgreSQL 19 HA | 6,310 jobs/s concurrent x16, 38,215 jobs/s bulk x100, 20,621 jobs/s drain 4w (31.22 MiB idle RSS) |
 
 ## Install
 
@@ -90,4 +89,4 @@ XQUEUE_STORAGE_DRIVER=postgres \
 
 ## Status
 
-`v0.1.2`, MIT License.
+`v0.1.3`, MIT License.

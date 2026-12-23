@@ -32,12 +32,14 @@ mod manage_ops;
 mod monitoring_ops;
 mod ops_backend_impl;
 mod pull_expiry_ops;
+mod pull_fast;
 mod pull_group_ops;
 mod pull_group_state_ops;
 mod pull_ops;
 mod push_batch_fast;
 mod push_flow_ops;
 mod push_flow_validate;
+mod push_group_commit;
 mod push_ops;
 mod query_flow_ops;
 mod query_ops;
@@ -80,6 +82,7 @@ pub struct PostgresEngine {
     pub(crate) session_id: String,
     pub(crate) started_at_ms: i64,
     pub(crate) pool: Pool,
+    pub(crate) push_group_commit: push_group_commit::PgPushGroupCommit,
     pub(crate) events: Arc<EventsManager>,
     pub(crate) streams: Arc<JobStreamManager>,
     pub(crate) pg_stream_hub: RwLock<AHashMap<String, (AtomicU64, broadcast::Sender<JobStreamMessage>)>>,
@@ -191,6 +194,7 @@ impl PostgresEngine {
             session_id,
             started_at_ms,
             pool,
+            push_group_commit: push_group_commit::PgPushGroupCommit::default(),
             events: Arc::new(EventsManager::new()),
             streams: Arc::new(JobStreamManager::new()),
             pg_stream_hub: RwLock::new(AHashMap::new()),

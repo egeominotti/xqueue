@@ -1,5 +1,7 @@
 //! Broker server boot, tracing setup, and OS signal handling (`SIGINT`/`SIGTERM`/`SIGHUP`).
 
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
 use xqueue_server::boot_server;
 use xqueue_server::config::{CliConfigOverrides, ServerConfig};
 
@@ -12,15 +14,24 @@ pub async fn run_broker_server(overrides: CliConfigOverrides) -> i32 {
         }
     };
 
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cfg.log_level));
+    let filter: Targets = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            cfg.log_level
+                .parse()
+                .unwrap_or_else(|_| Targets::new().with_default(LevelFilter::INFO))
+        });
     if cfg.log_format.eq_ignore_ascii_case("json") {
-        let _ = tracing_subscriber::fmt()
-            .json()
-            .with_env_filter(filter)
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer().json())
             .try_init();
     } else {
-        let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer())
+            .try_init();
     }
 
     let handle = match boot_server(cfg, true).await {

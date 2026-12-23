@@ -6,12 +6,13 @@ use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::{ActiveJobEntry, ProcessingShard};
 use std::sync::atomic::Ordering;
-use xqueue_core::codec::encode_job_record_into;
+use xqueue_core::codec::encode_job_record_with_hints_into;
 use xqueue_core::error::{XQueueError, XResult};
+use xqueue_core::slab::UNLINKED;
 use xqueue_core::{
     CompactJobId, CompactStr, DEFAULT_LOCK_TTL_MS, EventType, GroupSym, JobLocation, JobLock,
-    JobRecord, MAX_FRAME_SIZE, MAX_PULLB_COUNT, PullOptions, QueueId, SlotKey, generate_job_id,
-    now_ms,
+    JobRecord, MAX_FRAME_SIZE, MAX_PULLB_COUNT, NameId, PullOptions, QueueId, SlotKey,
+    generate_job_id_from_ts_seq, generate_uuid_v7_batch_u128, now_ms,
 };
 
 #[inline]
@@ -141,31 +142,58 @@ impl ShardedMemoryEngine {
         let mut tracked_ids =
             if client_id_compact.is_some() { Vec::with_capacity(count) } else { Vec::new() };
 
+        let owner_compact = opts.owner.as_deref().map(CompactStr::from_str_slice);
+        let tok_batch = (owner_compact.is_some() && count > 0)
+            .then(|| generate_uuid_v7_batch_u128(count, now));
+        // Resolve worker & job name symbols once per batch (eliminates ~100 RwLock reads/PULLB 50).
+        let worker_sym_hint: Option<(u32, String)> = claimed_records
+            .first()
+            .filter(|(r, _)| r.processed_by_sym != UNLINKED)
+            .and_then(|(r, _)| {
+                self.interner
+                    .resolve(r.processed_by_sym)
+                    .map(|s| (r.processed_by_sym, s))
+            });
+        let worker_hint_ref = worker_sym_hint.as_ref().map(|(s, n)| (*s, n.as_str()));
+        let mut name_cache: Option<(NameId, String)> = None;
         // Co-located fast path: hold `processing_shards[sidx]` + `job_index[sidx]` ONCE
         // for all shard-pinned UUIDv7 jobs (99.99% of jobs). Lock order: shards -> proc -> job_index.
         let mut local_pshard = (count > 0).then(|| self.processing_shards[sidx].write());
         let mut local_jidx = (count > 0).then(|| self.job_index.shard_write(sidx));
 
-        for (rec, gsym_opt) in claimed_records {
-            let _ = encode_job_record_into(out, &rec, queue, &self.interner);
+        for (idx, (rec, gsym_opt)) in claimed_records.into_iter().enumerate() {
+            if name_cache.as_ref().is_none_or(|(nid, _)| *nid != rec.name) {
+                let s = self
+                    .interner
+                    .resolve(rec.name.0)
+                    .unwrap_or_else(|| "default".to_string());
+                name_cache = Some((rec.name, s));
+            }
+            let nh = name_cache.as_ref().map(|(nid, s)| (*nid, s.as_str()));
+            let _ = encode_job_record_with_hints_into(
+                out,
+                &rec,
+                queue,
+                &self.interner,
+                nh,
+                worker_hint_ref,
+            );
 
             let id = rec.id.clone();
             let pidx = self.proc_shard_idx(&id);
             if is_persistent {
                 let started_at = rec.started_at().unwrap_or(now);
-                let pb = rec
-                    .extras
-                    .as_deref()
-                    .and_then(|e| e.processed_by.as_deref().map(str::to_string));
-                let att = rec.extras.as_deref().map(|e| e.attempts_started).unwrap_or(1);
+                let pb = rec.resolved_processed_by(&self.interner).map(CompactStr::into_string);
+                let att = rec.attempts_started_u32().max(1);
                 active_updates.push((id.clone(), started_at, pb, att));
             }
-            let (lock, tok_id_opt) = if let Some(ref owner) = opts.owner {
-                let tok_id = generate_job_id();
+            let (lock, tok_id_opt) = if let Some(ref owner_c) = owner_compact {
+                let (ts, seq) = tok_batch.unwrap();
+                let tok_id = generate_job_id_from_ts_seq(ts, seq, idx, sidx);
                 let lk = JobLock {
                     job_id: id.clone(),
-                    token: tok_id.to_string_owned(),
-                    owner: owner.clone(),
+                    token: tok_id.clone(),
+                    owner: owner_c.clone(),
                     created_at: now,
                     expires_at: now.saturating_add(lock_ttl),
                     last_renewal_at: now,
@@ -222,21 +250,11 @@ impl ShardedMemoryEngine {
         drop(local_jidx);
         drop(local_pshard);
 
-        // Single global `client_jobs.write()` lock per batch instead of N locks!
+        // Sharded single-lock per batch (zero global contention across worker connections!)
         if let Some(cid) = client_id_compact
             && !tracked_ids.is_empty()
         {
-            let mut cj = self.client_jobs.write();
-            if let Some(set) = cj.get_mut(cid.as_str()) {
-                for id in tracked_ids {
-                    set.insert(id);
-                }
-            } else {
-                let set = cj.entry(cid.into_string()).or_default();
-                for id in tracked_ids {
-                    set.insert(id);
-                }
-            }
+            self.client_jobs.insert_batch(cid, tracked_ids);
         }
 
         if has_owner {

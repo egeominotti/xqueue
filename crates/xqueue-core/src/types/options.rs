@@ -160,12 +160,12 @@ impl Default for JobInput {
     }
 }
 
-/// Job lease lock record.
+/// Job lease lock record (zero-alloc inline UUIDv7 token & compact owner).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobLock {
     pub job_id: CompactJobId,
-    pub token: String,
-    pub owner: String,
+    pub token: CompactJobId,
+    pub owner: CompactStr,
     pub created_at: i64,
     pub expires_at: i64,
     pub last_renewal_at: i64,

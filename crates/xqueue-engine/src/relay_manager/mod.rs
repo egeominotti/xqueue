@@ -14,12 +14,14 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use xqueue_core::relay::{RelayDeliveryEvent, RelayStore};
 
+pub(crate) type RelaySubMap = AHashMap<String, AHashMap<String, broadcast::Sender<RelayDeliveryEvent>>>;
+
 /// Completely decoupled from queue shard locks — never acquires `shards[N]` or `processingShards[N]`.
 pub struct RelayManager {
     pub(crate) store: RwLock<RelayStore>,
     pub(crate) persistence: Arc<dyn PersistenceSink>,
-    /// `(namespace, node_id) -> broadcast sender` for live inbox push frames
-    pub(crate) subscribers: RwLock<AHashMap<(String, String), broadcast::Sender<RelayDeliveryEvent>>>,
+    /// `namespace -> node_id -> broadcast sender` (zero-alloc 2-level lookup on publish!)
+    pub(crate) subscribers: RwLock<RelaySubMap>,
     /// `(namespace, node_id) -> active TCP subscription connections`
     pub(crate) connections: RwLock<AHashMap<(String, String), Vec<TrackedConn>>>,
 }

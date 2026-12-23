@@ -1,36 +1,82 @@
-//! PostgreSQL `xqueue_jobs.payload` codec and `JobInput` builder.
+//! PostgreSQL `xqueue_jobs.payload` fast binary codec (`XQP1`) with transparent
+//! legacy MessagePack fallback, plus `JobInput` builder.
+//!
+//! Eliminates per-job `Job::clone()`, Base64 encoding, `serde_json::Value` AST construction,
+//! and `rmpv::Value` tree conversion on every PG19 `PUSH`, `PUSHB`, `PULLB`, and `ACKB`.
 
-use xqueue_core::codec::{encode_js_safe_value, json_to_rmpv, msgpack_bytes_to_json};
+use xqueue_core::codec::msgpack_bytes_to_json;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, DlqEntry, Job, JobInput, JobState};
 
-/// Serializable envelope stored in `xqueue_jobs.payload BYTEA`.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct PgJobPayload {
+const PG_JOB_MAGIC: &[u8; 4] = b"XQP1";
+const PG_DLQ_MAGIC: &[u8; 4] = b"XQD1";
+const NO_CHECKPOINT: u32 = u32::MAX;
+
+/// Legacy envelope kept for read compatibility with pre-0.1.3 PG rows.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct LegacyPgJobPayload {
     job: Job,
     data_b64: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     checkpoint_b64: Option<String>,
 }
 
+/// Encode `Job` directly into `XQP1` binary envelope:
+/// `[4B magic][4B data_len BE][data_msgpack][4B cp_len BE (u32::MAX=None)][cp][UTF-8 JSON meta]`
 pub(crate) fn encode_pg_job(job: &Job) -> Vec<u8> {
-    use base64::Engine;
-    let env = PgJobPayload {
-        job: job.clone(),
-        data_b64: base64::engine::general_purpose::STANDARD.encode(&job.data_msgpack),
-        checkpoint_b64: job
-            .checkpoint_result_msgpack
-            .as_deref()
-            .map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
-    };
-    let j = serde_json::to_value(&env).unwrap_or(serde_json::Value::Null);
-    encode_js_safe_value(&json_to_rmpv(&j)).unwrap_or_else(|_| vec![0xc0])
+    let data = &job.data_msgpack;
+    let cp = job.checkpoint_result_msgpack.as_deref();
+    let cp_bytes = cp.map_or(0, <[u8]>::len);
+    let mut out = Vec::with_capacity(12 + data.len() + cp_bytes + 384);
+    out.extend_from_slice(PG_JOB_MAGIC);
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(data);
+    match cp {
+        Some(b) => {
+            out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            out.extend_from_slice(b);
+        }
+        None => out.extend_from_slice(&NO_CHECKPOINT.to_be_bytes()),
+    }
+    let _ = serde_json::to_writer(&mut out, job);
+    out
 }
 
 pub(crate) fn decode_pg_job(bytes: &[u8]) -> XResult<Job> {
+    if bytes.len() >= 12 && &bytes[..4] == PG_JOB_MAGIC {
+        let data_len = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        let data_end = 8usize.saturating_add(data_len);
+        if data_end.saturating_add(4) > bytes.len() {
+            return Err(XQueueError::Storage("Truncated XQP1 data section".into()));
+        }
+        let data_slice = &bytes[8..data_end];
+        let cp_len_raw = u32::from_be_bytes([
+            bytes[data_end],
+            bytes[data_end + 1],
+            bytes[data_end + 2],
+            bytes[data_end + 3],
+        ]);
+        let (cp_opt, json_start) = if cp_len_raw == NO_CHECKPOINT {
+            (None, data_end + 4)
+        } else {
+            let cp_start = data_end + 4;
+            let cp_end = cp_start.saturating_add(cp_len_raw as usize);
+            if cp_end > bytes.len() {
+                return Err(XQueueError::Storage("Truncated XQP1 checkpoint section".into()));
+            }
+            (Some(bytes[cp_start..cp_end].to_vec().into_boxed_slice()), cp_end)
+        };
+        let mut job: Job = serde_json::from_slice(&bytes[json_start..])
+            .map_err(|e| XQueueError::Storage(format!("Decode XQP1 job failed: {e}")))?;
+        job.data_msgpack = data_slice.to_vec().into_boxed_slice();
+        job.checkpoint_result_msgpack = cp_opt;
+        return Ok(job);
+    }
+
+    // Legacy v0.1.0-0.1.2 MessagePack envelope fallback
     use base64::Engine;
     let j = msgpack_bytes_to_json(bytes);
-    let env: PgJobPayload = serde_json::from_value(j)
+    let env: LegacyPgJobPayload = serde_json::from_value(j)
         .map_err(|e| XQueueError::Storage(format!("Decode PG job payload failed: {e}")))?;
     let mut job = env.job;
     job.data_msgpack = base64::engine::general_purpose::STANDARD
@@ -47,13 +93,16 @@ pub(crate) fn decode_pg_job(bytes: &[u8]) -> XResult<Job> {
 }
 
 pub(crate) fn encode_dlq_entry(entry: &DlqEntry) -> Vec<u8> {
-    encode_js_safe_value(&json_to_rmpv(
-        &serde_json::to_value(entry).unwrap_or(serde_json::Value::Null),
-    ))
-    .unwrap_or_else(|_| vec![0xc0])
+    let mut out = Vec::with_capacity(256);
+    out.extend_from_slice(PG_DLQ_MAGIC);
+    let _ = serde_json::to_writer(&mut out, entry);
+    out
 }
 
 pub(crate) fn decode_dlq_entry(bytes: &[u8]) -> Option<DlqEntry> {
+    if bytes.len() >= 4 && &bytes[..4] == PG_DLQ_MAGIC {
+        return serde_json::from_slice(&bytes[4..]).ok();
+    }
     serde_json::from_value(msgpack_bytes_to_json(bytes)).ok()
 }
 
@@ -129,11 +178,7 @@ pub(crate) fn build_job_from_input(queue: &str, id: CompactJobId, input: JobInpu
             .map(|_| true),
         debounce_id: input.debounce_id,
         debounce_ttl: input.debounce_ttl,
-        weight: if input.weight > 1 {
-            Some(input.weight)
-        } else {
-            None
-        },
+        weight: if input.weight > 1 { Some(input.weight) } else { None },
         durable: input.durable,
         processed_by: None,
         checkpoint_result_msgpack: None,
@@ -144,5 +189,33 @@ pub(crate) fn build_job_from_input(queue: &str, id: CompactJobId, input: JobInpu
         returnvalue_msgpack: None,
         failed_reason: None,
         group_fifo_order: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xqueue_core::codec::json_to_msgpack_bytes;
+
+    #[test]
+    fn xqp1_job_roundtrip_with_checkpoint() {
+        let id = CompactJobId::from_str_smart("0196a1b2-c3d4-7e5f-8000-000000000123");
+        let mut job = build_job_from_input(
+            "orders",
+            id,
+            JobInput {
+                name: "charge".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({"amt": 99})).unwrap(),
+                priority: 5.0,
+                tags: vec!["vip".into()],
+                ..JobInput::default()
+            },
+            1_700_000_000_000,
+        );
+        job.checkpoint_result_msgpack = Some(vec![0x81, 0xa1, b'k', 0x01].into_boxed_slice());
+        let enc = encode_pg_job(&job);
+        assert!(enc.starts_with(PG_JOB_MAGIC));
+        let dec = decode_pg_job(&enc).unwrap();
+        assert_eq!(dec, job);
     }
 }

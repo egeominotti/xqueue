@@ -7,8 +7,7 @@ use crate::shard::QueueData;
 use xqueue_core::group::GroupDequeueOutcome;
 use xqueue_core::heap::{HeapSlotField, cmp_ready_ungrouped};
 use xqueue_core::{
-    CompactStr, GroupSym, JobRecord, JobState, JobTimelineEntry, PullOptions, QueueId, SlotKey,
-    TagId,
+    GroupSym, JobRecord, PullOptions, QueueId, SlotKey, TagId,
 };
 
 impl ShardedMemoryEngine {
@@ -40,16 +39,17 @@ impl ShardedMemoryEngine {
         let sidx = self.queue_shard_idx(queue);
         let qid = self.interner.intern_queue(queue);
 
-        let resolved_worker_name: Option<CompactStr> = opts
+        let resolved_worker_sym: Option<u32> = opts
             .worker_name
             .as_deref()
-            .map(CompactStr::from_str_slice)
+            .map(|wn| self.interner.intern_name(wn).0)
             .or_else(|| {
                 opts.owner.as_deref().map(|o| {
-                    self.workers
-                        .name_for_owner(o)
-                        .map(CompactStr::from)
-                        .unwrap_or_else(|| CompactStr::from_str_slice(o))
+                    if let Some(wn) = self.workers.name_for_owner(o) {
+                        self.interner.intern_name(&wn).0
+                    } else {
+                        self.interner.intern_name(o).0
+                    }
                 })
             });
 
@@ -134,23 +134,7 @@ impl ShardedMemoryEngine {
                     q.group_limiters.acquire_slot(gsym, rec.id.clone());
                     q.active_group_holders.insert(rec.id.clone(), gsym);
                 }
-                rec.state = JobState::Active;
-                {
-                    let ex = rec.extras_mut();
-                    ex.started_at = Some(now);
-                    ex.last_heartbeat = now;
-                    ex.attempts_started = ex.attempts_started.saturating_add(1);
-                    if let Some(ref wn) = resolved_worker_name {
-                        ex.processed_by = Some(wn.clone());
-                    }
-                }
-                rec.push_timeline(JobTimelineEntry {
-                    state: std::borrow::Cow::Borrowed("active"),
-                    timestamp: now,
-                    attempt: Some(rec.attempts as u32 + 1),
-                    worker: resolved_worker_name.clone(),
-                    error: None,
-                });
+                rec.mark_pulled_inline(now, resolved_worker_sym, &self.interner);
 
                 claimed_records.push((rec, gsym_opt));
             }

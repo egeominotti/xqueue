@@ -35,16 +35,30 @@ pub(super) fn append_ok_frame(out: &mut Vec<u8>, req_id: Option<&str>) {
 }
 
 pub(super) fn append_ok_id_frame(out: &mut Vec<u8>, id: &CompactJobId, req_id: Option<&str>) {
+    const PFX_2: &[u8] = &[0x82, 0xa2, b'o', b'k', 0xc3, 0xa2, b'i', b'd'];
+    const PFX_3: &[u8] = &[0x83, 0xa2, b'o', b'k', 0xc3, 0xa2, b'i', b'd'];
+    const REQ_ID_KEY: &[u8] = &[0xa5, b'r', b'e', b'q', b'I', b'd'];
     id.with_str(|s| {
         append_framed(out, |w| {
-            let _ = rmp::encode::write_map_len(w, if req_id.is_some() { 3 } else { 2 });
-            let _ = rmp::encode::write_str(w, "ok");
-            let _ = rmp::encode::write_bool(w, true);
-            let _ = rmp::encode::write_str(w, "id");
-            let _ = rmp::encode::write_str(w, s);
+            w.extend_from_slice(if req_id.is_some() { PFX_3 } else { PFX_2 });
+            if s.len() <= 31 {
+                w.push(0xa0 | s.len() as u8);
+                w.extend_from_slice(s.as_bytes());
+            } else if s.len() <= 255 {
+                w.push(0xd9);
+                w.push(s.len() as u8);
+                w.extend_from_slice(s.as_bytes());
+            } else {
+                let _ = rmp::encode::write_str(w, s);
+            }
             if let Some(rid) = req_id {
-                let _ = rmp::encode::write_str(w, "reqId");
-                let _ = rmp::encode::write_str(w, rid);
+                w.extend_from_slice(REQ_ID_KEY);
+                if rid.len() <= 31 {
+                    w.push(0xa0 | rid.len() as u8);
+                    w.extend_from_slice(rid.as_bytes());
+                } else {
+                    let _ = rmp::encode::write_str(w, rid);
+                }
             }
         });
     });

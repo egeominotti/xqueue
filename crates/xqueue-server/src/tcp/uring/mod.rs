@@ -9,8 +9,10 @@ mod conn_flush;
 mod conn_frames;
 mod mesh;
 mod mesh_encode;
+mod mesh_squash;
 mod spsc;
 mod worker;
+mod worker_arm;
 mod worker_io;
 
 use crate::security::{AuthValidator, ProtocolRateLimiter};
@@ -79,13 +81,21 @@ impl UringServerHandle {
     }
 }
 
-/// Attempt to build a single per-core `IoUring` on the owning worker thread (probing
-/// single-issuer + coop-taskrun on Linux 6.0+, falling back to `IoUring::new` on 5.10-5.19).
+/// Attempt to build a single per-core `IoUring` on the owning worker thread using
+/// Seastar/Dragonfly optimal flags (`SINGLE_ISSUER` + `DEFER_TASKRUN` + `SUBMIT_ALL` on Linux 6.1+,
+/// falling back to `COOP_TASKRUN` on 6.0 and `IoUring::new` on 5.10-5.19).
 pub(super) fn create_worker_ring() -> std::io::Result<IoUring> {
     IoUring::builder()
         .setup_single_issuer()
-        .setup_coop_taskrun()
+        .setup_defer_taskrun()
+        .setup_submit_all()
         .build(RING_ENTRIES)
+        .or_else(|_| {
+            IoUring::builder()
+                .setup_single_issuer()
+                .setup_coop_taskrun()
+                .build(RING_ENTRIES)
+        })
         .or_else(|_| IoUring::new(RING_ENTRIES))
 }
 

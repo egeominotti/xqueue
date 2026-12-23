@@ -572,7 +572,8 @@ async function chaos3PostgresHaKillFailover(bin: string, pgUrl: string, pgKillCm
             w.close();
             continue;
           }
-          const ignored = new Set<string>((ar.ignoredIds as string[]) ?? []);
+          const arData = ar.data as { ignoredIds?: string[] } | undefined;
+          const ignored = new Set<string>(arData?.ignoredIds ?? (ar.ignoredIds as string[]) ?? []);
           for (const j of jobs) {
             if (ignored.has(j.id)) continue;
             if (completed.has(j.id)) dupes++;

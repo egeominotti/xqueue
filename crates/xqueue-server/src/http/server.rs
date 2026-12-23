@@ -1,5 +1,6 @@
 //! HTTP / HTTPS / Unix domain socket server startup, state, and shutdown handle.
 
+use super::fast_conn::serve_tcp_http_conn;
 use super::handler::http_master_handler;
 use super::sse_events::SseHub;
 use crate::security::{AuthValidator, CorsPolicy, HotTlsAcceptor, ProtocolRateLimiter};
@@ -110,7 +111,7 @@ pub async fn start_http_server(
     // so OPTIONS preflight, CORS/Origin/Sec-Fetch-Site, rate limiting, and auth always run first.
     let app = Router::new()
         .fallback(any(http_master_handler))
-        .with_state(state);
+        .with_state(state.clone());
 
     if let Some(ref sock_path) = cfg.socket_path {
         if sock_path.exists() {
@@ -144,7 +145,8 @@ pub async fn start_http_server(
 
     if let Some(hot_tls) = cfg.tls {
         let task = tokio::spawn(async move {
-            use hyper_util::rt::{TokioExecutor, TokioIo};
+            use hyper::server::conn::http1;
+            use hyper_util::rt::TokioIo;
             use hyper_util::service::TowerToHyperService;
             use tower::ServiceExt;
             loop {
@@ -164,8 +166,9 @@ pub async fn start_http_server(
                             ).await {
                                 let io = TokioIo::new(tls_stream);
                                 let hyper_svc = TowerToHyperService::new(svc);
-                                let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
-                                    .serve_connection_with_upgrades(io, hyper_svc)
+                                let _ = http1::Builder::new()
+                                    .serve_connection(io, hyper_svc)
+                                    .with_upgrades()
                                     .await;
                             }
                         });
@@ -182,14 +185,18 @@ pub async fn start_http_server(
     }
 
     let task = tokio::spawn(async move {
-        let server = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(async move {
-            let _ = stop_rx.changed().await;
-        });
-        let _ = server.await;
+        loop {
+            tokio::select! {
+                _ = stop_rx.changed() => break,
+                res = listener.accept() => {
+                    let Ok((stream, addr)) = res else { continue };
+                    let st = state.clone();
+                    let router = app.clone();
+                    let rx = stop_rx.clone();
+                    tokio::spawn(serve_tcp_http_conn(stream, addr, st, router, rx));
+                }
+            }
+        }
     });
 
     Ok(HttpServerHandle {

@@ -2,6 +2,7 @@
 
 use super::UringShared;
 use super::bridge::{SubBridge, spawn_disconnect_teardown};
+use super::conn_flush::PendingPlainPush;
 use crate::tcp::writer::MAX_WRITE_QUEUE_BYTES;
 use crate::tcp_dispatch::DispatchContext;
 use bytes::{BufMut, BytesMut};
@@ -33,7 +34,9 @@ pub(super) struct UringConn {
     pub(super) read_buf: BytesMut,
     pub(super) write_pending: BytesMut,
     pub(super) send_inflight: Option<(BytesMut, usize)>,
+    pub(super) send_dirty: bool,
     pub(super) pull_scratch: Vec<u8>,
+    pub(super) pending_plain: Vec<PendingPlainPush>,
     pub(super) queued_bytes: usize,
     pub(super) in_flight: usize,
     pub(super) awaiting_sub: bool,
@@ -80,7 +83,9 @@ impl UringConn {
             read_buf: BytesMut::with_capacity(IDLE_BUF_CAP),
             write_pending: BytesMut::with_capacity(IDLE_BUF_CAP),
             send_inflight: None,
+            send_dirty: false,
             pull_scratch: Vec::new(),
+            pending_plain: Vec::with_capacity(16),
             queued_bytes: 0,
             in_flight: 0,
             awaiting_sub: false,
@@ -164,16 +169,34 @@ impl UringConn {
     }
 
     pub(super) fn queue_ok_id_direct(&mut self, id: &CompactJobId, req_id: Option<&str>) -> bool {
+        // Static MsgPack headers: `{ "ok": true, "id": ... (, "reqId": ...) }`
+        const PFX_2: &[u8] = &[0x82, 0xa2, b'o', b'k', 0xc3, 0xa2, b'i', b'd'];
+        const PFX_3: &[u8] = &[0x83, 0xa2, b'o', b'k', 0xc3, 0xa2, b'i', b'd'];
+        const REQ_ID_KEY: &[u8] = &[0xa5, b'r', b'e', b'q', b'I', b'd'];
         id.with_str(|s| {
-            self.write_framed_inline(48 + s.len() + req_id.map_or(0, str::len), |w| {
-                let _ = rmp::encode::write_map_len(w, if req_id.is_some() { 3 } else { 2 });
-                let _ = rmp::encode::write_str(w, "ok");
-                let _ = rmp::encode::write_bool(w, true);
-                let _ = rmp::encode::write_str(w, "id");
-                let _ = rmp::encode::write_str(w, s);
+            let rid_len = req_id.map_or(0, str::len);
+            self.write_framed_inline(24 + s.len() + rid_len, |w| {
+                let buf = w.get_mut();
+                buf.put_slice(if req_id.is_some() { PFX_3 } else { PFX_2 });
+                if s.len() <= 31 {
+                    buf.put_u8(0xa0 | s.len() as u8);
+                    buf.put_slice(s.as_bytes());
+                } else if s.len() <= 255 {
+                    buf.put_u8(0xd9);
+                    buf.put_u8(s.len() as u8);
+                    buf.put_slice(s.as_bytes());
+                } else {
+                    let _ = rmp::encode::write_str(w, s);
+                }
                 if let Some(rid) = req_id {
-                    let _ = rmp::encode::write_str(w, "reqId");
-                    let _ = rmp::encode::write_str(w, rid);
+                    let buf = w.get_mut();
+                    buf.put_slice(REQ_ID_KEY);
+                    if rid.len() <= 31 {
+                        buf.put_u8(0xa0 | rid.len() as u8);
+                        buf.put_slice(rid.as_bytes());
+                    } else {
+                        let _ = rmp::encode::write_str(w, rid);
+                    }
                 }
             })
         })

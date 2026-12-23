@@ -4,6 +4,7 @@ use super::types::{
     RelayRetainedEntry,
 };
 use crate::error::{RelayError, RelayErrorCode};
+use ahash::AHashMap;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) struct RelayNodeRecord {
@@ -38,9 +39,43 @@ impl RelayNodeRecord {
 #[derive(Default)]
 pub(super) struct RelayNamespaceBucket {
     pub(super) nodes: BTreeMap<String, RelayNodeRecord>,
-    /// `pattern -> set<(node_id, endpoint_id)>`
-    pub(super) pattern_index: BTreeMap<String, BTreeSet<(String, String)>>,
+    /// O(1) exact-topic index (`pattern` without `*`/`>` -> `set<(node_id, endpoint_id)>`)
+    pub(super) exact_index: AHashMap<String, BTreeSet<(String, String)>>,
+    /// Wildcard pattern index (`pattern` containing `*`/`>` -> `set<(node_id, endpoint_id)>`)
+    pub(super) wildcard_index: BTreeMap<String, BTreeSet<(String, String)>>,
     pub(super) retained: BTreeMap<String, RelayRetainedEntry>,
+}
+
+impl RelayNamespaceBucket {
+    #[inline]
+    pub(super) fn is_wildcard(pattern: &str) -> bool {
+        pattern.contains('*') || pattern.contains('>')
+    }
+
+    pub(super) fn add_pattern_target(&mut self, pattern: String, nid: String, ep: String) {
+        if Self::is_wildcard(&pattern) {
+            self.wildcard_index.entry(pattern).or_default().insert((nid, ep));
+        } else {
+            self.exact_index.entry(pattern).or_default().insert((nid, ep));
+        }
+    }
+
+    pub(super) fn remove_pattern_target(&mut self, pattern: &str, nid: &str, ep: &str) {
+        let key = (nid.to_string(), ep.to_string());
+        if Self::is_wildcard(pattern) {
+            if let Some(set) = self.wildcard_index.get_mut(pattern) {
+                set.remove(&key);
+                if set.is_empty() {
+                    self.wildcard_index.remove(pattern);
+                }
+            }
+        } else if let Some(set) = self.exact_index.get_mut(pattern) {
+            set.remove(&key);
+            if set.is_empty() {
+                self.exact_index.remove(pattern);
+            }
+        }
+    }
 }
 
 /// Lock-independent Relay state store partitioned by namespace.
@@ -72,12 +107,7 @@ impl RelayStore {
         // and resetting inbox/seq/dropped/registered_at/last_heartbeat (`relayStore.ts:62-75`).
         if let Some(old) = bucket.nodes.remove(&nid) {
             for (ep, pat) in old.subscriptions {
-                if let Some(set) = bucket.pattern_index.get_mut(&pat) {
-                    set.remove(&(nid.clone(), ep));
-                    if set.is_empty() {
-                        bucket.pattern_index.remove(&pat);
-                    }
-                }
+                bucket.remove_pattern_target(&pat, &nid, &ep);
             }
         }
         let record = RelayNodeRecord {
@@ -135,12 +165,7 @@ impl RelayStore {
             return Ok(false);
         };
         for (ep, pat) in node.subscriptions {
-            if let Some(set) = bucket.pattern_index.get_mut(&pat) {
-                set.remove(&(nid.clone(), ep));
-                if set.is_empty() {
-                    bucket.pattern_index.remove(&pat);
-                }
-            }
+            bucket.remove_pattern_target(&pat, &nid, &ep);
         }
         self.gc_namespace(&ns);
         Ok(true)
@@ -160,12 +185,7 @@ impl RelayStore {
         for nid in &expired {
             if let Some(node) = bucket.nodes.remove(nid) {
                 for (ep, pat) in node.subscriptions {
-                    if let Some(set) = bucket.pattern_index.get_mut(&pat) {
-                        set.remove(&(nid.clone(), ep));
-                        if set.is_empty() {
-                            bucket.pattern_index.remove(&pat);
-                        }
-                    }
+                    bucket.remove_pattern_target(&pat, nid, &ep);
                 }
             }
         }
@@ -217,11 +237,7 @@ impl RelayStore {
                 continue;
             };
             if node.subscriptions.insert((ep.clone(), pattern.clone())) {
-                bucket
-                    .pattern_index
-                    .entry(pattern)
-                    .or_default()
-                    .insert((node_id, ep));
+                bucket.add_pattern_target(pattern, node_id, ep);
             }
         }
         for (ns, node_id, entry) in snap.inbox {

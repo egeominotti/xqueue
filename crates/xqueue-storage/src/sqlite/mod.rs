@@ -13,6 +13,7 @@
 mod codec;
 pub mod config;
 mod cron_webhook_ops;
+mod group_commit;
 mod job_state_ops;
 mod job_upsert;
 mod job_write_ops;
@@ -27,6 +28,7 @@ mod write_buffer;
 
 pub use config::{SQLITE_SCHEMA_VERSION, SqliteConfig};
 
+use group_commit::DurableGroupCommit;
 use parking_lot::{Condvar, Mutex};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::VecDeque;
@@ -42,6 +44,7 @@ use xqueue_engine::persistence::PersistenceSink;
 pub struct SqliteStore {
     pub(crate) path: PathBuf,
     pub(crate) conn: Arc<Mutex<Connection>>,
+    pub(crate) group_commit: DurableGroupCommit,
     pub(crate) buffer: Arc<(Mutex<WriteBufferState>, Condvar)>,
     pub(crate) buffer_non_empty: Arc<AtomicBool>,
     pub(crate) health: Arc<Mutex<StorageHealthStatus>>,
@@ -129,6 +132,7 @@ impl SqliteStore {
         Ok(Arc::new(Self {
             path: config.path,
             conn: conn_arc,
+            group_commit: DurableGroupCommit::default(),
             buffer,
             buffer_non_empty,
             health,

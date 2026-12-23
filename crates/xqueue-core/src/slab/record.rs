@@ -21,6 +21,7 @@ impl JobFlags {
     pub const DEDUP_KEEP_LAST_IF_ACTIVE: u32 = 1 << 10;
     pub const DEDUP_RESCHEDULE: u32 = 1 << 11;
     pub const MANUALLY_PARKED: u32 = 1 << 12;
+    pub const HAS_EXPLICIT_TIMELINE: u32 = 1 << 13;
 
     #[inline]
     pub const fn has(self, mask: u32) -> bool {
@@ -40,7 +41,8 @@ impl JobFlags {
 /// Sentinel index meaning "not linked / not present in heap or temporal list".
 pub const UNLINKED: u32 = u32::MAX;
 
-/// Flat, cache-aligned hot job record (~128 bytes inline, payload <= 22B zero-alloc!).
+/// Flat, cache-aligned hot job record (144 bytes inline, zero `Box<JobExtras>` across
+/// normal `PUSH -> PULL -> ACK` lifecycle, payload <= 22B zero-alloc!).
 #[derive(Debug, Clone)]
 pub struct JobRecord {
     pub id: CompactJobId,
@@ -50,16 +52,21 @@ pub struct JobRecord {
     pub run_at: i64,
     pub queue: QueueId,
     pub name: NameId,
-    pub group_sym: u32, // u32::MAX = ungrouped
+    pub group_sym: u32,        // UNLINKED = ungrouped
+    pub processed_by_sym: u32, // UNLINKED = none or in extras
     pub flags: JobFlags,
     pub backoff_ms: u32,
-    pub heap_pos: u32,      // position in ready or group heap (UNLINKED if absent)
-    pub delayed_pos: u32,   // position in delayed heap (UNLINKED if absent)
-    pub prev_temporal: u32, // intrusive O(1) temporal list prev slot index
-    pub next_temporal: u32, // intrusive O(1) temporal list next slot index
+    pub started_delta_ms: u32,   // UNLINKED = none or in extras; else created_at + delta
+    pub completed_delta_ms: u32, // UNLINKED = none or in extras; else created_at + delta
+    pub heartbeat_delta_ms: u32, // UNLINKED = in extras; else created_at + delta
+    pub heap_pos: u32,           // position in ready or group heap (UNLINKED if absent)
+    pub delayed_pos: u32,        // position in delayed heap (UNLINKED if absent)
+    pub prev_temporal: u32,      // intrusive O(1) temporal list prev slot index
+    pub next_temporal: u32,      // intrusive O(1) temporal list next slot index
     pub attempts: u16,
     pub max_attempts: u16,
     pub stall_count: u16,
+    pub attempts_started: u16,   // u16::MAX = check extras.attempts_started
     pub progress: u8,
     pub state: JobState,
     pub extras: Option<Box<JobExtras>>,
@@ -142,12 +149,44 @@ impl JobRecord {
 
     #[inline]
     pub fn started_at(&self) -> Option<i64> {
-        self.extras.as_deref().and_then(|e| e.started_at)
+        if self.started_delta_ms != UNLINKED {
+            Some(self.created_at.saturating_add(self.started_delta_ms as i64))
+        } else {
+            self.extras.as_deref().and_then(|e| e.started_at)
+        }
     }
 
     #[inline]
     pub fn completed_at(&self) -> Option<i64> {
-        self.extras.as_deref().and_then(|e| e.completed_at)
+        if self.completed_delta_ms != UNLINKED {
+            Some(self.created_at.saturating_add(self.completed_delta_ms as i64))
+        } else {
+            self.extras.as_deref().and_then(|e| e.completed_at)
+        }
+    }
+
+    #[inline]
+    pub fn last_heartbeat(&self) -> i64 {
+        if self.heartbeat_delta_ms != UNLINKED {
+            self.created_at.saturating_add(self.heartbeat_delta_ms as i64)
+        } else {
+            self.extras
+                .as_deref()
+                .map(|e| e.last_heartbeat)
+                .unwrap_or(self.created_at)
+        }
+    }
+
+    #[inline]
+    pub fn attempts_started_u32(&self) -> u32 {
+        if self.attempts_started != u16::MAX {
+            self.attempts_started as u32
+        } else {
+            self.extras
+                .as_deref()
+                .map(|e| e.attempts_started)
+                .unwrap_or(u16::MAX as u32)
+        }
     }
 
     #[inline]
@@ -200,6 +239,7 @@ impl JobRecord {
     }
 
     pub fn push_timeline(&mut self, entry: JobTimelineEntry) {
+        self.flags.set(JobFlags::HAS_EXPLICIT_TIMELINE, true);
         let tl = &mut self.extras_mut().timeline;
         if tl.len() >= MAX_TIMELINE_ENTRIES {
             tl.remove(0);

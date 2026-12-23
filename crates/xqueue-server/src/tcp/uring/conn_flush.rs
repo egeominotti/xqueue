@@ -7,12 +7,12 @@ use super::conn::{MAX_IN_FLIGHT_PER_CONN, UringConn};
 use super::mesh::{CoreMesh, CoreMsg};
 use crate::tcp_dispatch::{error_reply, json_error};
 use std::sync::Arc;
-use xqueue_core::PlainJobInput;
+use xqueue_core::{CompactStr, PlainJobInput};
 
 pub(super) struct PendingPlainPush {
-    pub(super) queue: String,
+    pub(super) queue: CompactStr,
     pub(super) input: PlainJobInput,
-    pub(super) req_id: Option<String>,
+    pub(super) req_id: Option<CompactStr>,
 }
 
 impl UringConn {
@@ -28,30 +28,30 @@ impl UringConn {
         if items.is_empty() {
             return;
         }
-        let mut batch = std::mem::take(items);
+        let total = items.len();
         let allowed = shared.rate_limiter.consume_up_to_at(
             self.rl_shard,
             &self.client_id,
-            batch.len() as u32,
+            total as u32,
             now,
         ) as usize;
-        let rejected = if allowed < batch.len() {
-            batch.split_off(allowed)
+        let rejected = if allowed < total {
+            items.split_off(allowed)
         } else {
             Vec::new()
         };
 
-        if !batch.is_empty() {
-            let queue = batch[0].queue.clone();
-            let target = mesh.owner_for_queue(&queue);
-            let mut req_ids = Vec::with_capacity(batch.len());
-            let mut inputs = Vec::with_capacity(batch.len());
-            for item in batch {
+        if !items.is_empty() {
+            let queue = items[0].queue.clone();
+            let target = mesh.owner_for_queue(queue.as_str());
+            let mut req_ids = Vec::with_capacity(items.len());
+            let mut inputs = Vec::with_capacity(items.len());
+            for item in items.drain(..) {
                 req_ids.push(item.req_id);
                 inputs.push(item.input);
             }
             let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-            let contended = shared.backend.is_queue_shard_contended(&queue);
+            let contended = shared.backend.is_queue_shard_contended(queue.as_str());
             let has_durable = inputs.iter().any(|i| i.durable);
             let can_remote = !has_durable
                 && rejected.is_empty()
@@ -83,7 +83,7 @@ impl UringConn {
 
             if inputs.len() == 1 {
                 let inp = inputs.into_iter().next().unwrap();
-                if let Some(res) = shared.backend.try_push_plain_sync(&queue, inp) {
+                if let Some(res) = shared.backend.try_push_plain_sync(queue.as_str(), inp) {
                     match res {
                         Ok(id) => {
                             self.queue_ok_id_direct(&id, req_ids[0].as_deref());
@@ -95,7 +95,9 @@ impl UringConn {
                         }
                     }
                 }
-            } else if let Some(res) = shared.backend.try_push_plain_batch_sync(&queue, inputs) {
+            } else if let Some(res) =
+                shared.backend.try_push_plain_batch_sync(queue.as_str(), inputs)
+            {
                 match res {
                     Ok(ids) => {
                         for (id, rid) in ids.into_iter().zip(req_ids) {

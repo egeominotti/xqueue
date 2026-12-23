@@ -188,10 +188,7 @@ impl ShardedMemoryEngine {
             job_locks += ps.active.values().filter(|e| e.lock.is_some()).count();
             stalled_candidates += ps.stalled_candidates.len();
         }
-        let (client_jobs, client_jobs_total) = {
-            let cj = self.client_jobs.read();
-            (cj.len(), cj.values().map(|s| s.len()).sum())
-        };
+        let (client_jobs, client_jobs_total) = self.client_jobs.stats();
         MemoryStatsSnapshot {
             job_index: self.job_index.len(),
             completed_jobs: self.completed_jobs.read().len(),

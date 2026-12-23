@@ -1,9 +1,9 @@
+use super::uuid_hex::{encode_canonical_lower_uuid, parse_canonical_lower_uuid};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cmp::Ordering;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use uuid::Uuid;
 
 /// Current wall-clock epoch time in milliseconds.
 #[inline]
@@ -142,7 +142,9 @@ pub fn generate_job_id_for_shard(shard: usize) -> CompactJobId {
 /// Generate a monotonic UUIDv7 string (used for tokens, client IDs, cron/webhook IDs).
 #[inline]
 pub fn generate_uuid_v7_string() -> String {
-    Uuid::from_u128(generate_uuid_v7_u128()).hyphenated().to_string()
+    let bytes = generate_uuid_v7_u128().to_be_bytes();
+    let mut buf = [0u8; 36];
+    encode_canonical_lower_uuid(&bytes, &mut buf).to_owned()
 }
 
 /// Ultra-compact job identifier (24 bytes total via `[u8; 16]` alignment!):
@@ -157,28 +159,27 @@ pub enum CompactJobId {
 impl CompactJobId {
     /// Parse an external wire/API string into a `CompactJobId`.
     /// Canonical lowercase hyphenated UUIDs are stored inline as `[u8; 16]`!
+    #[inline]
     pub fn from_str_smart(s: &str) -> Self {
-        if s.len() == 36
-            && let Ok(u) = Uuid::parse_str(s)
-        {
-            // Only pack inline when canonical lowercase formatting round-trips identically.
-            let mut buf = [0u8; 36];
-            let canonical = u.hyphenated().encode_lower(&mut buf);
-            if canonical == s {
-                return Self::UuidV7(*u.as_bytes());
-            }
+        if let Some(bytes) = parse_canonical_lower_uuid(s) {
+            return Self::UuidV7(bytes);
         }
         Self::Custom(s.into())
     }
 
     #[inline]
-    pub fn from_custom(s: impl Into<Box<str>>) -> Self {
-        Self::from_str_smart(&s.into())
-    }
+    pub fn from_custom(s: impl Into<Box<str>>) -> Self { Self::from_str_smart(&s.into()) }
 
     #[inline]
-    pub fn is_uuid(&self) -> bool {
-        matches!(self, Self::UuidV7(_))
+    pub fn is_uuid(&self) -> bool { matches!(self, Self::UuidV7(_)) }
+
+    /// Zero-allocation equality check against an arbitrary `&str`.
+    #[inline]
+    pub fn eq_str(&self, s: &str) -> bool {
+        match self {
+            Self::UuidV7(bytes) => parse_canonical_lower_uuid(s).is_some_and(|b| b == *bytes),
+            Self::Custom(cur) => cur.as_ref() == s,
+        }
     }
 
     /// Write canonical string representation into a stack buffer (no alloc for UUIDv7)
@@ -188,8 +189,7 @@ impl CompactJobId {
         match self {
             Self::UuidV7(bytes) => {
                 let mut buf = [0u8; 36];
-                let s = Uuid::from_bytes(*bytes).hyphenated().encode_lower(&mut buf);
-                f(s)
+                f(encode_canonical_lower_uuid(bytes, &mut buf))
             }
             Self::Custom(s) => f(s),
         }
@@ -198,7 +198,10 @@ impl CompactJobId {
     #[inline]
     pub fn to_string_owned(&self) -> String {
         match self {
-            Self::UuidV7(bytes) => Uuid::from_bytes(*bytes).hyphenated().to_string(),
+            Self::UuidV7(bytes) => {
+                let mut buf = [0u8; 36];
+                encode_canonical_lower_uuid(bytes, &mut buf).to_owned()
+            }
             Self::Custom(s) => s.to_string(),
         }
     }
@@ -270,16 +273,11 @@ impl fmt::Debug for CompactJobId {
 
 impl From<&str> for CompactJobId {
     #[inline]
-    fn from(s: &str) -> Self {
-        Self::from_str_smart(s)
-    }
+    fn from(s: &str) -> Self { Self::from_str_smart(s) }
 }
-
 impl From<String> for CompactJobId {
     #[inline]
-    fn from(s: String) -> Self {
-        Self::from_str_smart(&s)
-    }
+    fn from(s: String) -> Self { Self::from_str_smart(&s) }
 }
 
 impl Serialize for CompactJobId {

@@ -31,7 +31,7 @@ impl ShardedMemoryEngine {
             let pshard = proc_lock.read();
             for (id, entry) in &pshard.active {
                 if entry.record.is_timed_out(now) {
-                    timed_out.push((id.clone(), entry.lock.as_ref().map(|l| l.token.clone())));
+                    timed_out.push((id.clone(), entry.lock.as_ref().map(|l| l.token.to_string_owned())));
                 }
             }
         }
@@ -128,18 +128,13 @@ impl ShardedMemoryEngine {
                     reclaim_ids.push((
                         id.clone(),
                         entry.queue_name.clone().into_string(),
-                        Some(lock.token.clone()),
+                        Some(lock.token.to_string_owned()),
                         false,
                     ));
                     continue;
                 }
                 // 2. Two-phase heartbeat stall check
-                let last_hb = entry
-                    .record
-                    .extras
-                    .as_deref()
-                    .map(|e| e.last_heartbeat)
-                    .unwrap_or(entry.record.created_at);
+                let last_hb = entry.record.last_heartbeat();
                 let started = entry.record.started_at().unwrap_or(entry.record.created_at);
                 candidates_to_check.push((
                     id.clone(),
@@ -147,7 +142,7 @@ impl ShardedMemoryEngine {
                     started,
                     last_hb,
                     entry.record.extras.as_deref().and_then(|e| e.stall_timeout),
-                    entry.lock.as_ref().map(|l| l.token.clone()),
+                    entry.lock.as_ref().map(|l| l.token.to_string_owned()),
                 ));
             }
             drop(pshard);

@@ -44,7 +44,7 @@ impl ShardedMemoryEngine {
                         return Err(XQueueError::not_found(format!("Job {id} not found")));
                     };
                     if let Some(ref lock) = e.lock
-                        && token != Some(lock.token.as_str())
+                        && !token.is_some_and(|t| lock.token.eq_str(t))
                     {
                         return Err(XQueueError::lock_mismatch("Invalid lock token"));
                     }
@@ -54,25 +54,24 @@ impl ShardedMemoryEngine {
                 let sidx = self.queue_shard_idx(&qname);
                 let qid = self.interner.intern_queue(&qname);
                 let mut rec = entry.record;
+                rec.materialize_timeline(&self.interner);
                 if reset_attempts_made {
                     rec.attempts = 0;
                 }
                 if reset_attempts_started {
-                    rec.extras_mut().attempts_started = 0;
+                    rec.reset_attempts_started();
                 }
                 if let Some(f) = fields {
                     apply_fields_to_record(&mut rec, f);
                 }
                 rec.run_at = now;
-                rec.extras_mut().started_at = None;
+                rec.set_started_at(None);
                 rec.state = JobState::Waiting;
                 let view = rec.to_job_view(&self.interner);
                 let _ = self.persistence.mark_released(id);
                 let _ = self.persistence.update_job_full(&view, JobState::Waiting);
-                if let Some(ref cid) = entry.client_id
-                    && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-                {
-                    set.remove(id);
+                if let Some(ref cid) = entry.client_id {
+                    self.client_jobs.remove_job(cid.as_str(), id);
                 }
                 let slot = {
                     let mut shard = self.shards[sidx].write();
@@ -110,14 +109,14 @@ impl ShardedMemoryEngine {
                     rec.attempts = 0;
                 }
                 if reset_attempts_started {
-                    rec.extras_mut().attempts_started = 0;
+                    rec.reset_attempts_started();
                 }
                 if let Some(f) = fields {
                     apply_fields_to_record(&mut rec, f);
                 }
                 rec.run_at = now;
-                rec.extras_mut().started_at = None;
-                rec.extras_mut().completed_at = None;
+                rec.set_started_at(None);
+                rec.set_completed_at(None);
                 rec.state = JobState::Waiting;
                 let view = rec.to_job_view(&self.interner);
                 let _ = self.persistence.delete_dlq_entry(&qname, id);
@@ -150,14 +149,14 @@ impl ShardedMemoryEngine {
                     rec.attempts = 0;
                 }
                 if reset_attempts_started {
-                    rec.extras_mut().attempts_started = 0;
+                    rec.reset_attempts_started();
                 }
                 if let Some(f) = fields {
                     apply_fields_to_record(&mut rec, f);
                 }
                 rec.run_at = now;
-                rec.extras_mut().started_at = None;
-                rec.extras_mut().completed_at = None;
+                rec.set_started_at(None);
+                rec.set_completed_at(None);
                 rec.state = JobState::Waiting;
                 let view = rec.to_job_view(&self.interner);
                 let _ = self.persistence.insert_job(&view, true, None);
@@ -204,7 +203,7 @@ impl ShardedMemoryEngine {
                 ));
             };
             if let Some(ref lock) = e.lock
-                && token != Some(lock.token.as_str())
+                && !token.is_some_and(|t| lock.token.eq_str(t))
             {
                 return Err(XQueueError::lock_mismatch("Invalid lock token"));
             }
@@ -214,7 +213,8 @@ impl ShardedMemoryEngine {
         let sidx = self.queue_shard_idx(&qname);
         let qid = self.interner.intern_queue(&qname);
         let mut rec = entry.record;
-        rec.extras_mut().started_at = None;
+        rec.materialize_timeline(&self.interner);
+        rec.set_started_at(None);
         rec.flags.set(JobFlags::MANUALLY_PARKED, true);
         rec.state = JobState::WaitingChildren;
         if let Some((cid, cqueue)) = child {
@@ -236,10 +236,8 @@ impl ShardedMemoryEngine {
             }
         }
         let _ = self.persistence.mark_waiting_children(id, true);
-        if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-        {
-            set.remove(id);
+        if let Some(ref cid) = entry.client_id {
+            self.client_jobs.remove_job(cid.as_str(), id);
         }
         let slot = {
             let mut shard = self.shards[sidx].write();

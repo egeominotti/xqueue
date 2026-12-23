@@ -1,11 +1,41 @@
 //! Zero-`serde_json::Value` streaming JSON -> JS-safe MessagePack encoder
 //! used by the synchronous `POST /queues/:queue/jobs` HTTP fast path.
 
-use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::fmt;
 use xqueue_core::codec::write_js_safe_i64;
+
+/// True zero-copy borrowed JSON string (unlike `serde`'s default `Cow<'de, str>` impl,
+/// which always allocates a `String` even for unescaped JSON keys/values).
+pub(super) struct ZeroCopyStr<'de>(pub(super) Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for ZeroCopyStr<'de> {
+    #[inline]
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ZeroCopyStr<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+            #[inline]
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(ZeroCopyStr(Cow::Borrowed(v)))
+            }
+            #[inline]
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(ZeroCopyStr(Cow::Owned(v.to_owned())))
+            }
+            #[inline]
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(ZeroCopyStr(Cow::Owned(v)))
+            }
+        }
+        deserializer.deserialize_str(V)
+    }
+}
 
 pub(super) const MAX_FAST_DATA_BYTES: usize = 4 * 1024 * 1024;
 
@@ -127,8 +157,8 @@ impl<'de> Visitor<'de> for MsgpackJsonSeed<'_> {
         let pos = self.0.len();
         self.0.0.push(0);
         let mut count = 0u32;
-        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
-            let _ = rmp::encode::write_str(self.0, &k);
+        while let Some(k) = map.next_key::<ZeroCopyStr<'de>>()? {
+            let _ = rmp::encode::write_str(self.0, &k.0);
             map.next_value_seed(MsgpackJsonSeed(self.0))?;
             count = count.saturating_add(1);
             if self.0.len() > MAX_FAST_DATA_BYTES {

@@ -76,10 +76,8 @@ impl ShardedMemoryEngine {
         let removed_parent = if loc.kind == JobLocationKind::Processing {
             let pidx = self.proc_shard_idx(&ff.parent_id);
             let entry = self.processing_shards[pidx].write().active.remove(&ff.parent_id)?;
-            if let Some(ref cid) = entry.client_id
-                && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-            {
-                set.remove(&ff.parent_id);
+            if let Some(ref cid) = entry.client_id {
+                self.client_jobs.remove_job(cid.as_str(), &ff.parent_id);
             }
             let mut shard = self.shards[sidx].write();
             if let Some(q) = shard.queues.get_mut(qname) {
@@ -107,8 +105,9 @@ impl ShardedMemoryEngine {
 
         let mut parent_rec = removed_parent;
         let msg = format!("Child job {} failed: {}", ff.child_id, ff.error);
+        parent_rec.materialize_timeline(&self.interner);
         parent_rec.state = JobState::Failed;
-        parent_rec.extras_mut().completed_at = Some(now);
+        parent_rec.set_completed_at(Some(now));
         let mut pview = parent_rec.to_job_view(&self.interner);
         pview.failed_reason = Some(msg.clone());
         let dlq_entry = xqueue_core::dlq::build_dlq_entry(

@@ -7,12 +7,11 @@ use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::{ActiveJobEntry, ProcessingShard};
 use ahash::AHashMap;
-use std::borrow::Cow;
 use std::time::Instant;
 use xqueue_core::error::{ErrorCode, XQueueError, XResult};
 use xqueue_core::{
-    BatchAckOutcome, CompactJobId, CompactStr, EventType, JobLocation, JobRecord, JobState,
-    JobTimelineEntry, KeepJobsPolicy, TransitionOutcome, now_ms,
+    BatchAckOutcome, CompactJobId, CompactStr, EventType, JobLocation, JobRecord, KeepJobsPolicy,
+    TransitionOutcome, now_ms,
 };
 
 #[allow(clippy::large_enum_variant)]
@@ -30,9 +29,9 @@ fn extract_from_pshard(
     if let Some(entry) = pshard.active.get(id) {
         if let Some(ref lock) = entry.lock {
             match token {
-                Some(tok) if lock.token != tok => {
-                    if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t == tok)
-                        || pshard.stall_retry_tokens.peek(id).is_some_and(|t| t == tok)
+                Some(tok) if !lock.token.eq_str(tok) => {
+                    if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
+                        || pshard.stall_retry_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
                     {
                         return Ok(ExtractStep::AlreadyFinalized);
                     }
@@ -46,10 +45,10 @@ fn extract_from_pshard(
                 Some(_) => {}
             }
         } else if let Some(tok) = token {
-            if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t == tok) {
+            if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok)) {
                 return Ok(ExtractStep::AlreadyFinalized);
             }
-            if pshard.stale_active_tokens.peek(id).is_some_and(|t| t == tok) {
+            if pshard.stale_active_tokens.peek(id).is_some_and(|t| t.eq_str(tok)) {
                 return Err(XQueueError::lock_mismatch("Stale lock token"));
             }
         }
@@ -68,8 +67,8 @@ fn extract_from_pshard(
     }
     let is_retired = match token {
         Some(tok) => {
-            pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t == tok)
-                || pshard.stall_retry_tokens.peek(id).is_some_and(|t| t == tok)
+            pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
+                || pshard.stall_retry_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
         }
         None => pshard.timed_out_jobs.contains(id),
     };
@@ -86,12 +85,11 @@ impl ShardedMemoryEngine {
     pub(crate) fn ack_batch_fast_memory(
         &self,
         ids: Vec<CompactJobId>,
-        tokens: Option<Vec<Option<String>>>,
+        tokens: Option<&[Option<&str>]>,
     ) -> XResult<BatchAckOutcome> {
         let t0 = Instant::now();
         let now = now_ms();
         let mut outcome = BatchAckOutcome::default();
-        let mut tok_iter = tokens.map(IntoIterator::into_iter);
         let mut pending: Vec<ActiveJobEntry> = Vec::with_capacity(ids.len());
 
         // Hold one `processing_shards[pidx].write()` across contiguous runs sharing the same shard!
@@ -99,14 +97,14 @@ impl ShardedMemoryEngine {
         let mut cur_guard = None;
 
         for (idx, id) in ids.into_iter().enumerate() {
-            let tok = tok_iter.as_mut().and_then(|it| it.next()).flatten();
+            let tok = tokens.and_then(|ts| ts.get(idx).copied().flatten());
             let pidx = self.proc_shard_idx(&id);
             if cur_pidx != Some(pidx) {
                 drop(cur_guard.take());
                 cur_guard = Some(self.processing_shards[pidx].write());
                 cur_pidx = Some(pidx);
             }
-            let step = extract_from_pshard(cur_guard.as_mut().unwrap(), &id, tok.as_deref());
+            let step = extract_from_pshard(cur_guard.as_mut().unwrap(), &id, tok);
             match step {
                 Ok(ExtractStep::Plain(entry)) => pending.push(entry),
                 Ok(ExtractStep::AlreadyFinalized) => {
@@ -118,7 +116,7 @@ impl ShardedMemoryEngine {
                     cur_pidx = None;
                     self.commit_plain_ack_batch(&mut pending, now);
                     if let TransitionOutcome::AlreadyFinalized =
-                        self.ack_sync(&id, None, tok.as_deref(), None)?
+                        self.ack_sync(&id, None, tok, None)?
                     {
                         outcome.ignored_ids.push(id.to_string_owned());
                         outcome.ignored_indices.push(idx);
@@ -198,17 +196,7 @@ impl ShardedMemoryEngine {
                         removed_ids.push(id.clone());
                     } else {
                         q.completed_count += 1;
-                        entry.record.state = JobState::Completed;
-                        entry.record.extras_mut().completed_at = Some(now);
-                        entry.record.extras_mut().checkpoint_result_msgpack = None;
-                        let wk = entry.record.extras.as_deref().and_then(|e| e.processed_by.clone());
-                        entry.record.push_timeline(JobTimelineEntry {
-                            state: Cow::Borrowed("completed"),
-                            timestamp: now,
-                            attempt: Some(entry.record.attempts as u32 + 1),
-                            worker: wk,
-                            error: None,
-                        });
+                        entry.record.mark_completed_inline(now, &self.interner);
                         if self.job_index.shard_idx(&id) == sidx {
                             local_jidx.insert(id.clone(), JobLocation::completed(sidx, qid));
                         } else {
@@ -237,12 +225,7 @@ impl ShardedMemoryEngine {
         }
 
         if !client_removals.is_empty() {
-            let mut cj = self.client_jobs.write();
-            for (cid, id) in client_removals {
-                if let Some(set) = cj.get_mut(cid.as_str()) {
-                    set.remove(&id);
-                }
-            }
+            self.client_jobs.remove_batch(client_removals);
         }
         {
             let mut dc = self.dep_completions.write();

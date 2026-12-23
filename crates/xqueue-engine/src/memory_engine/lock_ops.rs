@@ -26,7 +26,7 @@ impl ShardedMemoryEngine {
         let Some(tok) = token else {
             return Err(XQueueError::lock_mismatch("Lock not found or invalid token"));
         };
-        if lock.token != tok {
+        if !lock.token.eq_str(tok) {
             return Err(XQueueError::lock_mismatch("Lock not found or invalid token"));
         }
         if now >= lock.expires_at {
@@ -35,7 +35,7 @@ impl ShardedMemoryEngine {
         lock.expires_at = now.saturating_add(duration_ms);
         lock.last_renewal_at = now;
         lock.renewal_count = lock.renewal_count.saturating_add(1);
-        entry.record.extras_mut().last_heartbeat = now;
+        entry.record.set_last_heartbeat(now);
         pshard.stalled_candidates.remove(id);
         Ok(())
     }
@@ -88,13 +88,13 @@ impl ShardedMemoryEngine {
             let Some(ref mut lock) = entry.lock else {
                 return Ok(false);
             };
-            if lock.token != tok || now >= lock.expires_at {
+            if !lock.token.eq_str(tok) || now >= lock.expires_at {
                 return Ok(false);
             }
             lock.expires_at = now.saturating_add(d);
             lock.last_renewal_at = now;
             lock.renewal_count = lock.renewal_count.saturating_add(1);
-            entry.record.extras_mut().last_heartbeat = now;
+            entry.record.set_last_heartbeat(now);
             pshard.stalled_candidates.remove(id);
             return Ok(true);
         }
@@ -103,12 +103,12 @@ impl ShardedMemoryEngine {
         if duration_ms == Some(0) {
             if let Some(tok) = token {
                 if let Some(ref lock) = entry.lock
-                    && (tok.is_empty() || lock.token != tok || now >= lock.expires_at)
+                    && (tok.is_empty() || !lock.token.eq_str(tok) || now >= lock.expires_at)
                 {
                     return Ok(false);
                 }
             }
-            entry.record.extras_mut().last_heartbeat = now;
+            entry.record.set_last_heartbeat(now);
             pshard.stalled_candidates.remove(id);
             return Ok(true);
         }
@@ -123,7 +123,7 @@ impl ShardedMemoryEngine {
                 let Some(ref mut lock) = entry.lock else {
                     return Ok(false);
                 };
-                if lock.token != tok || now >= lock.expires_at {
+                if !lock.token.eq_str(tok) || now >= lock.expires_at {
                     return Ok(false);
                 }
                 let rem = lock.expires_at.saturating_sub(now);
@@ -133,7 +133,7 @@ impl ShardedMemoryEngine {
                 lock.renewal_count = lock.renewal_count.saturating_add(1);
             }
         }
-        entry.record.extras_mut().last_heartbeat = now;
+        entry.record.set_last_heartbeat(now);
         pshard.stalled_candidates.remove(id);
         Ok(true)
     }
@@ -161,7 +161,7 @@ impl ShardedMemoryEngine {
     /// Release jobs owned by a disconnected TCP/WS/SSE client (skipping actively renewed deliveries,
     /// calling `markReleased` without charging an attempt or stall count!).
     pub(crate) fn release_client_jobs_impl(&self, client_id: &str) -> XResult<usize> {
-        let Some(ids) = self.client_jobs.write().remove(client_id) else {
+        let Some(ids) = self.client_jobs.remove_client(client_id) else {
             return Ok(0);
         };
         let now = now_ms();
@@ -185,7 +185,8 @@ impl ShardedMemoryEngine {
             let sidx = self.queue_shard_idx(&qname);
             let qid = self.interner.intern_queue(&qname);
             let mut rec = entry.record;
-            rec.extras_mut().started_at = None;
+            rec.materialize_timeline(&self.interner);
+            rec.set_started_at(None);
             rec.run_at = now;
             rec.state = JobState::Waiting;
             let _ = self.persistence.mark_released(&id);

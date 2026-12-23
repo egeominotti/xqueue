@@ -49,7 +49,7 @@ pub enum FastFrame<'a> {
     },
     PlainAckBatch {
         ids: Vec<CompactJobId>,
-        tokens: Option<Vec<Option<String>>>,
+        tokens: Option<Vec<Option<&'a str>>>,
         req_id: Option<&'a str>,
     },
     Fallback,
@@ -77,7 +77,7 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
     let mut data_slice: Option<&'a [u8]> = None;
     let mut jobs_batch: Option<Vec<PlainJobInput>> = None;
     let mut ids_batch: Option<Vec<CompactJobId>> = None;
-    let mut tokens_batch: Option<Vec<Option<String>>> = None;
+    let mut tokens_batch: Option<Vec<Option<&'a str>>> = None;
     let mut priority = 0.0f64;
     let mut delay = 0i64;
     let mut max_attempts = 3u32;

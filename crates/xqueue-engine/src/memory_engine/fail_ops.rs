@@ -46,10 +46,8 @@ impl ShardedMemoryEngine {
         let mut rec = entry.record;
         let started_at = rec.started_at().unwrap_or(now);
 
-        if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-        {
-            set.remove(id);
+        if let Some(ref cid) = entry.client_id {
+            self.client_jobs.remove_job(cid.as_str(), id);
         }
 
         // Release concurrency & group slots
@@ -121,15 +119,15 @@ impl ShardedMemoryEngine {
             if !is_broker_timeout {
                 if let Some(ref lock) = entry.lock {
                     if let Some(tok) = token {
-                        if lock.token != tok {
+                        if !lock.token.eq_str(tok) {
                             if pshard
                                 .retired_timeout_tokens
                                 .peek(id)
-                                .is_some_and(|t| t == tok)
+                                .is_some_and(|t| t.eq_str(tok))
                                 || pshard
                                     .stall_retry_tokens
                                     .peek(id)
-                                    .is_some_and(|t| t == tok)
+                                    .is_some_and(|t| t.eq_str(tok))
                             {
                                 return Ok(FailExtractResult::AlreadyFinalized);
                             }
@@ -160,11 +158,11 @@ impl ShardedMemoryEngine {
                     pshard
                         .retired_timeout_tokens
                         .peek(id)
-                        .is_some_and(|t| t == tok)
+                        .is_some_and(|t| t.eq_str(tok))
                         || pshard
                             .stall_retry_tokens
                             .peek(id)
-                            .is_some_and(|t| t == tok)
+                            .is_some_and(|t| t.eq_str(tok))
                 }
                 None => pshard.timed_out_jobs.contains(id),
             };
@@ -203,7 +201,8 @@ impl ShardedMemoryEngine {
         } else {
             rec.run_at.min(now)
         };
-        rec.extras_mut().started_at = None;
+        rec.materialize_timeline(&self.interner);
+        rec.set_started_at(None);
         rec.state = if delay > 0 {
             JobState::Delayed
         } else {

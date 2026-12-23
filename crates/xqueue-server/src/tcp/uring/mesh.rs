@@ -1,31 +1,32 @@
 //! Shared-nothing queue-affinity cross-core SPSC mesh (`N x N` lock-free queues)
-//! routing hot `PUSH`/`PUSHB`/`PULLB`/`ACKB` commands to each queue's exclusive owner core.
+//! with Seastar/Dragonfly zero-syscall sleep-flag wakeup routing hot commands to each
+//! queue's exclusive owner core.
 
-use super::UringShared;
 use super::bridge::EventFdNotifier;
-use super::mesh_encode::{
-    append_err_frame, append_jobs_frame, append_ok_frame, append_ok_id_frame, append_ok_ids_frame,
-    append_payload_frame,
-};
 use super::spsc::SpscQueue;
-use crate::tcp_dispatch::{json_data, json_error};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use xqueue_core::{CompactJobId, PlainJobInput, PullOptions, shard_index};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
+use xqueue_core::{CompactJobId, CompactStr, PlainJobInput, shard_index};
+
+#[repr(align(64))]
+struct CachePaddedBool(AtomicBool);
+
+#[repr(align(64))]
+struct CachePaddedU64(AtomicU64);
 
 pub(super) struct PullBatchMsg {
     pub(super) from: usize,
     pub(super) slot: usize,
     pub(super) generation: u32,
     pub(super) conn_dead: Arc<AtomicBool>,
-    pub(super) queue: String,
+    pub(super) queue: CompactStr,
     pub(super) count: usize,
-    pub(super) owner: Option<String>,
+    pub(super) owner: Option<CompactStr>,
     pub(super) lock_ttl_ms: Option<i64>,
-    pub(super) client_id: String,
-    pub(super) req_id: Option<String>,
+    pub(super) client_id: CompactStr,
+    pub(super) req_id: Option<CompactStr>,
 }
 
 pub(super) enum CoreMsg {
@@ -33,17 +34,17 @@ pub(super) enum CoreMsg {
         from: usize,
         slot: usize,
         generation: u32,
-        queue: String,
+        queue: CompactStr,
         inputs: Vec<PlainJobInput>,
-        req_ids: Vec<Option<String>>,
+        req_ids: Vec<Option<CompactStr>>,
     },
     PushPlainBatch {
         from: usize,
         slot: usize,
         generation: u32,
-        queue: String,
+        queue: CompactStr,
         inputs: Vec<PlainJobInput>,
-        req_id: Option<String>,
+        req_id: Option<CompactStr>,
     },
     PullBatch(Box<PullBatchMsg>),
     AckBatch {
@@ -51,8 +52,8 @@ pub(super) enum CoreMsg {
         slot: usize,
         generation: u32,
         ids: Vec<CompactJobId>,
-        tokens: Option<Vec<Option<String>>>,
-        req_id: Option<String>,
+        tokens: Option<Vec<Option<CompactStr>>>,
+        req_id: Option<CompactStr>,
     },
     ReplyFrame {
         slot: usize,
@@ -66,6 +67,8 @@ pub(super) struct CoreMesh {
     queues: Vec<Vec<SpscQueue<CoreMsg>>>,
     overflow: Vec<Mutex<VecDeque<CoreMsg>>>,
     has_overflow: Vec<AtomicBool>,
+    pending_mask: Box<[CachePaddedU64]>,
+    sleeping: Box<[CachePaddedBool]>,
     notifiers: Vec<Arc<EventFdNotifier>>,
 }
 
@@ -75,6 +78,8 @@ impl CoreMesh {
         let mut queues = Vec::with_capacity(n);
         let mut overflow = Vec::with_capacity(n);
         let mut has_overflow = Vec::with_capacity(n);
+        let mut pending_mask = Vec::with_capacity(n);
+        let mut sleeping = Vec::with_capacity(n);
         for _ in 0..n {
             let mut row = Vec::with_capacity(n);
             for _ in 0..n {
@@ -83,12 +88,16 @@ impl CoreMesh {
             queues.push(row);
             overflow.push(Mutex::new(VecDeque::new()));
             has_overflow.push(AtomicBool::new(false));
+            pending_mask.push(CachePaddedU64(AtomicU64::new(0)));
+            sleeping.push(CachePaddedBool(AtomicBool::new(false)));
         }
         Self {
             worker_count: n,
             queues,
             overflow,
             has_overflow,
+            pending_mask: pending_mask.into_boxed_slice(),
+            sleeping: sleeping.into_boxed_slice(),
             notifiers,
         }
     }
@@ -103,21 +112,53 @@ impl CoreMesh {
         id.shard_for(64) % self.worker_count
     }
 
+    /// Dragonfly/Seastar exclusive queue-affinity policy:
+    /// - Single connection (`active_conns <= 2`): stay local (0 hops, 0 contention).
+    /// - Multi-connection (`active_conns > 2`): route to the queue's exclusive owner core
+    ///   over zero-syscall SPSC + cross-core command squashing so shards stay L1/L2-hot.
     #[inline]
     pub(super) fn should_route_remote(
         &self,
         worker_id: usize,
         target: usize,
         active_conns: usize,
-        contended: bool,
+        _contended: bool,
     ) -> bool {
-        target != worker_id && active_conns > 4 && contended
+        target != worker_id && active_conns > 2
     }
 
     #[inline]
+    pub(super) fn set_sleeping(&self, worker_id: usize, val: bool) {
+        let ord = if val { Ordering::SeqCst } else { Ordering::Release };
+        self.sleeping[worker_id].0.store(val, ord);
+    }
+
+    #[inline]
+    pub(super) fn has_pending(&self, dst: usize) -> bool {
+        self.pending_mask[dst].0.load(Ordering::Acquire) != 0
+            || self.has_overflow[dst].load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub(super) fn take_pending_mask(&self, dst: usize) -> u64 {
+        if self.pending_mask[dst].0.load(Ordering::Relaxed) == 0 {
+            return 0;
+        }
+        self.pending_mask[dst].0.swap(0, Ordering::AcqRel)
+    }
+
+    /// Wait-free SPSC send with Seastar zero-syscall wakeup: sets `pending_mask` bit and
+    /// issues `eventfd` write ONLY when the target core is actually sleeping in `io_uring_enter`.
+    #[inline]
     pub(super) fn try_send(&self, from: usize, to: usize, msg: CoreMsg) -> Result<(), CoreMsg> {
         self.queues[from][to].try_push(msg)?;
-        self.notifiers[to].wake();
+        self.pending_mask[to]
+            .0
+            .fetch_or(1u64 << (from & 63), Ordering::Release);
+        fence(Ordering::SeqCst);
+        if self.sleeping[to].0.load(Ordering::Acquire) {
+            self.notifiers[to].wake();
+        }
         Ok(())
     }
 
@@ -134,157 +175,26 @@ impl CoreMesh {
         std::mem::take(&mut *self.overflow[dst].lock())
     }
 
-    /// Execute a forwarded request on its owning core (L1/L2 local shard) and send the
-    /// framed MessagePack reply back to `from`.
-    pub(super) fn execute_remote(
-        self: &Arc<Self>,
-        my_id: usize,
-        msg: CoreMsg,
-        shared: &Arc<UringShared>,
+    pub(super) fn send_reply(
+        &self,
+        from: usize,
+        to: usize,
+        slot: usize,
+        generation: u32,
+        frame: Vec<u8>,
     ) {
-        match msg {
-            CoreMsg::PushMicroBatch {
-                from,
-                slot,
-                generation,
-                queue,
-                inputs,
-                req_ids,
-            } => {
-                let mut frame = Vec::with_capacity(inputs.len() * 64);
-                if inputs.len() == 1 {
-                    let inp = inputs.into_iter().next().unwrap();
-                    if let Some(res) = shared.backend.try_push_plain_sync(&queue, inp) {
-                        match res {
-                            Ok(id) => append_ok_id_frame(&mut frame, &id, req_ids[0].as_deref()),
-                            Err(e) => append_err_frame(&mut frame, e, req_ids[0].as_deref()),
-                        }
-                    }
-                } else if let Some(res) = shared.backend.try_push_plain_batch_sync(&queue, inputs) {
-                    match res {
-                        Ok(ids) => {
-                            for (id, rid) in ids.into_iter().zip(req_ids) {
-                                append_ok_id_frame(&mut frame, &id, rid.as_deref());
-                            }
-                        }
-                        Err(e) => {
-                            let s = e.to_string();
-                            for rid in req_ids {
-                                append_payload_frame(
-                                    &mut frame,
-                                    &json_error(s.clone(), rid.as_deref()).into_msgpack(),
-                                );
-                            }
-                        }
-                    }
-                }
-                self.send_reply(my_id, from, slot, generation, frame);
-            }
-            CoreMsg::PushPlainBatch {
-                from,
-                slot,
-                generation,
-                queue,
-                inputs,
-                req_id,
-            } => {
-                let mut frame = Vec::with_capacity(64 + inputs.len() * 38);
-                if let Some(res) = shared.backend.try_push_plain_batch_sync(&queue, inputs) {
-                    match res {
-                        Ok(ids) => append_ok_ids_frame(&mut frame, &ids, req_id.as_deref()),
-                        Err(e) => append_err_frame(&mut frame, e, req_id.as_deref()),
-                    }
-                }
-                self.send_reply(my_id, from, slot, generation, frame);
-            }
-            CoreMsg::PullBatch(req) => {
-                let PullBatchMsg {
-                    from,
-                    slot,
-                    generation,
-                    conn_dead,
-                    queue,
-                    count,
-                    owner,
-                    lock_ttl_ms,
-                    client_id,
-                    req_id,
-                } = *req;
-                if conn_dead.load(Ordering::Acquire) {
-                    return;
-                }
-                let has_owner = owner.is_some();
-                let opts = PullOptions {
-                    timeout_ms: 0,
-                    owner,
-                    lock_ttl_ms,
-                    client_id: Some(client_id),
-                    ..PullOptions::default()
-                };
-                let mut frame = Vec::with_capacity(64 + count.min(64) * 224);
-                match shared.backend.try_pull_batch_encoded_sync(
-                    &queue, count, opts.clone(), has_owner, req_id.as_deref(), &mut frame,
-                ) {
-                    Some(Ok(())) => self.send_reply(my_id, from, slot, generation, frame),
-                    Some(Err(e)) => {
-                        frame.clear();
-                        append_err_frame(&mut frame, e, req_id.as_deref());
-                        self.send_reply(my_id, from, slot, generation, frame);
-                    }
-                    None => {
-                        let mesh = Arc::clone(self);
-                        let backend = Arc::clone(&shared.backend);
-                        shared.tokio_handle.spawn(async move {
-                            let mut frame = Vec::with_capacity(64 + count * 192);
-                            match backend.pull_batch(&queue, count, opts).await {
-                                Ok(items) => append_jobs_frame(&mut frame, &items, has_owner, req_id.as_deref()),
-                                Err(e) => append_err_frame(&mut frame, e, req_id.as_deref()),
-                            }
-                            mesh.send_reply(my_id, from, slot, generation, frame);
-                        });
-                    }
-                }
-            }
-            CoreMsg::AckBatch {
-                from,
-                slot,
-                generation,
-                ids,
-                tokens,
-                req_id,
-            } => {
-                let mut frame = Vec::with_capacity(64);
-                if let Some(res) = shared.backend.try_ack_batch_sync(ids, None, tokens, None) {
-                    match res {
-                        Ok(out) if out.ignored_ids.is_empty() => {
-                            append_ok_frame(&mut frame, req_id.as_deref());
-                        }
-                        Ok(out) => append_payload_frame(
-                            &mut frame,
-                            &json_data(
-                                serde_json::json!({
-                                    "ignoredIds": out.ignored_ids,
-                                    "ignoredIndices": out.ignored_indices,
-                                }),
-                                req_id.as_deref(),
-                            )
-                            .into_msgpack(),
-                        ),
-                        Err(e) => append_err_frame(&mut frame, e, req_id.as_deref()),
-                    }
-                }
-                self.send_reply(my_id, from, slot, generation, frame);
-            }
-            CoreMsg::ReplyFrame { .. } => {}
-        }
-    }
-
-    fn send_reply(&self, from: usize, to: usize, slot: usize, generation: u32, frame: Vec<u8>) {
-        let msg = CoreMsg::ReplyFrame { slot, generation, frame };
+        let msg = CoreMsg::ReplyFrame {
+            slot,
+            generation,
+            frame,
+        };
         if let Err(returned) = self.try_send(from, to, msg) {
             self.overflow[to].lock().push_back(returned);
             self.has_overflow[to].store(true, Ordering::Release);
-            self.notifiers[to].wake();
+            fence(Ordering::SeqCst);
+            if self.sleeping[to].0.load(Ordering::Acquire) {
+                self.notifiers[to].wake();
+            }
         }
     }
 }

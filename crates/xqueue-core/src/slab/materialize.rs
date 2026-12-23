@@ -26,6 +26,14 @@ impl JobRecord {
             .unwrap_or_default();
         let weight = ex.map(|e| e.weight).unwrap_or(1);
 
+        let processed_by = self.resolved_processed_by(interner);
+        let timeline = if self.uses_inline_timeline() {
+            self.synthesize_inline_timeline(processed_by.as_ref())
+        } else {
+            ex.map(|e| e.timeline.to_vec()).unwrap_or_default()
+        };
+        let attempts_started_val = self.attempts_started_u32();
+
         Job {
             id: self.id.clone(),
             queue,
@@ -35,16 +43,10 @@ impl JobRecord {
             created_at: self.created_at,
             lifo: self.flags.has(JobFlags::LIFO),
             run_at: self.run_at,
-            started_at: ex.and_then(|e| e.started_at),
-            completed_at: ex.and_then(|e| e.completed_at),
+            started_at: self.started_at(),
+            completed_at: self.completed_at(),
             attempts: self.attempts as u32,
-            attempts_started: ex.and_then(|e| {
-                if e.attempts_started > 0 {
-                    Some(e.attempts_started)
-                } else {
-                    None
-                }
-            }),
+            attempts_started: (attempts_started_val > 0).then_some(attempts_started_val),
             max_attempts: self.max_attempts_u32(),
             backoff: self.backoff_f64(),
             backoff_config: ex.and_then(|e| e.backoff_config.clone()),
@@ -70,7 +72,7 @@ impl JobRecord {
             remove_on_complete: self.remove_on_complete_policy(),
             remove_on_fail: self.remove_on_fail_policy(),
             repeat: ex.and_then(|e| e.repeat.clone()),
-            last_heartbeat: ex.map(|e| e.last_heartbeat).unwrap_or(self.created_at),
+            last_heartbeat: self.last_heartbeat(),
             stall_timeout: ex.and_then(|e| e.stall_timeout),
             stall_count: self.stall_count as u32,
             stack_trace_limit: ex
@@ -103,11 +105,11 @@ impl JobRecord {
             debounce_ttl: ex.and_then(|e| e.debounce_ttl),
             weight: if weight > 1 { Some(weight) } else { None },
             durable: self.flags.has(JobFlags::DURABLE),
-            processed_by: ex.and_then(|e| e.processed_by.as_deref().map(str::to_string)),
+            processed_by: processed_by.map(|c| c.into_string()),
             checkpoint_result_msgpack: ex.and_then(|e| e.checkpoint_result_msgpack.clone()),
             deferred_failure: ex.and_then(|e| e.deferred_failure.as_deref().map(str::to_string)),
             telemetry: ex.and_then(|e| e.telemetry.clone()),
-            timeline: ex.map(|e| e.timeline.to_vec()).unwrap_or_default(),
+            timeline,
             state: None,
             returnvalue_msgpack: None,
             failed_reason: None,
@@ -220,6 +222,7 @@ impl JobRecord {
 
         let needs_extras = ex.started_at.is_some()
             || ex.completed_at.is_some()
+            || ex.last_heartbeat != job.created_at
             || ex.max_attempts_overflow.is_some()
             || ex.backoff_overflow.is_some()
             || ex.attempts_started > 0
@@ -254,6 +257,9 @@ impl JobRecord {
             || ex.remove_on_complete_policy.is_some()
             || ex.remove_on_fail_policy.is_some();
 
+        if !ex.timeline.is_empty() || job.started_at.is_some() || job.completed_at.is_some() {
+            flags.set(JobFlags::HAS_EXPLICIT_TIMELINE, true);
+        }
         Self {
             id: job.id,
             data_msgpack: CompactBytes::from_boxed(job.data_msgpack),
@@ -263,8 +269,12 @@ impl JobRecord {
             queue,
             name,
             group_sym,
+            processed_by_sym: UNLINKED,
             flags,
             backoff_ms: backoff_val.clamp(0.0, u32::MAX as f64) as u32,
+            started_delta_ms: UNLINKED,
+            completed_delta_ms: UNLINKED,
+            heartbeat_delta_ms: if needs_extras { UNLINKED } else { 0 },
             heap_pos: UNLINKED,
             delayed_pos: UNLINKED,
             prev_temporal: UNLINKED,
@@ -272,6 +282,7 @@ impl JobRecord {
             attempts: job.attempts.min(u16::MAX as u32) as u16,
             max_attempts: job.max_attempts.min(u16::MAX as u32) as u16,
             stall_count: job.stall_count.min(u16::MAX as u32) as u16,
+            attempts_started: if needs_extras { u16::MAX } else { 0 },
             progress: job.progress,
             state: job.state.unwrap_or(JobState::Waiting),
             extras: if needs_extras {

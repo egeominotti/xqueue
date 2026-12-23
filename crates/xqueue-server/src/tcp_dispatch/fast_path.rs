@@ -152,6 +152,9 @@ pub fn try_dispatch_sync(
             })
         }
         "ACKB" => handle_ackb_sync(entries, raw_frame, ctx, req_id),
+        "RelayPublish" | "RelayAck" => {
+            super::fast_relay::try_dispatch_relay_sync(cmd, entries, ctx, req_id)
+        }
         _ => None,
     }
 }

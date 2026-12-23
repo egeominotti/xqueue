@@ -8,7 +8,7 @@ use super::mesh::{CoreMesh, CoreMsg, PullBatchMsg};
 use crate::tcp_dispatch::{error_reply, json_data, json_error};
 use std::sync::Arc;
 use xqueue_core::codec::{FastFrame, try_scan_fast_frame};
-use xqueue_core::{CompactJobId, PullOptions, TransitionOutcome};
+use xqueue_core::{CompactJobId, CompactStr, PullOptions, TransitionOutcome};
 
 impl UringConn {
     /// Handle hot authenticated commands directly from the validated raw frame slice
@@ -34,15 +34,15 @@ impl UringConn {
                     return false;
                 }
                 let max_batch = MAX_IN_FLIGHT_PER_CONN.saturating_sub(self.in_flight).max(1);
-                let same_q = pending_plain.first().is_none_or(|p| p.queue == queue)
+                let same_q = pending_plain.first().is_none_or(|p| p.queue.as_str() == queue)
                     && pending_plain.len() < max_batch;
                 if !same_q {
                     self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 }
                 pending_plain.push(PendingPlainPush {
-                    queue: queue.to_string(),
+                    queue: CompactStr::from_str_slice(queue),
                     input,
-                    req_id: req_id.map(ToString::to_string),
+                    req_id: req_id.map(CompactStr::from_str_slice),
                 });
                 true
             }
@@ -65,9 +65,9 @@ impl UringConn {
                             from: worker_id,
                             slot,
                             generation: self.generation,
-                            queue: queue.to_string(),
+                            queue: CompactStr::from_str_slice(queue),
                             inputs,
-                            req_id: req_id.map(ToString::to_string),
+                            req_id: req_id.map(CompactStr::from_str_slice),
                         },
                     ) {
                         Ok(()) => {
@@ -117,12 +117,12 @@ impl UringConn {
                         slot,
                         generation: self.generation,
                         conn_dead: Arc::clone(&self.dead),
-                        queue: queue.to_string(),
+                        queue: CompactStr::from_str_slice(queue),
                         count,
-                        owner: owner.map(ToString::to_string),
+                        owner: owner.map(CompactStr::from_str_slice),
                         lock_ttl_ms,
-                        client_id: self.client_id.clone(),
-                        req_id: req_id.map(ToString::to_string),
+                        client_id: CompactStr::from_str_slice(&self.client_id),
+                        req_id: req_id.map(CompactStr::from_str_slice),
                     }));
                     if mesh.try_send(worker_id, target, msg).is_ok() {
                         self.in_flight += 1;
@@ -196,20 +196,23 @@ impl UringConn {
             FastFrame::PlainAckBatch { ids, tokens, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-                let uniform_target = (active > 4)
+                let uniform_target = (active > 2)
                     .then(|| {
                         ids.first().and_then(|first| {
                             let t = mesh.owner_for_id(first);
-                            (t != worker_id
-                                && shared.backend.is_proc_shard_contended(first)
-                                && ids.iter().all(|id| mesh.owner_for_id(id) == t))
+                            (t != worker_id && ids.iter().all(|id| mesh.owner_for_id(id) == t))
                                 .then_some(t)
                         })
                     })
                     .flatten();
-                let (ids, tokens) = if let Some(target) = uniform_target
+                let ids = if let Some(target) = uniform_target
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                 {
+                    let owned_toks = tokens.as_ref().map(|v| {
+                        v.iter()
+                            .map(|o| o.map(CompactStr::from_str_slice))
+                            .collect()
+                    });
                     match mesh.try_send(
                         worker_id,
                         target,
@@ -218,21 +221,21 @@ impl UringConn {
                             slot,
                             generation: self.generation,
                             ids,
-                            tokens,
-                            req_id: req_id.map(ToString::to_string),
+                            tokens: owned_toks,
+                            req_id: req_id.map(CompactStr::from_str_slice),
                         },
                     ) {
                         Ok(()) => {
                             self.in_flight += 1;
                             return true;
                         }
-                        Err(CoreMsg::AckBatch { ids, tokens, .. }) => (ids, tokens),
+                        Err(CoreMsg::AckBatch { ids, .. }) => ids,
                         Err(_) => return false,
                     }
                 } else {
-                    (ids, tokens)
+                    ids
                 };
-                if let Some(res) = shared.backend.try_ack_batch_sync(ids, None, tokens, None) {
+                if let Some(res) = shared.backend.try_ack_batch_plain_sync(ids, tokens.as_deref()) {
                     match res {
                         Ok(out) if out.ignored_ids.is_empty() => {
                             self.queue_ok_direct(req_id);

@@ -95,6 +95,13 @@ pub trait CoreBackend: Send + Sync {
     ) -> Option<XResult<BatchAckOutcome>> {
         None
     }
+    fn try_ack_batch_plain_sync(
+        &self,
+        _ids: Vec<CompactJobId>,
+        _tokens: Option<&[Option<&str>]>,
+    ) -> Option<XResult<BatchAckOutcome>> {
+        None
+    }
     fn try_get_state_sync(&self, _id: &CompactJobId) -> Option<JobState> {
         None
     }

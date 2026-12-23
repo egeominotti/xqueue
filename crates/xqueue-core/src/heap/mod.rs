@@ -4,9 +4,11 @@
 //! on every pull.
 
 mod quad_heap;
+mod ready_queue;
 mod temporal_list;
 
 pub use quad_heap::{HeapSlotField, IndexedQuadHeap};
+pub use ready_queue::ReadyQueue;
 pub use temporal_list::IntrusiveTemporalList;
 
 use crate::slab::{JobFlags, JobRecord};

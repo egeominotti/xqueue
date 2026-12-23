@@ -6,7 +6,8 @@ use xqueue_core::dedup::UniqueKeyManager;
 use xqueue_core::dlq::QueueDlq;
 use xqueue_core::group::GroupScheduler;
 use xqueue_core::heap::{
-    HeapSlotField, IndexedQuadHeap, IntrusiveTemporalList, cmp_delayed, cmp_ready_ungrouped,
+    HeapSlotField, IndexedQuadHeap, IntrusiveTemporalList, ReadyQueue, cmp_delayed,
+    cmp_ready_ungrouped,
 };
 use xqueue_core::limiter::{GroupLimiterManager, QueueConcurrencyLimiter, QueueRateLimiter};
 use xqueue_core::{
@@ -19,8 +20,8 @@ pub struct QueueData {
     pub id: QueueId,
     pub name: String,
     pub slab: JobSlab,
-    /// Ready ungrouped priority/LIFO/FIFO 4-ary heap (zero tombstones).
-    pub ready_heap: IndexedQuadHeap,
+    /// Adaptive O(1) FIFO deque / 4-ary priority/LIFO heap (zero tombstones).
+    pub ready_heap: ReadyQueue,
     /// Delayed ungrouped 4-ary heap ordered by wake time.
     pub delayed_heap: IndexedQuadHeap,
     /// Intrusive O(1) temporal doubly-linked list across all queued/delayed/waiting-deps jobs.
@@ -54,7 +55,7 @@ impl QueueData {
             id,
             name,
             slab: JobSlab::new(),
-            ready_heap: IndexedQuadHeap::new(),
+            ready_heap: ReadyQueue::new(),
             delayed_heap: IndexedQuadHeap::new(),
             temporal: IntrusiveTemporalList::new(),
             waiting_deps: AHashMap::new(),

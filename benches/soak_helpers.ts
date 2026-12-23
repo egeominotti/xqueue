@@ -212,7 +212,7 @@ export async function mcpBurstTest(mcpBin: string, tcpPort: number, httpPort: nu
     const init = await rpc('initialize', {
       protocolVersion: '2025-03-26',
       capabilities: {},
-      clientInfo: { name: 'soak', version: '0.1.2' },
+      clientInfo: { name: 'soak', version: '0.1.3' },
     });
     assert(!init.error, `MCP init failed: ${JSON.stringify(init.error)}`);
     let ok = 0;

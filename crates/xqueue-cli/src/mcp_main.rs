@@ -6,6 +6,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use clap::Parser;
 use std::sync::Arc;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
 use xqueue_client::{ClientTransport, ConnectionOptions};
 use xqueue_mcp::{
     McpConfig, McpContext, McpTransport, run_mcp_doctor, run_stdio_server, start_http_mcp_server,
@@ -38,13 +40,14 @@ struct Args {
 async fn main() {
     let args = Args::parse();
     // Strictly send logs to stderr so stdout stays 100% pure JSON-RPC in stdio mode!
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-        )
-        .init();
+    let filter: Targets = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::WARN));
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .try_init();
 
     let mut cfg = match McpConfig::from_env() {
         Ok(c) => c,

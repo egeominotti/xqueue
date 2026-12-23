@@ -58,18 +58,9 @@ pub fn scan_msgpack_value_flags(
             0xc1 => {
                 return Err(XQueueError::InvalidFrame("Reserved opcode 0xc1".into()));
             }
-            0x80..=0x8f => {
-                let count = (tag & 0x0f) as usize;
-                push_container(&mut stack, &mut sp, &mut pending, count * 2, buf.len() - pos, cap)?;
-            }
-            0x90..=0x9f => {
-                let count = (tag & 0x0f) as usize;
-                push_container(&mut stack, &mut sp, &mut pending, count, buf.len() - pos, cap)?;
-            }
-            0xa0..=0xbf => {
-                let len = (tag & 0x1f) as usize;
-                pos = check_utf8_slice(buf, pos, len)?;
-            }
+            0x80..=0x8f => push_container(&mut stack, &mut sp, &mut pending, ((tag & 0x0f) as usize) * 2, buf.len() - pos, cap)?,
+            0x90..=0x9f => push_container(&mut stack, &mut sp, &mut pending, (tag & 0x0f) as usize, buf.len() - pos, cap)?,
+            0xa0..=0xbf => pos = check_utf8_slice(buf, pos, (tag & 0x1f) as usize)?,
             0xc4 => {
                 let len = read_u8(buf, &mut pos)? as usize;
                 pos = skip_bytes(buf, pos, len)?;
@@ -283,9 +274,23 @@ fn skip_bytes(buf: &[u8], pos: usize, len: usize) -> XResult<usize> {
 }
 
 #[inline]
+pub(crate) fn utf8_str_fast(slice: &[u8]) -> Option<&str> {
+    if slice.is_ascii() {
+        // SAFETY: Every ASCII byte (< 0x80) is unconditionally valid UTF-8.
+        Some(unsafe { std::str::from_utf8_unchecked(slice) })
+    } else {
+        std::str::from_utf8(slice).ok()
+    }
+}
+
+#[inline]
 fn check_utf8_slice(buf: &[u8], pos: usize, len: usize) -> XResult<usize> {
     let end = skip_bytes(buf, pos, len)?;
-    std::str::from_utf8(&buf[pos..end])
-        .map_err(|_| XQueueError::InvalidFrame("Invalid UTF-8 in MessagePack string".into()))?;
+    let slice = &buf[pos..end];
+    if !slice.is_ascii() && std::str::from_utf8(slice).is_err() {
+        return Err(XQueueError::InvalidFrame(
+            "Invalid UTF-8 in MessagePack string".into(),
+        ));
+    }
     Ok(end)
 }

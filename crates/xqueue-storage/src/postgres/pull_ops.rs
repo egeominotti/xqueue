@@ -66,7 +66,13 @@ impl PostgresEngine {
             if remaining == 0 || deferred_skips >= MAX_DEFERRED_FAILURE_SKIPS {
                 break;
             }
-            let raw_claimed = self.claim_batch_once_tx(queue, remaining, &opts, lock_ttl).await?;
+            let raw_claimed = match self
+                .try_claim_ungrouped_fast_tx(queue, remaining, &opts, lock_ttl)
+                .await?
+            {
+                Some(v) => v,
+                None => self.claim_batch_once_tx(queue, remaining, &opts, lock_ttl).await?,
+            };
 
             if !raw_claimed.is_empty() {
                 let mut skipped = 0usize;

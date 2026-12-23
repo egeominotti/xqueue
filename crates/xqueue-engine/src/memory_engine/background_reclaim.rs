@@ -21,8 +21,9 @@ impl ShardedMemoryEngine {
                 return;
             };
             if let Some(tok) = token {
-                pshard.stall_retry_tokens.insert(id.clone(), tok.to_string());
-                pshard.stale_active_tokens.insert(id.clone(), tok.to_string());
+                let tok_id = CompactJobId::from_str_smart(tok);
+                pshard.stall_retry_tokens.insert(id.clone(), tok_id.clone());
+                pshard.stale_active_tokens.insert(id.clone(), tok_id);
             }
             e
         };
@@ -41,10 +42,8 @@ impl ShardedMemoryEngine {
                 }
             }
         }
-        if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-        {
-            set.remove(id);
+        if let Some(ref cid) = entry.client_id {
+            self.client_jobs.remove_job(cid.as_str(), id);
         }
 
         // Prevent-overlap cron jobs are discarded rather than requeued!
@@ -68,11 +67,10 @@ impl ShardedMemoryEngine {
         }
 
         let mut rec = entry.record;
+        rec.materialize_timeline(&self.interner);
         rec.stall_count = rec.stall_count.saturating_add(1);
         rec.attempts = rec.attempts.saturating_add(1);
-        if let Some(ex) = rec.extras.as_mut() {
-            ex.started_at = None;
-        }
+        rec.set_started_at(None);
 
         let max_stalls = self.shards[sidx]
             .read()

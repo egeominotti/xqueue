@@ -97,6 +97,37 @@ pub(super) fn write_backoff_config<W: Write>(
     Ok(())
 }
 
+pub(super) fn write_inline_timeline<W: Write>(
+    w: &mut W,
+    started_at: Option<i64>,
+    completed_at: Option<i64>,
+    worker: Option<&str>,
+) -> std::io::Result<()> {
+    let count = u32::from(started_at.is_some()) + u32::from(completed_at.is_some());
+    rmp::encode::write_str(w, "timeline")?;
+    rmp::encode::write_array_len(w, count)?;
+    let n = 3u32 + u32::from(worker.is_some());
+    if let Some(st) = started_at {
+        rmp::encode::write_map_len(w, n)?;
+        write_kv_str(w, "state", "active")?;
+        write_kv_i64(w, "timestamp", st)?;
+        write_kv_u64(w, "attempt", 1)?;
+        if let Some(wk) = worker {
+            write_kv_str(w, "worker", wk)?;
+        }
+    }
+    if let Some(ct) = completed_at {
+        rmp::encode::write_map_len(w, n)?;
+        write_kv_str(w, "state", "completed")?;
+        write_kv_i64(w, "timestamp", ct)?;
+        write_kv_u64(w, "attempt", 1)?;
+        if let Some(wk) = worker {
+            write_kv_str(w, "worker", wk)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn write_timeline<W: Write>(
     w: &mut W,
     timeline: &[JobTimelineEntry],

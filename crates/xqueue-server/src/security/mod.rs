@@ -5,6 +5,7 @@ mod auth;
 mod cors;
 mod rate_limit;
 mod tls;
+mod x509_validity;
 
 pub use auth::AuthValidator;
 pub use cors::{CorsPolicy, check_json_content_type, resolve_client_ip};

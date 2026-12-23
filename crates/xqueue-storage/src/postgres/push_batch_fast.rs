@@ -7,7 +7,7 @@ use super::codec::{build_job_from_input, encode_pg_job};
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, JobInput, JobState};
 
-const UNNEST_INSERT_SQL: &str = "\
+pub(super) const UNNEST_INSERT_SQL: &str = "\
 WITH ins AS ( \
     INSERT INTO xqueue_jobs (\
         namespace, id, queue, payload, state, run_at, created_at, \

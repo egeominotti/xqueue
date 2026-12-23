@@ -24,7 +24,7 @@ impl ShardedMemoryEngine {
                     return Err(XQueueError::not_found(format!("Job {id} not found")));
                 };
                 if let Some(ref lock) = e.lock
-                    && token != Some(lock.token.as_str())
+                    && !token.is_some_and(|t| lock.token.eq_str(t))
                 {
                     return Err(XQueueError::lock_mismatch("Invalid lock token"));
                 }
@@ -57,8 +57,9 @@ impl ShardedMemoryEngine {
 
         let sidx = self.queue_shard_idx(&qname);
         let qid = self.interner.intern_queue(&qname);
+        rec.materialize_timeline(&self.interner);
         rec.state = JobState::Failed;
-        rec.extras_mut().completed_at = Some(now);
+        rec.set_completed_at(Some(now));
         let mut view = rec.to_job_view(&self.interner);
         view.failed_reason = Some("Discarded".to_string());
         let dlq_entry = xqueue_core::dlq::build_dlq_entry(
@@ -70,10 +71,8 @@ impl ShardedMemoryEngine {
         );
         self.persistence
             .commit_failed_job(id, &qname, Some(&dlq_entry), None)?;
-        if let Some(ref cid) = client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-        {
-            set.remove(id);
+        if let Some(ref cid) = client_id {
+            self.client_jobs.remove_job(cid.as_str(), id);
         }
         let evicted_dlq = {
             let mut shard = self.shards[sidx].write();

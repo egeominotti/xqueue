@@ -89,11 +89,13 @@ jobs:
       - name: Build release binaries (zigbuild)
         if: matrix.use_zigbuild
         env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
+          RUSTFLAGS: "-C force-unwind-tables=no ${{ matrix.rustflags }}"
         run: cargo zigbuild --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
 
       - name: Build release binaries (native)
         if: ${{ !matrix.use_zigbuild }}
+        env:
+          RUSTFLAGS: "-C force-unwind-tables=no"
         run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
 
       - name: Package tar.gz archives
@@ -105,8 +107,8 @@ jobs:
           cp "target/${{ matrix.target }}/release/xqueue" "stage/xqueue-${{ matrix.asset_suffix }}"
           cp "target/${{ matrix.target }}/release/xqueue-mcp" "stage/xqueue-mcp-${{ matrix.asset_suffix }}"
           chmod 0755 "stage/xqueue-${{ matrix.asset_suffix }}" "stage/xqueue-mcp-${{ matrix.asset_suffix }}"
-          tar -C stage -czf "dist/xqueue-${{ matrix.asset_suffix }}.tar.gz" "xqueue-${{ matrix.asset_suffix }}"
-          tar -C stage -czf "dist/xqueue-mcp-${{ matrix.asset_suffix }}.tar.gz" "xqueue-mcp-${{ matrix.asset_suffix }}"
+          tar -C stage -cf - "xqueue-${{ matrix.asset_suffix }}" | gzip -9n > "dist/xqueue-${{ matrix.asset_suffix }}.tar.gz"
+          tar -C stage -cf - "xqueue-mcp-${{ matrix.asset_suffix }}" | gzip -9n > "dist/xqueue-mcp-${{ matrix.asset_suffix }}.tar.gz"
 
       - name: Package zip archives
         if: matrix.ext == 'zip'

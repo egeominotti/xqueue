@@ -13,7 +13,7 @@ CORES="${PROXMOX_CORES:-32}"
 MEM_MB="${PROXMOX_MEM_MB:-32768}"
 DISK_GB="${PROXMOX_DISK_GB:-40}"
 START_VMID="${PROXMOX_START_VMID:-246}"
-VERSION="${1:-0.1.2}"
+VERSION="${1:-0.1.3}"
 OUT_DIR="${XQUEUE_RELEASE_OUT:-/Users/kernelvoid/.gemini/antigravity-cli/brain/b7a7ad69-7d93-4866-be79-79d3ba8dbded/scratch/release-v${VERSION}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -126,11 +126,12 @@ build_target() {
   local suffix="$3"
   local extra_rustflags="${4:-}"
 
+  local base_flags="-C force-unwind-tables=no"
   echo "--- Building $suffix ($zig_target) ---"
   if [ -n "$extra_rustflags" ]; then
-    RUSTFLAGS="$extra_rustflags" cargo zigbuild --release --target "$zig_target" --bin xqueue --bin xqueue-mcp
+    RUSTFLAGS="${base_flags} ${extra_rustflags}" cargo zigbuild --release --target "$zig_target" --bin xqueue --bin xqueue-mcp
   else
-    cargo zigbuild --release --target "$zig_target" --bin xqueue --bin xqueue-mcp
+    RUSTFLAGS="${base_flags}" cargo zigbuild --release --target "$zig_target" --bin xqueue --bin xqueue-mcp
   fi
 
   local bin_dir="target/${cargo_target}/release"
@@ -152,8 +153,8 @@ build_target() {
       ;;
   esac
 
-  tar -C "$HOME/stage" -czf "$HOME/dist/xqueue-${suffix}.tar.gz" "xqueue-${suffix}"
-  tar -C "$HOME/stage" -czf "$HOME/dist/xqueue-mcp-${suffix}.tar.gz" "xqueue-mcp-${suffix}"
+  tar -C "$HOME/stage" -cf - "xqueue-${suffix}" | gzip -9n > "$HOME/dist/xqueue-${suffix}.tar.gz"
+  tar -C "$HOME/stage" -cf - "xqueue-mcp-${suffix}" | gzip -9n > "$HOME/dist/xqueue-mcp-${suffix}.tar.gz"
 }
 
 build_v3_musl_pgo() {
@@ -165,10 +166,10 @@ build_v3_musl_pgo() {
   echo "--- Building linux-x64-v3-musl (Stage 1/3: PGO instrumented) ---"
   rm -rf "$pgo_dir" target/x86_64-unknown-linux-musl/release/xqueue target/x86_64-unknown-linux-musl/release/xqueue-mcp
   mkdir -p "$pgo_dir"
-  RUSTFLAGS="-C target-cpu=x86-64-v3 -C profile-generate=$pgo_dir" \
-    cargo zigbuild --release --target x86_64-unknown-linux-musl --bin xqueue
+  RUSTFLAGS="-C target-cpu=x86-64-v3 -C profile-generate=$pgo_dir -C force-unwind-tables=no" \
+    cargo zigbuild --release --config 'profile.release.lto="thin"' --target x86_64-unknown-linux-musl --bin xqueue
 
-  echo "--- Building linux-x64-v3-musl (Stage 2/3: training 6 representative TCP/HTTP workloads) ---"
+  echo "--- Building linux-x64-v3-musl (Stage 2/3: training 7 representative TCP/HTTP/Relay workloads) ---"
   HOST=127.0.0.1 TCP_PORT=16989 HTTP_PORT=16990 RATE_LIMIT_MAX_REQUESTS=10000000 \
     XQUEUE_STORAGE_DRIVER=memory LLVM_PROFILE_FILE="$pgo_dir/xqueue-%p.profraw" \
     target/x86_64-unknown-linux-musl/release/xqueue >"$pgo_dir/train.log" 2>&1 &
@@ -177,7 +178,7 @@ build_v3_musl_pgo() {
     if curl -sf "http://127.0.0.1:16990/health" >/dev/null 2>&1; then break; fi
     sleep 0.1
   done
-  for w in w1_serial_push w2_pipelined_1conn_x48 w3_multiconn_32x16 w4_bulk_pushb_x100 w5_pull_ack_drain w6_http_rest_push; do
+  for w in w1_serial_push w2_pipelined_1conn_x48 w3_multiconn_32x16 w4_bulk_pushb_x100 w5_pull_ack_drain w6_http_rest_push w8_relay_pubsub; do
     bun benches/profile_workloads.ts --workload "$w" --tcp-port 16989 --http-port 16990 --pid "$spid" >/dev/null
   done
   kill -TERM "$spid" 2>/dev/null || true
@@ -188,9 +189,9 @@ build_v3_musl_pgo() {
 
   echo "--- Building linux-x64-v3-musl (Stage 3/3: final PGO + x86-64-v3 build) ---"
   rm -f target/x86_64-unknown-linux-musl/release/xqueue target/x86_64-unknown-linux-musl/release/xqueue-mcp
-  RUSTFLAGS="-C target-cpu=x86-64-v3 -C profile-use=$pgo_dir/merged.profdata" \
+  RUSTFLAGS="-C target-cpu=x86-64-v3 -C profile-use=$pgo_dir/merged.profdata -C force-unwind-tables=no" \
     cargo zigbuild --release --target x86_64-unknown-linux-musl --bin xqueue
-  RUSTFLAGS="-C target-cpu=x86-64-v3" \
+  RUSTFLAGS="-C target-cpu=x86-64-v3 -C force-unwind-tables=no" \
     cargo zigbuild --release --target x86_64-unknown-linux-musl --bin xqueue-mcp
 
   rm -rf ~/stage/*
@@ -206,8 +207,8 @@ build_v3_musl_pgo() {
   printf '%s' "$v_xq" | grep -q "$RELEASE_VERSION" || { echo "FAIL: unexpected xqueue version: $v_xq" >&2; exit 1; }
   printf '%s' "$v_mcp" | grep -q "$RELEASE_VERSION" || { echo "FAIL: unexpected xqueue-mcp version: $v_mcp" >&2; exit 1; }
 
-  tar -C "$HOME/stage" -czf "$HOME/dist/xqueue-linux-x64-v3-musl.tar.gz" "xqueue-linux-x64-v3-musl"
-  tar -C "$HOME/stage" -czf "$HOME/dist/xqueue-mcp-linux-x64-v3-musl.tar.gz" "xqueue-mcp-linux-x64-v3-musl"
+  tar -C "$HOME/stage" -cf - "xqueue-linux-x64-v3-musl" | gzip -9n > "$HOME/dist/xqueue-linux-x64-v3-musl.tar.gz"
+  tar -C "$HOME/stage" -cf - "xqueue-mcp-linux-x64-v3-musl" | gzip -9n > "$HOME/dist/xqueue-mcp-linux-x64-v3-musl.tar.gz"
   rm -rf "$pgo_dir"
 }
 

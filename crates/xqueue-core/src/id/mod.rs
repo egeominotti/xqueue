@@ -2,6 +2,7 @@
 
 mod interner;
 mod job_id;
+mod uuid_hex;
 
 pub use interner::{GroupSym, NameId, QueueId, SlotKey, SymbolInterner, TagId};
 pub use job_id::{

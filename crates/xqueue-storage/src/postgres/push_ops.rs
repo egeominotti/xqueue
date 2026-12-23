@@ -170,55 +170,27 @@ impl PostgresEngine {
             .map(CompactJobId::from_str_smart)
             .unwrap_or_else(generate_job_id);
         let job = build_job_from_input(queue, id, input, now);
-        let mut client = self.get_conn().await?;
+        if group_max.is_none()
+            && job.custom_id.is_none()
+            && job.unique_key.is_none()
+            && job.depends_on.is_empty()
+            && job.tags.is_empty()
+            && job.parent_id.is_none()
+        {
+            return self
+                .push_plain_group_commit(queue, job, now, PLAIN_PUSH_CTE_SQL)
+                .await;
+        }
         let saved = if group_max.is_none()
             && job.custom_id.is_none()
             && job.unique_key.is_none()
             && job.depends_on.is_empty()
         {
-            let stmt = client
-                .prepare_cached(PLAIN_PUSH_CTE_SQL)
-                .await
-                .map_err(|e| XQueueError::Storage(e.to_string()))?;
-            let id_str = job.id.to_string_owned();
-            let payload = encode_pg_job(&job);
-            let state_str = job.state.unwrap_or(JobState::Waiting).as_str();
-            let weight = job.weight.unwrap_or(1) as i64;
-            let unique_exp = job
-                .deduplication_ttl
-                .filter(|&t| t > 0)
-                .map(|t| now.saturating_add(t));
-            let parent_str = job.parent_id.as_ref().map(|p| p.to_string_owned());
-            client
-                .execute(
-                    &stmt,
-                    &[
-                        &self.config.namespace,
-                        &id_str,
-                        &job.queue,
-                        &payload,
-                        &state_str,
-                        &job.run_at,
-                        &job.created_at,
-                        &(job.attempts as i32),
-                        &(job.max_attempts as i32),
-                        &job.ttl,
-                        &job.timeout,
-                        &job.priority,
-                        &job.lifo,
-                        &job.group_id,
-                        &weight,
-                        &job.tags,
-                        &job.unique_key,
-                        &unique_exp,
-                        &job.custom_id,
-                        &parent_str,
-                    ],
-                )
-                .await
-                .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            self.exec_plain_single_pg(&job, now, PLAIN_PUSH_CTE_SQL)
+                .await?;
             job
         } else {
+            let mut client = self.get_conn().await?;
             let tx = client
                 .transaction()
                 .await

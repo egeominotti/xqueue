@@ -11,6 +11,7 @@ mod cron;
 mod dashboard;
 mod dlq;
 mod fast_path;
+mod fast_relay;
 mod group_admin;
 mod groups;
 mod limits_cfg;

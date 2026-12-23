@@ -6,7 +6,6 @@ use super::bridge::{
     SubBridge, WorkerBridge, spawn_async_command, spawn_subscription_command,
 };
 use super::conn::{MAX_FAILED_AUTH_ATTEMPTS, MAX_REQ_ID_LENGTH, UringConn};
-use super::conn_flush::PendingPlainPush;
 use super::mesh::CoreMesh;
 use crate::security::is_settlement_command;
 use crate::tcp::writer::is_subscription_command;
@@ -36,7 +35,8 @@ impl UringConn {
         let mut preauth_rl_key: Option<String> = None;
         let sync_fast = shared.backend.supports_sync_fast_path();
         let now = now_ms();
-        let mut pending_plain: Vec<PendingPlainPush> = Vec::new();
+        let mut pending_plain = std::mem::take(&mut self.pending_plain);
+        pending_plain.clear();
         let mut read_buf = std::mem::take(&mut self.read_buf);
         let mut cursor = 0usize;
 
@@ -209,6 +209,7 @@ impl UringConn {
         read_buf.advance(cursor);
         self.read_buf = read_buf;
         self.flush_plain_fast(slot, worker_id, &mut pending_plain, mesh, shared, now);
+        self.pending_plain = pending_plain;
         self.shrink_idle_buffers();
     }
 }

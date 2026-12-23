@@ -26,8 +26,9 @@ impl ShardedMemoryEngine {
         reason: FailureReason,
         now: i64,
     ) -> XResult<TransitionOutcome> {
+        rec.materialize_timeline(&self.interner);
         rec.state = JobState::Failed;
-        rec.extras_mut().completed_at = Some(now);
+        rec.set_completed_at(Some(now));
         rec.push_timeline(JobTimelineEntry {
             state: std::borrow::Cow::Borrowed("failed"),
             timestamp: now,

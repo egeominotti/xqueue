@@ -130,7 +130,7 @@ impl ShardedMemoryEngine {
                 return Ok(false);
             };
             if let Some(ref lock) = entry.lock
-                && token != Some(lock.token.as_str())
+                && !token.is_some_and(|t| lock.token.eq_str(t))
             {
                 return Err(XQueueError::lock_mismatch("Invalid lock token"));
             }

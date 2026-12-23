@@ -1,6 +1,6 @@
 //! Zero-copy primitive MessagePack readers and plain job-map parser for `fast_frame`.
 
-use super::scanner::{read_u16, read_u32, scan_msgpack_value_flags};
+use super::scanner::{read_u16, read_u32, scan_msgpack_value_flags, utf8_str_fast};
 use crate::id::CompactJobId;
 use crate::slab::{CompactBytes, CompactStr};
 use crate::types::{MAX_BATCH_COMMAND_ITEMS, MAX_MSGPACK_DEPTH, PlainJobInput};
@@ -56,7 +56,7 @@ pub(super) fn read_str_bytes<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a [
 #[inline]
 pub(super) fn read_str<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a str> {
     let slice = read_str_bytes(buf, pos)?;
-    std::str::from_utf8(slice).ok()
+    utf8_str_fast(slice)
 }
 
 #[inline]
@@ -235,7 +235,7 @@ pub(super) fn read_compact_id_array(buf: &[u8], pos: &mut usize) -> Option<Vec<C
     Some(out)
 }
 
-pub(super) fn read_opt_str_array(buf: &[u8], pos: &mut usize) -> Option<Vec<Option<String>>> {
+pub(super) fn read_opt_str_array<'a>(buf: &'a [u8], pos: &mut usize) -> Option<Vec<Option<&'a str>>> {
     let len = read_array_len(buf, pos)?;
     if len > MAX_BATCH_COMMAND_ITEMS {
         return None;
@@ -245,7 +245,7 @@ pub(super) fn read_opt_str_array(buf: &[u8], pos: &mut usize) -> Option<Vec<Opti
         if read_nil_or_ext0(buf, pos) {
             out.push(None);
         } else {
-            out.push(Some(read_str(buf, pos)?.to_string()));
+            out.push(Some(read_str(buf, pos)?));
         }
     }
     Some(out)

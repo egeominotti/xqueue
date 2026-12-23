@@ -8,6 +8,7 @@ mod arena;
 mod build;
 mod extras;
 mod inline_buf;
+mod lifecycle;
 mod materialize;
 mod record;
 

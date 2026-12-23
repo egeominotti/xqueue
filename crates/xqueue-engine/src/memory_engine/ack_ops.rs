@@ -6,8 +6,7 @@ use crate::memory_engine::ShardedMemoryEngine;
 use std::time::Instant;
 use xqueue_core::error::{ErrorCode, XQueueError, XResult};
 use xqueue_core::{
-    CompactJobId, EventType, JobInput, JobLocation, JobState, JobTimelineEntry, KeepJobsPolicy,
-    TransitionOutcome, now_ms,
+    CompactJobId, EventType, JobInput, JobLocation, KeepJobsPolicy, TransitionOutcome, now_ms,
 };
 
 impl ShardedMemoryEngine {
@@ -28,16 +27,16 @@ impl ShardedMemoryEngine {
             if let Some(entry) = pshard.active.get(id) {
                 if let Some(ref lock) = entry.lock {
                     if let Some(tok) = token {
-                        if lock.token != tok {
+                        if !lock.token.eq_str(tok) {
                             // Check if token belongs to a retired timeout/stall generation!
                             if pshard
                                 .retired_timeout_tokens
                                 .peek(id)
-                                .is_some_and(|t| t == tok)
+                                .is_some_and(|t| t.eq_str(tok))
                                 || pshard
                                     .stall_retry_tokens
                                     .peek(id)
-                                    .is_some_and(|t| t == tok)
+                                    .is_some_and(|t| t.eq_str(tok))
                             {
                                 return Ok(TransitionOutcome::AlreadyFinalized);
                             }
@@ -53,14 +52,14 @@ impl ShardedMemoryEngine {
                     if pshard
                         .retired_timeout_tokens
                         .peek(id)
-                        .is_some_and(|t| t == tok)
+                        .is_some_and(|t| t.eq_str(tok))
                     {
                         return Ok(TransitionOutcome::AlreadyFinalized);
                     }
                     if pshard
                         .stale_active_tokens
                         .peek(id)
-                        .is_some_and(|t| t == tok)
+                        .is_some_and(|t| t.eq_str(tok))
                     {
                         return Err(XQueueError::lock_mismatch("Stale lock token"));
                     }
@@ -74,11 +73,11 @@ impl ShardedMemoryEngine {
                         pshard
                             .retired_timeout_tokens
                             .peek(id)
-                            .is_some_and(|t| t == tok)
+                            .is_some_and(|t| t.eq_str(tok))
                             || pshard
                                 .stall_retry_tokens
                                 .peek(id)
-                                .is_some_and(|t| t == tok)
+                                .is_some_and(|t| t.eq_str(tok))
                     }
                     None => pshard.timed_out_jobs.contains(id),
                 };
@@ -117,16 +116,7 @@ impl ShardedMemoryEngine {
             .and_then(|g| self.interner.resolve(g.0));
         let need_rec = !remove_immediately || repeat_cfg.is_some();
         if need_rec {
-            rec.state = JobState::Completed;
-            rec.extras_mut().completed_at = Some(now);
-            rec.extras_mut().checkpoint_result_msgpack = None;
-            rec.push_timeline(JobTimelineEntry {
-                state: std::borrow::Cow::Borrowed("completed"),
-                timestamp: now,
-                attempt: Some(rec.attempts as u32 + 1),
-                worker: rec.extras.as_deref().and_then(|e| e.processed_by.clone()),
-                error: None,
-            });
+            rec.mark_completed_inline(now, &self.interner);
         }
         let repeat_view = repeat_cfg.is_some().then(|| rec.to_job_view(&self.interner));
 
@@ -152,10 +142,8 @@ impl ShardedMemoryEngine {
             .record_metric_bucket(&queue, "completed", now / 60_000, now);
 
         // Detach client ownership
-        if let Some(ref cid) = entry.client_id
-            && let Some(set) = self.client_jobs.write().get_mut(cid.as_str())
-        {
-            set.remove(id);
+        if let Some(ref cid) = entry.client_id {
+            self.client_jobs.remove_job(cid.as_str(), id);
         }
 
         // Release concurrency & group slots, release unique key, capture keepLastIfActive next job

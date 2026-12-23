@@ -183,7 +183,7 @@ pub(super) async fn handle_relay_subscribe(
         }
     };
 
-    backend
+    let activity = backend
         .relay()
         .register_connection(ns, nid, conn_id, peer_ip.to_string());
 
@@ -206,7 +206,7 @@ pub(super) async fn handle_relay_subscribe(
     for e in initial {
         if e.seq > last_seq {
             last_seq = e.seq;
-            relay.touch_activity(conn_id);
+            activity.store(xqueue_core::now_ms(), std::sync::atomic::Ordering::Relaxed);
             if !fw.send_payload(&encode_relay_msg(ns, nid, &e, backlog, 0, lagging)) {
                 relay.unregister_connection(Some(ns), Some(nid), conn_id);
                 return;
@@ -214,7 +214,7 @@ pub(super) async fn handle_relay_subscribe(
         }
     }
     if lagging {
-        relay.touch_activity(conn_id);
+        activity.store(xqueue_core::now_ms(), std::sync::atomic::Ordering::Relaxed);
         let _ = fw.send_json(&serde_json::json!({
             "type": "relayLag", "namespace": ns, "nodeId": nid,
             "backlog": backlog, "dropped": 0, "threshold": threshold,
@@ -232,13 +232,13 @@ pub(super) async fn handle_relay_subscribe(
                 Ok(ev) => {
                     if ev.entry.seq <= last_seq { continue; }
                     last_seq = ev.entry.seq;
-                    relay.touch_activity(conn_id);
+                    activity.store(xqueue_core::now_ms(), std::sync::atomic::Ordering::Relaxed);
                     let is_lag = ev.backlog >= threshold || ev.dropped > 0;
                     if !fw_c.send_payload(&encode_relay_msg(&ns_owned, &nid_owned, &ev.entry, ev.backlog, ev.dropped, is_lag)) {
                         break;
                     }
                     if is_lag {
-                        relay.touch_activity(conn_id);
+                        activity.store(xqueue_core::now_ms(), std::sync::atomic::Ordering::Relaxed);
                         let lag = serde_json::json!({
                             "type": "relayLag", "namespace": ns_owned, "nodeId": nid_owned,
                             "backlog": ev.backlog, "dropped": ev.dropped, "threshold": threshold,
@@ -254,7 +254,7 @@ pub(super) async fn handle_relay_subscribe(
                     for e in missed {
                         if e.seq <= last_seq { continue; }
                         last_seq = e.seq;
-                        relay.touch_activity(conn_id);
+                        activity.store(xqueue_core::now_ms(), std::sync::atomic::Ordering::Relaxed);
                         if !fw_c.send_payload(&encode_relay_msg(&ns_owned, &nid_owned, &e, bl, 0, is_lag)) {
                             closed = true;
                             break;

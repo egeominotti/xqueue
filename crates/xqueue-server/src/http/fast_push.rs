@@ -4,7 +4,9 @@
 //! and invokes `CoreBackend::try_push_plain_sync` directly. Any non-plain option or
 //! validation edge case falls back seamlessly to the 19-field `run_cmd` allowlist.
 
-use super::fast_push_json::{DataBuf, MAX_FAST_DATA_BYTES, MsgpackJsonSeed, NullOnlySeed};
+use super::fast_push_json::{
+    DataBuf, MAX_FAST_DATA_BYTES, MsgpackJsonSeed, NullOnlySeed, ZeroCopyStr,
+};
 use super::helpers::{
     apply_cors_headers, cmd_json_resp, err_resp, pct_decode_cow, read_json_body_bytes, run_cmd,
 };
@@ -13,7 +15,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
-use std::borrow::Cow;
 use std::fmt;
 use xqueue_core::validation::{clamp_duration_ms, validate_queue_name};
 use xqueue_core::{CompactBytes, CompactStr, MAX_SAFE_INTEGER, PlainJobInput};
@@ -39,11 +40,11 @@ impl<'de> Visitor<'de> for FastPushBodyVisitor {
         let mut lifo = false;
         let mut weight = 1u64;
 
-        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-            match key.as_ref() {
+        while let Some(key) = map.next_key::<ZeroCopyStr<'de>>()? {
+            match key.0.as_ref() {
                 "name" => {
-                    let s: Option<Cow<'de, str>> = map.next_value()?;
-                    if let Some(s) = s {
+                    let s: Option<ZeroCopyStr<'de>> = map.next_value()?;
+                    if let Some(ZeroCopyStr(s)) = s {
                         if s.is_empty()
                             || s.len() > 256
                             || s.bytes().any(|b| b < 0x20 || b == 0x7f)
@@ -153,6 +154,15 @@ impl<'de> Visitor<'de> for FastPushBodyVisitor {
     }
 }
 
+/// Zero-AST streaming parser for plain `POST /queues/:queue/jobs` JSON bodies.
+#[inline]
+pub(super) fn try_parse_plain_http_push(bytes: &[u8]) -> Option<PlainJobInput> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let input = de.deserialize_map(FastPushBodyVisitor).ok()?;
+    de.end().ok()?;
+    Some(input)
+}
+
 fn try_fast_http_push_bytes(
     state: &HttpState,
     queue: &str,
@@ -162,9 +172,7 @@ fn try_fast_http_push_bytes(
     if !state.backend.supports_sync_fast_path() {
         return None;
     }
-    let mut de = serde_json::Deserializer::from_slice(bytes);
-    let input = de.deserialize_map(FastPushBodyVisitor).ok()?;
-    de.end().ok()?;
+    let input = try_parse_plain_http_push(bytes)?;
     if let Err(e) = validate_queue_name(queue) {
         return Some(err_resp(
             StatusCode::BAD_REQUEST,

@@ -5,12 +5,12 @@ use crate::cron::CronScheduler;
 use crate::events::EventsManager;
 use crate::persistence::{NoopPersistence, PersistenceSink};
 use crate::relay_manager::RelayManager;
-use crate::shard::{ProcessingShard, QueueShard, ShardedJobIndex};
+use crate::shard::{ProcessingShard, QueueShard, ShardedClientJobs, ShardedJobIndex};
 use crate::streams::JobStreamManager;
 use crate::waiters::WaiterManager;
 use crate::webhooks::WebhookManager;
 use crate::workers::WorkerManager;
-use ahash::{AHashMap, AHashSet};
+use ahash::AHashMap;
 use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -47,8 +47,8 @@ pub struct ShardedMemoryEngine {
     pub(crate) parent_children_map: RwLock<AHashMap<CompactJobId, Vec<(CompactJobId, String)>>>,
     /// Waiters parked in `WaitJob(id)` notified on job terminal transition.
     pub(crate) wait_job_notifiers: DashMap<CompactJobId, Vec<Arc<Notify>>, ahash::RandomState>,
-    /// Client connection -> active job IDs for disconnect release.
-    pub(crate) client_jobs: RwLock<AHashMap<String, AHashSet<CompactJobId>>>,
+    /// Sharded client connection -> active job IDs for disconnect release.
+    pub(crate) client_jobs: ShardedClientJobs,
     pub(crate) persistence: Arc<dyn PersistenceSink>,
     pub(crate) events: Arc<EventsManager>,
     pub(crate) streams: Arc<JobStreamManager>,
@@ -120,7 +120,7 @@ impl ShardedMemoryEngine {
             ignored_children_failures: RwLock::new(AHashMap::new()),
             parent_children_map: RwLock::new(AHashMap::new()),
             wait_job_notifiers: DashMap::with_hasher(ahash::RandomState::new()),
-            client_jobs: RwLock::new(AHashMap::new()),
+            client_jobs: ShardedClientJobs::new(),
             config,
             driver_kind,
             started_at_ms,

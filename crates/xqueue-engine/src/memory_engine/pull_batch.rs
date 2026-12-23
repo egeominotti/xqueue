@@ -7,9 +7,9 @@ use crate::memory_engine::pull_single::ClaimedCandidate;
 use crate::shard::ActiveJobEntry;
 use xqueue_core::error::XResult;
 use xqueue_core::{
-    CompactJobId, DEFAULT_LOCK_TTL_MS, EventType, FailureReason, GroupSym, Job, JobLocation,
-    JobLocationKind, JobLock, JobRecord, JobState, PullOptions, QueueId, SlotKey,
-    generate_uuid_v7_string,
+    CompactJobId, CompactStr, DEFAULT_LOCK_TTL_MS, EventType, FailureReason, GroupSym, Job,
+    JobLocation, JobLocationKind, JobLock, JobRecord, JobState, PullOptions, QueueId, SlotKey,
+    generate_job_id,
 };
 
 impl ShardedMemoryEngine {
@@ -81,21 +81,22 @@ impl ShardedMemoryEngine {
                 .as_deref()
                 .and_then(|e| e.deferred_failure.as_deref().map(str::to_string));
             let started_at = rec.started_at().unwrap_or(now);
-            let attempts_started = rec.extras.as_deref().map(|e| e.attempts_started).unwrap_or(1);
+            let attempts_started = rec.attempts_started_u32().max(1);
 
             let (lock, token) = if let Some(ref owner) = opts.owner {
-                let tok = generate_uuid_v7_string();
+                let tok = generate_job_id();
+                let tok_str = tok.to_string_owned();
                 let lk = JobLock {
                     job_id: id.clone(),
-                    token: tok.clone(),
-                    owner: owner.clone(),
+                    token: tok,
+                    owner: CompactStr::from_str_slice(owner),
                     created_at: now,
                     expires_at: now.saturating_add(lock_ttl),
                     last_renewal_at: now,
                     renewal_count: 0,
                     ttl: lock_ttl,
                 };
-                (Some(lk), Some(tok))
+                (Some(lk), Some(tok_str))
             } else {
                 (None, None)
             };
@@ -137,11 +138,7 @@ impl ShardedMemoryEngine {
                 JobLocation::processing(sidx, qid, SlotKey::NONE, deliv_gen),
             );
             if let Some(cid) = client_id_owned {
-                self.client_jobs
-                    .write()
-                    .entry(cid)
-                    .or_default()
-                    .insert(id);
+                self.client_jobs.insert_one(cid, id);
             }
 
             out.push(ClaimedCandidate {

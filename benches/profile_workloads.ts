@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { decodeMessagePackFrame } from '../sdk/typescript/src/msgpack-decode.ts';
 import { encodeWithReservedHeader } from '../sdk/typescript/src/msgpack-encode.ts';
+import { RelayClient } from '../sdk/typescript/src/relay.ts';
 
 class WireClient {
   private socket!: Socket;
@@ -228,6 +229,43 @@ async function runWorkload(name: string, tcpPort: number, httpPort: number) {
         lats.push(performance.now() - s);
       }
       ops = n;
+    } else if (name === 'w8_relay_pubsub') {
+      const subClient = new RelayClient({
+        connection: { host: '127.0.0.1', port: tcpPort },
+        namespace: 'prof',
+        name: 'sub1',
+      });
+      try {
+        await subClient.waitUntilReady();
+        let delivered = 0;
+        const sub = await subClient.subscribe('events.*', () => {
+          delivered++;
+        });
+        const total = 15_000;
+        let idx = 0;
+        await Promise.all(
+          Array.from({ length: 32 }, async () => {
+            while (true) {
+              const i = idx++;
+              if (i >= total) break;
+              const s = performance.now();
+              await c.call({
+                cmd: 'RelayPublish',
+                namespace: 'prof',
+                topic: 'events.tick',
+                data: JSON.stringify({ i }),
+              });
+              lats.push(performance.now() - s);
+            }
+          })
+        );
+        const deadline = Date.now() + 5_000;
+        while (Date.now() < deadline && delivered < total) await Bun.sleep(5);
+        await sub.unsubscribe();
+        ops = total;
+      } finally {
+        await subClient.close();
+      }
     } else {
       throw new Error(`Unknown workload: ${name}`);
     }

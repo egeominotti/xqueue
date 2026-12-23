@@ -1,8 +1,10 @@
-//! Zero-allocation atomic latency histograms (exact xqueue 15 buckets + +Inf)
-//! and EMA throughput rate tracking.
+//! Zero-allocation per-core cache-line-padded atomic latency histograms
+//! (exact xqueue 15 buckets + +Inf) and sharded EMA throughput tracking.
+//! Each OS thread writes exclusively to its own 64-byte aligned slot so hot
+//! `PUSH`/`PULL`/`ACK` paths incur zero cross-core MESI cache-line bouncing.
 
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Exact finite histogram buckets in milliseconds matching xqueue (`latencyTracker.ts`).
 pub const LATENCY_BUCKETS_MS: [f64; 15] = [
@@ -10,11 +12,40 @@ pub const LATENCY_BUCKETS_MS: [f64; 15] = [
     10000.0,
 ];
 
-/// Zero-alloc lock-free atomic histogram for Prometheus & dashboard latency percentiles.
-pub struct LatencyHistogram {
+const METRIC_SLOTS: usize = 16;
+
+static NEXT_METRIC_SLOT: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static THREAD_METRIC_SLOT: usize =
+        NEXT_METRIC_SLOT.fetch_add(1, Ordering::Relaxed) & (METRIC_SLOTS - 1);
+}
+
+#[inline]
+fn current_slot() -> usize {
+    THREAD_METRIC_SLOT.with(|&s| s)
+}
+
+#[repr(align(64))]
+struct HistogramShard {
     buckets: [AtomicU64; 16], // 15 finite + 1 overflow (+Inf)
     count: AtomicU64,
-    sum_us: AtomicU64, // stored in microseconds for atomic accumulation
+    sum_us: AtomicU64,
+}
+
+impl HistogramShard {
+    fn new() -> Self {
+        Self {
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+            count: AtomicU64::new(0),
+            sum_us: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Zero-alloc, zero-false-sharing sharded atomic histogram for Prometheus & dashboard latency.
+pub struct LatencyHistogram {
+    shards: Box<[HistogramShard; METRIC_SLOTS]>,
 }
 
 impl Default for LatencyHistogram {
@@ -26,9 +57,7 @@ impl Default for LatencyHistogram {
 impl LatencyHistogram {
     pub fn new() -> Self {
         Self {
-            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
-            count: AtomicU64::new(0),
-            sum_us: AtomicU64::new(0),
+            shards: Box::new(std::array::from_fn(|_| HistogramShard::new())),
         }
     }
 
@@ -39,18 +68,28 @@ impl LatencyHistogram {
             .iter()
             .position(|&b| clamped <= b)
             .unwrap_or(15);
-        self.buckets[idx].fetch_add(1, Ordering::Relaxed);
-        self.count.fetch_add(1, Ordering::Relaxed);
-        self.sum_us
+        let shard = &self.shards[current_slot()];
+        shard.buckets[idx].fetch_add(1, Ordering::Relaxed);
+        shard.count.fetch_add(1, Ordering::Relaxed);
+        shard
+            .sum_us
             .fetch_add((clamped * 1000.0) as u64, Ordering::Relaxed);
     }
 
     pub fn count(&self) -> u64 {
-        self.count.load(Ordering::Relaxed)
+        self.shards
+            .iter()
+            .map(|s| s.count.load(Ordering::Relaxed))
+            .sum()
     }
 
     pub fn sum_seconds(&self) -> f64 {
-        self.sum_us.load(Ordering::Relaxed) as f64 / 1_000_000.0
+        let sum_us: u64 = self
+            .shards
+            .iter()
+            .map(|s| s.sum_us.load(Ordering::Relaxed))
+            .sum();
+        sum_us as f64 / 1_000_000.0
     }
 
     pub fn avg_ms(&self) -> f64 {
@@ -58,7 +97,12 @@ impl LatencyHistogram {
         if c == 0 {
             0.0
         } else {
-            (self.sum_us.load(Ordering::Relaxed) as f64 / 1000.0) / (c as f64)
+            let sum_us: u64 = self
+                .shards
+                .iter()
+                .map(|s| s.sum_us.load(Ordering::Relaxed))
+                .sum();
+            (sum_us as f64 / 1000.0) / (c as f64)
         }
     }
 
@@ -67,10 +111,20 @@ impl LatencyHistogram {
         let mut out = [0u64; 15];
         let mut acc = 0u64;
         for (i, slot) in out.iter_mut().enumerate() {
-            acc += self.buckets[i].load(Ordering::Relaxed);
+            let b: u64 = self
+                .shards
+                .iter()
+                .map(|s| s.buckets[i].load(Ordering::Relaxed))
+                .sum();
+            acc += b;
             *slot = acc;
         }
-        acc += self.buckets[15].load(Ordering::Relaxed);
+        let inf: u64 = self
+            .shards
+            .iter()
+            .map(|s| s.buckets[15].load(Ordering::Relaxed))
+            .sum();
+        acc += inf;
         (out, acc)
     }
 
@@ -90,12 +144,28 @@ impl LatencyHistogram {
     }
 }
 
-/// Sliding-window / EMA throughput tracker for push/pull/complete/fail rates.
-pub struct ThroughputTracker {
+#[repr(align(64))]
+struct CounterShard {
     push_total: AtomicU64,
     pull_total: AtomicU64,
     complete_total: AtomicU64,
     fail_total: AtomicU64,
+}
+
+impl CounterShard {
+    fn new() -> Self {
+        Self {
+            push_total: AtomicU64::new(0),
+            pull_total: AtomicU64::new(0),
+            complete_total: AtomicU64::new(0),
+            fail_total: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Sliding-window / EMA throughput tracker with per-core cache-padded counters.
+pub struct ThroughputTracker {
+    shards: Box<[CounterShard; METRIC_SLOTS]>,
     ema: Mutex<EmaState>,
 }
 
@@ -128,10 +198,7 @@ impl Default for ThroughputTracker {
 impl ThroughputTracker {
     pub fn new(now_ms: i64) -> Self {
         Self {
-            push_total: AtomicU64::new(0),
-            pull_total: AtomicU64::new(0),
-            complete_total: AtomicU64::new(0),
-            fail_total: AtomicU64::new(0),
+            shards: Box::new(std::array::from_fn(|_| CounterShard::new())),
             ema: Mutex::new(EmaState {
                 last_ts_ms: now_ms,
                 last_push: 0,
@@ -148,31 +215,41 @@ impl ThroughputTracker {
 
     #[inline]
     pub fn inc_push(&self, n: u64) {
-        self.push_total.fetch_add(n, Ordering::Relaxed);
+        self.shards[current_slot()]
+            .push_total
+            .fetch_add(n, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn inc_pull(&self, n: u64) {
-        self.pull_total.fetch_add(n, Ordering::Relaxed);
+        self.shards[current_slot()]
+            .pull_total
+            .fetch_add(n, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn inc_complete(&self, n: u64) {
-        self.complete_total.fetch_add(n, Ordering::Relaxed);
+        self.shards[current_slot()]
+            .complete_total
+            .fetch_add(n, Ordering::Relaxed);
     }
 
     #[inline]
     pub fn inc_fail(&self, n: u64) {
-        self.fail_total.fetch_add(n, Ordering::Relaxed);
+        self.shards[current_slot()]
+            .fail_total
+            .fetch_add(n, Ordering::Relaxed);
     }
 
     pub fn totals(&self) -> (u64, u64, u64, u64) {
-        (
-            self.push_total.load(Ordering::Relaxed),
-            self.pull_total.load(Ordering::Relaxed),
-            self.complete_total.load(Ordering::Relaxed),
-            self.fail_total.load(Ordering::Relaxed),
-        )
+        let (mut p, mut u, mut c, mut f) = (0u64, 0u64, 0u64, 0u64);
+        for s in self.shards.iter() {
+            p += s.push_total.load(Ordering::Relaxed);
+            u += s.pull_total.load(Ordering::Relaxed);
+            c += s.complete_total.load(Ordering::Relaxed);
+            f += s.fail_total.load(Ordering::Relaxed);
+        }
+        (p, u, c, f)
     }
 
     pub fn sample_rates(&self, now_ms: i64) -> ThroughputRates {

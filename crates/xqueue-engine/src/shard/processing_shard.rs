@@ -20,11 +20,11 @@ pub struct ProcessingShard {
     /// Two-phase stall detection: active jobs seen stalled once, awaiting 2nd pass confirm.
     pub stalled_candidates: AHashMap<CompactJobId, i64>,
     /// Lease tokens belonging to timed-out or retired cron generations (for idempotent `already-finalized`).
-    pub retired_timeout_tokens: LruMap<CompactJobId, String>,
+    pub retired_timeout_tokens: LruMap<CompactJobId, CompactJobId>,
     /// Guard tokens for stall-retried jobs (allows classifying late ACK as `already-finalized`).
-    pub stall_retry_tokens: LruMap<CompactJobId, String>,
+    pub stall_retry_tokens: LruMap<CompactJobId, CompactJobId>,
     /// Retired tokens from previous deliveries so an old worker cannot hijack a new unlocked delivery.
-    pub stale_active_tokens: LruMap<CompactJobId, String>,
+    pub stale_active_tokens: LruMap<CompactJobId, CompactJobId>,
     /// Set of timed-out job IDs (for lockless late ACK/FAIL classification).
     pub timed_out_jobs: BoundedFifoSet<CompactJobId>,
     pub next_delivery_gen: u32,

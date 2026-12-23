@@ -50,7 +50,7 @@ impl QueueData {
         // Fast O(1) bound when tags are specified and any required tag has 0 ready ungrouped jobs!
         let ungrouped = if required_tags.is_empty() {
             let mut n = 0;
-            for &k in self.ready_heap.as_slice() {
+            for k in self.ready_heap.iter() {
                 if let Some(r) = self.slab.get(k)
                     && !r.is_ttl_expired(now)
                 {
@@ -65,7 +65,7 @@ impl QueueData {
             0
         } else {
             let mut n = 0;
-            for &k in self.ready_heap.as_slice() {
+            for k in self.ready_heap.iter() {
                 if let Some(r) = self.slab.get(k)
                     && !r.is_ttl_expired(now)
                     && r.matches_tags(required_tags)
@@ -110,7 +110,7 @@ impl QueueData {
         let mut waiting = 0u64;
         let mut prioritized = 0u64;
         let mut delayed = 0u64;
-        for &k in self.ready_heap.as_slice() {
+        for k in self.ready_heap.iter() {
             if let Some(r) = self.slab.get(k) {
                 if r.run_at > now {
                     delayed += 1;
@@ -142,9 +142,12 @@ impl QueueShard {
         Self::default()
     }
 
+    #[inline]
     pub fn get_or_create(&mut self, queue: &str, queue_id: QueueId) -> &mut QueueData {
-        self.queues
-            .entry(queue.to_string())
-            .or_insert_with(|| QueueData::new(queue_id, queue.to_string()))
+        if !self.queues.contains_key(queue) {
+            self.queues
+                .insert(queue.to_string(), QueueData::new(queue_id, queue.to_string()));
+        }
+        self.queues.get_mut(queue).unwrap()
     }
 }
