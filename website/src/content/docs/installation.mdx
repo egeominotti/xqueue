@@ -3,4 +3,79 @@ title: Installation
 description: Install the binary on Linux or build it from source.
 ---
 
-Install the binary on Linux or build it from source.
+import { Code } from '@astrojs/starlight/components';
+import { site } from '../../data/site';
+
+export const systemd = site.linuxInstall.replace(/\| sh$/, '| sudo sh -s -- --systemd');
+export const versionOutput = `xqueue ${site.version} (protocol v3)`;
+
+Install the `xqueue` binary on Linux with one command, or build it from source on any platform.
+
+## Linux
+
+<Code code={site.linuxInstall} lang="sh" title="Linux" />
+
+The script downloads the release archive for your CPU (x64 or arm64) and C library (glibc or musl), checks its SHA-256 sum, and installs `xqueue` in `~/.xqueue/bin`. It adds that folder to your `PATH` in your shell's profile, such as `~/.bashrc`, and prints the command that reloads it. Pass options after `sh -s --`:
+
+| Option | Effect |
+| :--- | :--- |
+| `--version 0.1.2` | Install that version instead of the latest. |
+| `--bin-dir <dir>` | Install somewhere else. |
+| `--no-modify-path` | Leave shell profiles alone. |
+| `--verify-attestation` | Also check the build provenance with `gh attestation verify`. |
+| `--systemd` | Install a system service, see below. |
+| `--uninstall` | Remove the binary. |
+| `--dry-run` | Print what it would do and change nothing. |
+
+The script installs only `xqueue`. The [MCP server](/mcp/) binary, `xqueue-mcp`, is a separate archive on the [releases page](https://github.com/egeominotti/xqueue/releases).
+
+:::caution[macOS and Windows]
+Releases contain Linux archives only. On macOS and Windows, [build from source](#build-from-source).
+:::
+
+## systemd
+
+On a Linux server, run the script as root with `--systemd`:
+
+<Code code={systemd} lang="sh" />
+
+It installs the binary in `/usr/local/bin`, creates an `xqueue` system user, and starts the `xqueue` service. The service reads its settings from `/etc/xqueue/xqueue.env`, which the script writes once with these values:
+
+| Variable | Value |
+| :--- | :--- |
+| `HOST` | `127.0.0.1` |
+| `TCP_PORT` | `6789` |
+| `HTTP_PORT` | `6790` |
+| `DATA_PATH` | `/var/lib/xqueue/xqueue.db`, so jobs persist in [SQLite](/storage/) |
+| `LOG_FORMAT` | `json` |
+| `AUTH_TOKENS` | a random 64-character token |
+
+Clients need that token. Read it with `sudo grep AUTH_TOKENS /etc/xqueue/xqueue.env`. After you edit the file, run `sudo systemctl restart xqueue`. Running the script again keeps your file and your data.
+
+## Build from source
+
+You need Git and Rust 1.85 or newer. Check with `rustc --version`, and update with `rustup update`.
+
+```sh
+git clone https://github.com/egeominotti/xqueue.git
+cd xqueue
+cargo build --release --bin xqueue --bin xqueue-mcp
+```
+
+The binaries are in `target/release/`. Copy them to a folder on your `PATH`. The repository has no `Cargo.lock`, so Cargo picks the newest compatible dependency versions when it builds.
+
+## Verify
+
+```sh
+xqueue version
+```
+
+<Code code={versionOutput} lang="text" />
+
+Then start a broker with `xqueue start`, and in another terminal run `xqueue doctor --deep`. It checks the TCP protocol, the HTTP health route, and storage, then pushes, pulls, and acknowledges a test job.
+
+## Next
+
+- [Quickstart](/quickstart/): push and process a first job.
+- [Configuration](/configuration/): ports, tokens, and TLS.
+- [CLI](/cli/): every command.
