@@ -122,11 +122,7 @@ impl ShardedMemoryEngine {
 
         let any_rev_deps =
             self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
-        let has_dependents = any_rev_deps
-            && self
-                .shards
-                .iter()
-                .any(|sl| sl.read().reverse_deps.get(id).is_some_and(|s| !s.is_empty()));
+        let has_dependents = any_rev_deps && self.any_shard_has_dependents(id);
 
         // Persist completion
         self.persistence.mark_completed(

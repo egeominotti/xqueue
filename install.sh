@@ -1,7 +1,7 @@
 #!/bin/sh
 # xqueue installer (macOS, Linux glibc & musl/Alpine)
 # Usage: curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh
-#        curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh -s -- --version 0.1.4
+#        curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sh -s -- --version 0.1.5
 #        curl -fsSL https://raw.githubusercontent.com/egeominotti/xqueue/main/install.sh | sudo sh -s -- --systemd
 set -eu
 
@@ -77,7 +77,7 @@ Usage:
   install.sh [options]
 
 Options:
-  --version <ver>       Install specific version (e.g. 0.1.4 or v0.1.4, default: latest)
+  --version <ver>       Install specific version (e.g. 0.1.5 or v0.1.5, default: latest)
   --bin-dir <dir>       Install directory (default: $HOME/.xqueue/bin, or /usr/local/bin for --systemd)
   --no-modify-path      Do not edit shell profile files (~/.zshrc, ~/.bashrc, ~/.profile)
   --verify-attestation  Verify GitHub Sigstore build provenance via `gh attestation verify`
@@ -121,7 +121,7 @@ validate_version() {
     *[!0-9A-Za-z.-]*|""|*..*|-*|*-) die "Invalid version: $VERSION" ;;
   esac
   if ! printf '%s' "$clean" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-    die "Invalid version: $VERSION (expected semantic version like 0.1.4)"
+    die "Invalid version: $VERSION (expected semantic version like 0.1.5)"
   fi
   VERSION="v$clean"
 }

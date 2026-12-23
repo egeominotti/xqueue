@@ -230,12 +230,27 @@ impl ShardedMemoryEngine {
             self.client_jobs.insert_batch(cid, tracked_ids);
         }
         if has_owner {
-            let _ = rmp::encode::write_str(out, "tokens");
+            out.extend_from_slice(b"\xa6tokens");
             let _ = rmp::encode::write_array_len(out, tokens.len() as u32);
             for tok in &tokens {
                 match tok {
-                    Some(tid) => { let _ = tid.with_str(|s| rmp::encode::write_str(out, s)); }
-                    None => { let _ = rmp::encode::write_nil(out); }
+                    Some(tid) => {
+                        tid.with_str(|s| {
+                            let b = s.as_bytes();
+                            let len = b.len();
+                            if len < 32 {
+                                out.push(0xa0 | (len as u8));
+                                out.extend_from_slice(b);
+                            } else if len <= 255 {
+                                out.push(0xd9);
+                                out.push(len as u8);
+                                out.extend_from_slice(b);
+                            } else {
+                                let _ = rmp::encode::write_str(out, s);
+                            }
+                        });
+                    }
+                    None => out.push(0xc0),
                 }
             }
         }

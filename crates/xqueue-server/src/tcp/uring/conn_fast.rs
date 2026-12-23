@@ -103,6 +103,35 @@ impl UringConn {
                 }
                 false
             }
+            FastFrame::FastPushBatch { queue, req_id, inputs } => {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
+                    self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
+                    return true;
+                }
+                let Some(res) = shared.backend.try_push_batch_sync(queue, inputs) else { return false; };
+                match res {
+                    Ok(ids) => { self.queue_ok_ids_direct(&ids, req_id); }
+                    Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
+                }
+                true
+            }
+            FastFrame::FastPushFlow { jobs, req_id } => {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
+                    self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
+                    return true;
+                }
+                let mut buf = std::mem::take(&mut self.pull_scratch);
+                buf.clear();
+                let handled = match shared.backend.try_push_flow_encoded_sync(jobs, req_id, &mut buf) {
+                    Some(Ok(())) => { self.queue_payload(&buf); true }
+                    Some(Err(e)) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); true }
+                    None => false,
+                };
+                self.pull_scratch = buf;
+                handled
+            }
             FastFrame::FastPullBatch { queue, count, owner, lock_ttl_ms, tags, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
@@ -228,9 +257,7 @@ impl UringConn {
                     return true;
                 }
                 match shared.backend.relay().publish(namespace, topic, data.to_string(), retain_ms, max_size) {
-                    Ok(res) => {
-                        self.queue_relay_publish_direct(&res.mid, res.nodes as u64, res.endpoints as u64, req_id);
-                    }
+                    Ok(res) => { self.queue_relay_publish_direct(&res.mid, res.nodes as u64, res.endpoints as u64, req_id); }
                     Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                 }
                 true
@@ -251,9 +278,9 @@ impl UringConn {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                } else {
+                    self.queue_ping_direct(req_id);
                 }
-                self.queue_ping_direct(req_id);
                 true
             }
             FastFrame::GetState { id, req_id } => {
@@ -262,11 +289,9 @@ impl UringConn {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
-                if let Some(st) = shared.backend.try_get_state_sync(&CompactJobId::from_str_smart(id)) {
-                    self.queue_state_direct(id, st.as_str(), req_id);
-                    return true;
-                }
-                false
+                let Some(st) = shared.backend.try_get_state_sync(&CompactJobId::from_str_smart(id)) else { return false; };
+                self.queue_state_direct(id, st.as_str(), req_id);
+                true
             }
             FastFrame::Fallback => false,
         }

@@ -43,11 +43,7 @@ impl ShardedMemoryEngine {
             ));
         }
 
-        if results.is_none()
-            && remove_on_completes.is_none()
-            && !self.persistence.is_persistent()
-            && self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) == 0
-        {
+        if results.is_none() && remove_on_completes.is_none() && !self.persistence.is_persistent() {
             let tok_refs: Option<Vec<Option<&str>>> = tokens
                 .as_ref()
                 .map(|v| v.iter().map(|o| o.as_deref()).collect());
@@ -93,9 +89,7 @@ impl ShardedMemoryEngine {
                 "ACKB tokens length must match ids length",
             ));
         }
-        if !self.persistence.is_persistent()
-            && self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) == 0
-        {
+        if !self.persistence.is_persistent() {
             return self.ack_batch_fast_memory(ids, tokens);
         }
         let mut outcome = BatchAckOutcome::default();
@@ -114,25 +108,35 @@ impl ShardedMemoryEngine {
 
     /// Resolve all jobs waiting on `completed_id` across shards and promote those whose deps are all satisfied.
     pub(crate) fn resolve_dependents_of(&self, completed_id: &CompactJobId, now: i64) {
-        let mut to_wake: Vec<(String, usize)> = Vec::new();
+        self.resolve_dependents_batch(std::slice::from_ref(completed_id), now);
+    }
+
+    /// Batched dependency resolution: visits ONLY shards with `shard_reverse_deps[sidx] > 0`,
+    /// acquires `dep_completions -> completed_jobs -> shard` ONCE per active shard, and skips
+    /// `to_job_view` materialization when running in non-persistent memory mode.
+    pub(crate) fn resolve_dependents_batch(&self, completed_ids: &[CompactJobId], now: i64) {
+        use std::sync::atomic::Ordering;
+        if completed_ids.is_empty() || self.reverse_dep_edges.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let is_persistent = self.persistence.is_persistent();
+        let mut to_wake: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
+
         for (sidx, shard_lock) in self.shards.iter().enumerate() {
-            let waiting_list: Vec<(String, CompactJobId)> = {
-                let mut shard = shard_lock.write();
-                match shard.reverse_deps.remove(completed_id) {
-                    Some(set) => {
-                        self.reverse_dep_edges
-                            .fetch_sub(set.len(), std::sync::atomic::Ordering::AcqRel);
-                        set.into_iter().collect()
-                    }
-                    None => continue,
+            if self.shard_reverse_deps[sidx].load(Ordering::Acquire) == 0 {
+                continue;
+            }
+            let dep_c = self.dep_completions.read();
+            let comp = self.completed_jobs.read();
+            let mut shard = shard_lock.write();
+            for completed_id in completed_ids {
+                if self.shard_reverse_deps[sidx].load(Ordering::Relaxed) == 0 {
+                    break;
                 }
-            };
-            let mut promoted_in_shard: Vec<(String, CompactJobId)> = Vec::new();
-            {
-                let dep_c = self.dep_completions.read();
-                let comp = self.completed_jobs.read();
-                let mut shard = shard_lock.write();
-                for (qname, waiter_id) in waiting_list {
+                let Some(set) = self.take_reverse_deps_for(&mut shard, sidx, completed_id) else {
+                    continue;
+                };
+                for (qname, waiter_id) in set {
                     let Some(q) = shard.queues.get_mut(&qname) else {
                         continue;
                     };
@@ -202,22 +206,23 @@ impl ShardedMemoryEngine {
                                 xqueue_core::heap::cmp_ready_ungrouped,
                             );
                         }
-                        if let Some(r) = q.slab.get(slot) {
+                        if is_persistent && let Some(r) = q.slab.get(slot) {
                             let view = r.to_job_view(&self.interner);
                             let _ = self.persistence.update_job_full(&view, r.state);
                         }
                         self.job_index
-                            .insert(waiter_id.clone(), JobLocation::queue(sidx, q.id, slot));
-                        promoted_in_shard.push((qname, waiter_id));
+                            .insert(waiter_id, JobLocation::queue(sidx, q.id, slot));
+                        *to_wake.entry(qname).or_insert(0) += 1;
                     }
                 }
             }
-            for (qname, _) in promoted_in_shard {
-                to_wake.push((qname, 1));
+        }
+        {
+            let mut dc = self.dep_completions.write();
+            for id in completed_ids {
+                dc.unpin(id);
             }
         }
-        // Unpin completion proof now that no waiting_deps reference it
-        self.dep_completions.write().unpin(completed_id);
         for (qname, n) in to_wake {
             self.waiters.notify(&qname, n);
         }

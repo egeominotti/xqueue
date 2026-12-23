@@ -224,16 +224,8 @@ impl ShardedMemoryEngine {
                 .entry(id.clone())
                 .or_default()
                 .push((cid.clone(), cqueue));
-            if self.shards[sidx]
-                .write()
-                .reverse_deps
-                .entry(cid)
-                .or_default()
-                .insert((qname.as_str().to_string(), id.clone()))
-            {
-                self.reverse_dep_edges
-                    .fetch_add(1, std::sync::atomic::Ordering::Release);
-            }
+            let mut shard = self.shards[sidx].write();
+            self.add_reverse_dep(&mut shard, sidx, cid, (qname.as_str().to_string(), id.clone()));
         }
         let _ = self.persistence.mark_waiting_children(id, true);
         if let Some(ref cid) = entry.client_id {

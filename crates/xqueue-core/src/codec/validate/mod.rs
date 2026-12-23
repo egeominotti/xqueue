@@ -5,6 +5,7 @@
 
 mod fast_frame;
 mod fast_frame_build;
+mod fast_job_input;
 mod fast_push;
 mod fast_readers;
 mod scanner;

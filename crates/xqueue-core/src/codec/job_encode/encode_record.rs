@@ -5,8 +5,9 @@
 use super::plain_blocks::{is_plain_mid, is_plain_tail, plain_mid_bytes, plain_tail_bytes};
 use super::writers::{
     write_backoff_config, write_inline_timeline, write_keep_jobs_policy, write_kv_bool,
-    write_kv_f64_compact, write_kv_i64, write_kv_opt_i64, write_kv_opt_str, write_kv_str,
-    write_kv_u64, write_telemetry, write_timeline,
+    write_kv_opt_i64, write_kv_opt_str, write_kv_str, write_kv_u64, write_raw_kv_f64_compact,
+    write_raw_kv_i64, write_raw_kv_opt_i64, write_raw_kv_u64, write_str_fast, write_telemetry,
+    write_timeline,
 };
 use crate::id::{NameId, SymbolInterner};
 use crate::slab::{JobFlags, JobRecord, UNLINKED};
@@ -65,38 +66,37 @@ pub fn encode_job_record_with_hints_into<W: Write>(
     rmp::encode::write_map_len(w, map_len)?;
 
     // 1. id
-    rmp::encode::write_str(w, "id")?;
-    rec.id.with_str(|s| rmp::encode::write_str(w, s))?;
+    w.write_all(b"\xa2id")?;
+    rec.id.with_str(|s| write_str_fast(w, s))?;
     // 2. queue
-    write_kv_str(w, "queue", queue)?;
+    w.write_all(b"\xa5queue")?;
+    write_str_fast(w, queue)?;
     // 3. name
-    rmp::encode::write_str(w, "name")?;
+    w.write_all(b"\xa4name")?;
     if let Some((hid, hstr)) = name_hint
         && hid == rec.name
     {
-        rmp::encode::write_str(w, hstr)?;
+        write_str_fast(w, hstr)?;
     } else {
-        interner.with_resolved(rec.name.0, |opt| {
-            rmp::encode::write_str(w, opt.unwrap_or("default"))
-        })?;
+        interner.with_resolved(rec.name.0, |opt| write_str_fast(w, opt.unwrap_or("default")))?;
     }
     // 4. data (zero-copy raw MessagePack splice)
-    rmp::encode::write_str(w, "data")?;
+    w.write_all(b"\xa4data")?;
     if rec.data_msgpack.is_empty() {
-        rmp::encode::write_nil(w)?;
+        w.write_all(&[0xc0])?;
     } else {
         w.write_all(&rec.data_msgpack)?;
     }
     // 5..13
-    write_kv_f64_compact(w, "priority", rec.priority)?;
-    write_kv_i64(w, "createdAt", rec.created_at)?;
-    write_kv_bool(w, "lifo", rec.flags.has(JobFlags::LIFO))?;
-    write_kv_i64(w, "runAt", rec.run_at)?;
-    write_kv_opt_i64(w, "startedAt", rec.started_at())?;
-    write_kv_opt_i64(w, "completedAt", rec.completed_at())?;
-    write_kv_u64(w, "attempts", rec.attempts as u64)?;
-    write_kv_u64(w, "maxAttempts", rec.max_attempts_u32() as u64)?;
-    write_kv_f64_compact(w, "backoff", rec.backoff_f64())?;
+    write_raw_kv_f64_compact(w, b"\xa8priority", rec.priority)?;
+    write_raw_kv_i64(w, b"\xa9createdAt", rec.created_at)?;
+    w.write_all(if rec.flags.has(JobFlags::LIFO) { b"\xa4lifo\xc3" } else { b"\xa4lifo\xc2" })?;
+    write_raw_kv_i64(w, b"\xa5runAt", rec.run_at)?;
+    write_raw_kv_opt_i64(w, b"\xa9startedAt", rec.started_at())?;
+    write_raw_kv_opt_i64(w, b"\xabcompletedAt", rec.completed_at())?;
+    write_raw_kv_u64(w, b"\xa8attempts", rec.attempts as u64)?;
+    write_raw_kv_u64(w, b"\xabmaxAttempts", rec.max_attempts_u32() as u64)?;
+    write_raw_kv_f64_compact(w, b"\xa7backoff", rec.backoff_f64())?;
 
     // 14..30 (fast static memcpy for plain jobs!)
     if is_plain_mid(rec, ex) {
@@ -121,26 +121,25 @@ pub fn encode_job_record_with_hints_into<W: Write>(
         rmp::encode::write_array_len(w, children.len() as u32)?;
         for c in children { c.with_str(|s| rmp::encode::write_str(w, s))?; }
         write_kv_u64(w, "childrenCompleted", ex.map(|e| e.children_completed).unwrap_or(0) as u64)?;
-        rmp::encode::write_str(w, "tags")?;
+        w.write_all(b"\xa4tags")?;
         let tags = rec.tags_slice();
         if tags.is_empty() {
-            rmp::encode::write_array_len(w, 0)?;
+            w.write_all(&[0x90])?;
         } else {
             interner.with_resolved_tags(tags, |resolved| -> std::io::Result<()> {
                 rmp::encode::write_array_len(w, resolved.len() as u32)?;
                 for &s in resolved {
-                    rmp::encode::write_str(w, s)?;
+                    write_str_fast(w, s)?;
                 }
                 Ok(())
             })?;
         }
-        rmp::encode::write_str(w, "groupId")?;
+        w.write_all(b"\xa7groupId")?;
         if rec.group_sym == UNLINKED {
-            rmp::encode::write_nil(w)?;
+            w.write_all(&[0xc0])?;
         } else {
             interner.with_resolved(rec.group_sym, |opt| -> std::io::Result<()> {
-                match opt { Some(s) => rmp::encode::write_str(w, s)?, None => rmp::encode::write_nil(w)? }
-                Ok(())
+                match opt { Some(s) => write_str_fast(w, s), None => w.write_all(&[0xc0]) }
             })?;
         }
         write_kv_u64(w, "progress", rec.progress as u64)?;
@@ -167,7 +166,7 @@ pub fn encode_job_record_with_hints_into<W: Write>(
     }
 
     // 31..47 (fast static memcpy for fields 32..46!)
-    write_kv_i64(w, "lastHeartbeat", rec.last_heartbeat())?;
+    write_raw_kv_i64(w, b"\xadlastHeartbeat", rec.last_heartbeat())?;
     if is_plain_tail(rec, ex) {
         w.write_all(plain_tail_bytes())?;
     } else {

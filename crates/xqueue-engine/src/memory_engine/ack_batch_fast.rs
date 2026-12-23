@@ -233,11 +233,13 @@ impl ShardedMemoryEngine {
         if !client_removals.is_empty() {
             self.client_jobs.remove_batch(client_removals);
         }
+        let any_rev_deps =
+            self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
         {
             let mut dc = self.dep_completions.write();
             dc.reserve(dep_ids.len());
             for id in &dep_ids {
-                dc.mark_completed(id.clone(), false);
+                dc.mark_completed(id.clone(), any_rev_deps);
             }
         }
         let mut evicted_completed = Vec::new();
@@ -284,6 +286,9 @@ impl ShardedMemoryEngine {
             for id in &dep_ids {
                 self.notify_wait_job(id);
             }
+        }
+        if any_rev_deps {
+            self.resolve_dependents_batch(&dep_ids, now);
         }
         self.throughput.inc_complete(total);
     }

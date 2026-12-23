@@ -248,3 +248,36 @@ async fn http_validation_dlq_csrf_sse_and_ws_parity() {
     let _ = ws.close(None).await;
     handle.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn ws_queue_subscribes_before_101_for_immediate_events() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let cfg = ServerConfig {
+        host: "127.0.0.1".into(),
+        tcp_port: 0,
+        http_port: 0,
+        storage_driver: StorageDriverChoice::Memory,
+        ..ServerConfig::default()
+    };
+    let handle = boot_server(cfg, false).await.unwrap();
+    let http_addr = handle.http_addr.unwrap();
+
+    for i in 0..10 {
+        let q = format!("ws-race-{i}");
+        let req = format!("ws://{http_addr}/ws/queues/{q}").into_client_request().unwrap();
+        let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        // Push immediately on HTTP 101 without any sleep (mirrors fast io_uring push on onopen)
+        handle.backend.push(&q, xqueue_core::JobInput::default()).await.unwrap();
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), ws.next())
+            .await
+            .expect("WS missed immediate post-101 event")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        let ev: serde_json::Value = serde_json::from_str(&frame).unwrap();
+        assert_eq!(ev["queue"], q);
+        let _ = ws.close(None).await;
+    }
+    handle.shutdown().await.unwrap();
+}

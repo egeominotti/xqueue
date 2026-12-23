@@ -181,15 +181,7 @@ impl ShardedMemoryEngine {
                 let slot = q.slab.insert(rec);
                 q.enqueue_slot(slot, now, has_unmet, false);
                 for dep in &unmet {
-                    if shard
-                        .reverse_deps
-                        .entry(dep.clone())
-                        .or_default()
-                        .insert((qname.clone(), id.clone()))
-                    {
-                        self.reverse_dep_edges
-                            .fetch_add(1, std::sync::atomic::Ordering::Release);
-                    }
+                    self.add_reverse_dep(shard, sidx, dep.clone(), (qname.clone(), id.clone()));
                 }
                 let loc = if has_unmet {
                     JobLocation::waiting_deps(sidx, qid, slot)

@@ -1,4 +1,4 @@
-use crate::heap::IndexedQuadHeap;
+use crate::heap::{GroupReadyQueue, IndexedQuadHeap};
 use crate::id::{GroupSym, SlotKey};
 use crate::slab::{JobRecord, UNLINKED};
 use ahash::AHashMap;
@@ -6,7 +6,7 @@ use ahash::AHashMap;
 /// A single group lane stored in a flat Vec slab (no Rc/RefCell pointer overhead).
 pub struct GroupLane {
     pub group: GroupSym,
-    pub ready: IndexedQuadHeap,
+    pub ready: GroupReadyQueue,
     pub delayed: IndexedQuadHeap,
     /// Circular doubly-linked round-robin ready ring links (u32::MAX if detached).
     pub ring_prev: u32,
@@ -18,7 +18,7 @@ impl GroupLane {
     pub(super) fn new(group: GroupSym) -> Self {
         Self {
             group,
-            ready: IndexedQuadHeap::new(),
+            ready: GroupReadyQueue::new(),
             delayed: IndexedQuadHeap::new(),
             ring_prev: UNLINKED,
             ring_next: UNLINKED,

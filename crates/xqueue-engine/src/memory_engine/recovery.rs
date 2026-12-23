@@ -114,15 +114,7 @@ impl ShardedMemoryEngine {
             }
             q.enqueue_slot(key, now, !unmet_deps.is_empty(), manually_parked);
             for dep in &unmet_deps {
-                if shard
-                    .reverse_deps
-                    .entry(dep.clone())
-                    .or_default()
-                    .insert((queue_name.clone(), job_id.clone()))
-                {
-                    self.reverse_dep_edges
-                        .fetch_add(1, std::sync::atomic::Ordering::Release);
-                }
+                self.add_reverse_dep(&mut shard, sidx, dep.clone(), (queue_name.clone(), job_id.clone()));
             }
             key
         };

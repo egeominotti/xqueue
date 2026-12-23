@@ -3,10 +3,12 @@
 //! Eliminates both xqueue's 20% lazy-tombstone heap bloat and its O(128) chunk scan/shift
 //! on every pull.
 
+mod group_ready;
 mod quad_heap;
 mod ready_queue;
 mod temporal_list;
 
+pub use group_ready::GroupReadyQueue;
 pub use quad_heap::{HeapSlotField, IndexedQuadHeap};
 pub use ready_queue::ReadyQueue;
 pub use temporal_list::IntrusiveTemporalList;

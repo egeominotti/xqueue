@@ -235,3 +235,43 @@ fn encode_job_record_hints_and_rich_parity() {
         encode_js_safe_value(&json_to_rmpv(&sample)).unwrap().as_slice()
     );
 }
+
+#[test]
+fn fast_frame_rejects_cross_command_fields_such_as_push_tags() {
+    use xqueue_core::codec::{FastFrame, try_scan_fast_frame};
+
+    // Single PUSH carrying `tags` MUST fall back to full dispatch so tags are preserved!
+    let push_with_tags = json_to_msgpack_bytes(&serde_json::json!({
+        "cmd": "PUSH",
+        "queue": "e2e-tags",
+        "name": "gpu",
+        "data": { "x": 1 },
+        "tags": ["gpu:h100", "region:eu"]
+    }))
+    .unwrap();
+    assert!(matches!(try_scan_fast_frame(&push_with_tags), FastFrame::Fallback));
+
+    // Plain PUSH without tags still takes the zero-AST fast path.
+    let plain_push = json_to_msgpack_bytes(&serde_json::json!({
+        "cmd": "PUSH",
+        "queue": "e2e-plain",
+        "name": "job",
+        "data": { "x": 1 }
+    }))
+    .unwrap();
+    assert!(matches!(try_scan_fast_frame(&plain_push), FastFrame::PlainPush { .. }));
+
+    // PULLB carrying `tags` takes FastPullBatch with exact tag slices.
+    let pullb_tags = json_to_msgpack_bytes(&serde_json::json!({
+        "cmd": "PULLB",
+        "queue": "e2e-tags",
+        "count": 4,
+        "owner": "w1",
+        "tags": ["gpu:h100"]
+    }))
+    .unwrap();
+    match try_scan_fast_frame(&pullb_tags) {
+        FastFrame::FastPullBatch { tags, .. } => assert_eq!(tags, vec!["gpu:h100"]),
+        _ => panic!("expected FastPullBatch with tags"),
+    }
+}

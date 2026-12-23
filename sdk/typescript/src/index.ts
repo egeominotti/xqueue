@@ -126,7 +126,13 @@ export { consoleLogger, noopLogger } from './observability.js';
 export type { BulkJobEntry, ExtendLockEntry, QueueOptions } from './queue.js';
 export { Queue } from './queue.js';
 export type { SchedulerOptions } from './queue-admin.js';
-export type { QueueGroupsApi } from './queue-groups.js';
+export type {
+  GroupStatusCountEntry,
+  GroupStatusEntry,
+  GroupStatusName,
+  GroupsCountByStatus,
+  QueueGroupsApi,
+} from './queue-groups.js';
 export { QueueEvents } from './queue-events.js';
 export type {
   ActiveEvent,
@@ -222,4 +228,4 @@ export type {
   WorkerOptions,
 } from './worker-types.js';
 
-export const __version__ = '0.0.0';
+export const __version__ = '0.1.5';

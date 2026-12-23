@@ -85,7 +85,7 @@ fn evaluate_unfiltered(
     }
     let mut eligible = 0usize;
     let mut oldest_run_at = head_run_at;
-    for &k in lane.ready.as_slice() {
+    for k in lane.ready.iter() {
         let Some(rec) = slab.get(k) else { continue };
         if rec.run_at > now || rec.is_ttl_expired(now) {
             continue;

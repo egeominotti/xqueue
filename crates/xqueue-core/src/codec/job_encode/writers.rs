@@ -4,10 +4,64 @@ use crate::types::{BackoffConfig, DlqEntry, Job, JobTelemetry, JobTimelineEntry,
 use std::io::Write;
 
 #[inline]
-pub(super) fn write_kv_str<W: Write>(w: &mut W, k: &str, v: &str) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
-    rmp::encode::write_str(w, v)?;
+pub(super) fn write_str_fast<W: Write>(w: &mut W, s: &str) -> std::io::Result<()> {
+    let b = s.as_bytes();
+    let len = b.len();
+    if len < 32 {
+        w.write_all(&[0xa0 | (len as u8)])?;
+        return w.write_all(b);
+    }
+    if len <= 255 {
+        w.write_all(&[0xd9, len as u8])?;
+        return w.write_all(b);
+    }
+    rmp::encode::write_str(w, s).map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+#[inline]
+pub(super) fn write_raw_kv_i64<W: Write>(w: &mut W, raw_k: &[u8], v: i64) -> std::io::Result<()> {
+    w.write_all(raw_k)?;
+    write_js_safe_i64(w, v)
+}
+
+#[inline]
+pub(super) fn write_raw_kv_opt_i64<W: Write>(
+    w: &mut W,
+    raw_k: &[u8],
+    v: Option<i64>,
+) -> std::io::Result<()> {
+    w.write_all(raw_k)?;
+    match v {
+        Some(n) => write_js_safe_i64(w, n),
+        None => w.write_all(&[0xc0]),
+    }
+}
+
+#[inline]
+pub(super) fn write_raw_kv_u64<W: Write>(w: &mut W, raw_k: &[u8], v: u64) -> std::io::Result<()> {
+    w.write_all(raw_k)?;
+    write_js_safe_u64(w, v)
+}
+
+#[inline]
+pub(super) fn write_raw_kv_f64_compact<W: Write>(
+    w: &mut W,
+    raw_k: &[u8],
+    v: f64,
+) -> std::io::Result<()> {
+    w.write_all(raw_k)?;
+    if v.fract() == 0.0 && v >= i32::MIN as f64 && v <= i32::MAX as f64 {
+        rmp::encode::write_sint(w, v as i64)?;
+    } else {
+        rmp::encode::write_f64(w, v)?;
+    }
     Ok(())
+}
+
+#[inline]
+pub(super) fn write_kv_str<W: Write>(w: &mut W, k: &str, v: &str) -> std::io::Result<()> {
+    write_str_fast(w, k)?;
+    write_str_fast(w, v)
 }
 
 #[inline]
@@ -16,24 +70,22 @@ pub(super) fn write_kv_opt_str<W: Write>(
     k: &str,
     v: Option<&str>,
 ) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
+    write_str_fast(w, k)?;
     match v {
-        Some(s) => rmp::encode::write_str(w, s)?,
-        None => rmp::encode::write_nil(w)?,
+        Some(s) => write_str_fast(w, s),
+        None => w.write_all(&[0xc0]),
     }
-    Ok(())
 }
 
 #[inline]
 pub(super) fn write_kv_bool<W: Write>(w: &mut W, k: &str, v: bool) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
-    rmp::encode::write_bool(w, v)?;
-    Ok(())
+    write_str_fast(w, k)?;
+    w.write_all(&[if v { 0xc3 } else { 0xc2 }])
 }
 
 #[inline]
 pub(super) fn write_kv_i64<W: Write>(w: &mut W, k: &str, v: i64) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
+    write_str_fast(w, k)?;
     write_js_safe_i64(w, v)
 }
 
@@ -43,23 +95,22 @@ pub(super) fn write_kv_opt_i64<W: Write>(
     k: &str,
     v: Option<i64>,
 ) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
+    write_str_fast(w, k)?;
     match v {
-        Some(n) => write_js_safe_i64(w, n)?,
-        None => rmp::encode::write_nil(w)?,
+        Some(n) => write_js_safe_i64(w, n),
+        None => w.write_all(&[0xc0]),
     }
-    Ok(())
 }
 
 #[inline]
 pub(super) fn write_kv_u64<W: Write>(w: &mut W, k: &str, v: u64) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
+    write_str_fast(w, k)?;
     write_js_safe_u64(w, v)
 }
 
 #[inline]
 pub(super) fn write_kv_f64_compact<W: Write>(w: &mut W, k: &str, v: f64) -> std::io::Result<()> {
-    rmp::encode::write_str(w, k)?;
+    write_str_fast(w, k)?;
     if v.fract() == 0.0 && v >= i32::MIN as f64 && v <= i32::MAX as f64 {
         rmp::encode::write_sint(w, v as i64)?;
     } else {
@@ -72,27 +123,17 @@ pub(super) fn write_backoff_config<W: Write>(
     w: &mut W,
     cfg: Option<&BackoffConfig>,
 ) -> std::io::Result<()> {
-    rmp::encode::write_str(w, "backoffConfig")?;
+    write_str_fast(w, "backoffConfig")?;
     match cfg {
         Some(cfg) => {
-            let mut n = 2u32;
-            if cfg.max_delay.is_some() {
-                n += 1;
-            }
-            if cfg.jitter.is_some() {
-                n += 1;
-            }
+            let n = 2u32 + u32::from(cfg.max_delay.is_some()) + u32::from(cfg.jitter.is_some());
             rmp::encode::write_map_len(w, n)?;
             write_kv_str(w, "type", &cfg.kind)?;
             write_kv_f64_compact(w, "delay", cfg.delay)?;
-            if let Some(md) = cfg.max_delay {
-                write_kv_f64_compact(w, "maxDelay", md)?;
-            }
-            if let Some(j) = cfg.jitter {
-                write_kv_f64_compact(w, "jitter", j)?;
-            }
+            if let Some(md) = cfg.max_delay { write_kv_f64_compact(w, "maxDelay", md)?; }
+            if let Some(j) = cfg.jitter { write_kv_f64_compact(w, "jitter", j)?; }
         }
-        None => rmp::encode::write_nil(w)?,
+        None => w.write_all(&[0xc0])?,
     }
     Ok(())
 }
@@ -104,26 +145,22 @@ pub(super) fn write_inline_timeline<W: Write>(
     worker: Option<&str>,
 ) -> std::io::Result<()> {
     let count = u32::from(started_at.is_some()) + u32::from(completed_at.is_some());
-    rmp::encode::write_str(w, "timeline")?;
+    w.write_all(b"\xa8timeline")?;
     rmp::encode::write_array_len(w, count)?;
     let n = 3u32 + u32::from(worker.is_some());
     if let Some(st) = started_at {
         rmp::encode::write_map_len(w, n)?;
-        write_kv_str(w, "state", "active")?;
-        write_kv_i64(w, "timestamp", st)?;
-        write_kv_u64(w, "attempt", 1)?;
-        if let Some(wk) = worker {
-            write_kv_str(w, "worker", wk)?;
-        }
+        w.write_all(b"\xa5state\xa6active")?;
+        write_raw_kv_i64(w, b"\xa9timestamp", st)?;
+        w.write_all(b"\xa7attempt\x01")?;
+        if let Some(wk) = worker { w.write_all(b"\xa6worker")?; write_str_fast(w, wk)?; }
     }
     if let Some(ct) = completed_at {
         rmp::encode::write_map_len(w, n)?;
-        write_kv_str(w, "state", "completed")?;
-        write_kv_i64(w, "timestamp", ct)?;
-        write_kv_u64(w, "attempt", 1)?;
-        if let Some(wk) = worker {
-            write_kv_str(w, "worker", wk)?;
-        }
+        w.write_all(b"\xa5state\xa9completed")?;
+        write_raw_kv_i64(w, b"\xa9timestamp", ct)?;
+        w.write_all(b"\xa7attempt\x01")?;
+        if let Some(wk) = worker { w.write_all(b"\xa6worker")?; write_str_fast(w, wk)?; }
     }
     Ok(())
 }
@@ -132,51 +169,29 @@ pub(super) fn write_timeline<W: Write>(
     w: &mut W,
     timeline: &[JobTimelineEntry],
 ) -> std::io::Result<()> {
-    rmp::encode::write_str(w, "timeline")?;
+    w.write_all(b"\xa8timeline")?;
     rmp::encode::write_array_len(w, timeline.len() as u32)?;
     for entry in timeline {
-        let mut n = 2u32;
-        if entry.attempt.is_some() {
-            n += 1;
-        }
-        if entry.worker.is_some() {
-            n += 1;
-        }
-        if entry.error.is_some() {
-            n += 1;
-        }
+        let n = 2u32
+            + u32::from(entry.attempt.is_some())
+            + u32::from(entry.worker.is_some())
+            + u32::from(entry.error.is_some());
         rmp::encode::write_map_len(w, n)?;
         write_kv_str(w, "state", &entry.state)?;
         write_kv_i64(w, "timestamp", entry.timestamp)?;
-        if let Some(att) = entry.attempt {
-            write_kv_u64(w, "attempt", att as u64)?;
-        }
-        if let Some(ref wk) = entry.worker {
-            write_kv_str(w, "worker", wk)?;
-        }
-        if let Some(ref err) = entry.error {
-            write_kv_str(w, "error", err)?;
-        }
+        if let Some(att) = entry.attempt { write_kv_u64(w, "attempt", att as u64)?; }
+        if let Some(ref wk) = entry.worker { write_kv_str(w, "worker", wk)?; }
+        if let Some(ref err) = entry.error { write_kv_str(w, "error", err)?; }
     }
     Ok(())
 }
 
 pub(super) fn write_telemetry<W: Write>(w: &mut W, tel: &JobTelemetry) -> std::io::Result<()> {
-    let mut n = 0u32;
-    if tel.metadata.is_some() {
-        n += 1;
-    }
-    if tel.omit_context.is_some() {
-        n += 1;
-    }
-    rmp::encode::write_str(w, "telemetry")?;
+    let n = u32::from(tel.metadata.is_some()) + u32::from(tel.omit_context.is_some());
+    write_str_fast(w, "telemetry")?;
     rmp::encode::write_map_len(w, n)?;
-    if let Some(ref m) = tel.metadata {
-        write_kv_str(w, "metadata", m)?;
-    }
-    if let Some(oc) = tel.omit_context {
-        write_kv_bool(w, "omitContext", oc)?;
-    }
+    if let Some(ref m) = tel.metadata { write_kv_str(w, "metadata", m)?; }
+    if let Some(oc) = tel.omit_context { write_kv_bool(w, "omitContext", oc)?; }
     Ok(())
 }
 

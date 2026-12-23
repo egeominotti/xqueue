@@ -3,6 +3,8 @@
 
 use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
+use crate::shard::QueueShard;
+use ahash::AHashSet;
 use std::sync::atomic::Ordering;
 use xqueue_core::{
     CompactJobId, CronBackoff, CronJob, EventType, JobEvent, JobInput, now_ms, shard_index,
@@ -31,6 +33,63 @@ impl ShardedMemoryEngine {
 
     pub(crate) fn is_draining(&self) -> bool {
         self.draining.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub(crate) fn add_reverse_dep(
+        &self,
+        shard: &mut QueueShard,
+        sidx: usize,
+        dep: CompactJobId,
+        waiter: (String, CompactJobId),
+    ) {
+        if shard.reverse_deps.entry(dep).or_default().insert(waiter) {
+            self.shard_reverse_deps[sidx].fetch_add(1, Ordering::Release);
+            self.reverse_dep_edges.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove_reverse_dep_edge(
+        &self,
+        shard: &mut QueueShard,
+        sidx: usize,
+        dep: &CompactJobId,
+        waiter: &(String, CompactJobId),
+    ) {
+        if let Some(set) = shard.reverse_deps.get_mut(dep)
+            && set.remove(waiter)
+        {
+            self.shard_reverse_deps[sidx].fetch_sub(1, Ordering::AcqRel);
+            self.reverse_dep_edges.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn take_reverse_deps_for(
+        &self,
+        shard: &mut QueueShard,
+        sidx: usize,
+        completed_id: &CompactJobId,
+    ) -> Option<AHashSet<(String, CompactJobId)>> {
+        let set = shard.reverse_deps.remove(completed_id)?;
+        let n = set.len();
+        if n > 0 {
+            self.shard_reverse_deps[sidx].fetch_sub(n, Ordering::AcqRel);
+            self.reverse_dep_edges.fetch_sub(n, Ordering::AcqRel);
+        }
+        Some(set)
+    }
+
+    #[inline]
+    pub(crate) fn any_shard_has_dependents(&self, id: &CompactJobId) -> bool {
+        if self.reverse_dep_edges.load(Ordering::Acquire) == 0 {
+            return false;
+        }
+        self.shards.iter().enumerate().any(|(sidx, sl)| {
+            self.shard_reverse_deps[sidx].load(Ordering::Acquire) > 0
+                && sl.read().reverse_deps.get(id).is_some_and(|s| !s.is_empty())
+        })
     }
 
     pub(crate) fn notify_wait_job(&self, id: &CompactJobId) {

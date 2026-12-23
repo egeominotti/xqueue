@@ -51,7 +51,10 @@ pub(super) async fn handle_ws_upgrade_request(
 
     let (mut parts, _body) = req.into_parts();
     match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
-        Ok(ws) => ws.on_upgrade(move |socket| handle_ws_connection(socket, state, queue_filter)),
+        Ok(ws) => {
+            let ev_rx = state.backend.events().subscribe();
+            ws.on_upgrade(move |s| handle_ws_connection(s, state, queue_filter, ev_rx))
+        }
         Err(_) => {
             let res = Response::builder()
                 .status(StatusCode::BAD_REQUEST)
@@ -71,15 +74,14 @@ fn ws_err(error: &str, req_id: Option<&str>) -> String {
 }
 
 fn is_subscribed(subs: &Mutex<Option<HashSet<String>>>, event: &str) -> bool {
-    subs.lock()
-        .as_ref()
-        .is_some_and(|set| matches_ws_subscription(event, set))
+    subs.lock().as_ref().is_some_and(|set| matches_ws_subscription(event, set))
 }
 
 async fn handle_ws_connection(
     socket: WebSocket,
     state: HttpState,
     queue_filter: Option<String>,
+    mut ev_rx: tokio::sync::broadcast::Receiver<xqueue_core::JobEvent>,
 ) {
     state.counters.ws.fetch_add(1, Ordering::Relaxed);
     let client_id = format!("ws-{}", xqueue_core::generate_uuid_v7_string());
@@ -98,7 +100,6 @@ async fn handle_ws_connection(
     });
 
     // Forward matching queue events (legacy raw JobEvent vs subscribed { event, ts, data })
-    let mut ev_rx = state.backend.events().subscribe();
     let out_ev = out_tx.clone();
     let qf_ev = queue_filter.clone();
     let subs_ev = Arc::clone(&subscriptions);

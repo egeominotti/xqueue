@@ -61,7 +61,7 @@ impl GroupScheduler {
             return Vec::new();
         };
         let mut keys = Vec::with_capacity(lane.pending_count());
-        keys.extend_from_slice(lane.ready.as_slice());
+        keys.extend(lane.ready.iter());
         keys.extend_from_slice(lane.delayed.as_slice());
         keys.sort_by(|&a, &b| match (slab.get(a), slab.get(b)) {
             (Some(ra), Some(rb)) => ra
@@ -108,7 +108,7 @@ impl GroupScheduler {
             let mut count = 0;
             for &idx in self.by_group.values() {
                 if let Some(lane) = self.lanes[idx as usize].as_ref() {
-                    for &k in lane.ready.as_slice() {
+                    for k in lane.ready.iter() {
                         if let Some(r) = slab.get(k)
                             && !r.is_ttl_expired(now)
                         {
@@ -122,7 +122,7 @@ impl GroupScheduler {
         let mut count = 0;
         for &idx in self.by_group.values() {
             if let Some(lane) = self.lanes[idx as usize].as_ref() {
-                for &k in lane.ready.as_slice() {
+                for k in lane.ready.iter() {
                     if let Some(r) = slab.get(k)
                         && !r.is_ttl_expired(now)
                         && r.matches_tags(required_tags)

@@ -1,7 +1,16 @@
 //! Fast canonical lowercase hyphenated UUID parser and encoder (`0196a1b2-c3d4-7e5f-...`).
 //! Avoids `uuid::Uuid::parse_str` multi-format checks and round-trip re-encoding on hot paths.
 
-const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+const HEX_PAIRS: [[u8; 2]; 256] = {
+    let hex = b"0123456789abcdef";
+    let mut table = [[0u8; 2]; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        table[i] = [hex[i >> 4], hex[i & 0x0f]];
+        i += 1;
+    }
+    table
+};
 
 const HEX_VAL: [u8; 256] = {
     let mut t = [0xffu8; 256];
@@ -47,15 +56,23 @@ pub(crate) fn parse_canonical_lower_uuid(s: &str) -> Option<[u8; 16]> {
 /// Encode `[u8; 16]` as canonical lowercase hyphenated UUID into a 36-byte stack buffer.
 #[inline]
 pub(crate) fn encode_canonical_lower_uuid<'a>(bytes: &[u8; 16], out: &'a mut [u8; 36]) -> &'a str {
-    out[8] = b'-';
-    out[13] = b'-';
-    out[18] = b'-';
-    out[23] = b'-';
-    for (idx, &p) in BYTE_POS.iter().enumerate() {
-        let v = bytes[idx];
-        out[p] = HEX_LOWER[(v >> 4) as usize];
-        out[p + 1] = HEX_LOWER[(v & 0x0f) as usize];
+    macro_rules! put_pair {
+        ($src:expr, $dst:expr) => {{
+            let p = HEX_PAIRS[bytes[$src] as usize];
+            out[$dst] = p[0];
+            out[$dst + 1] = p[1];
+        }};
     }
+    put_pair!(0, 0); put_pair!(1, 2); put_pair!(2, 4); put_pair!(3, 6);
+    out[8] = b'-';
+    put_pair!(4, 9); put_pair!(5, 11);
+    out[13] = b'-';
+    put_pair!(6, 14); put_pair!(7, 16);
+    out[18] = b'-';
+    put_pair!(8, 19); put_pair!(9, 21);
+    out[23] = b'-';
+    put_pair!(10, 24); put_pair!(11, 26); put_pair!(12, 28);
+    put_pair!(13, 30); put_pair!(14, 32); put_pair!(15, 34);
     // SAFETY: Every byte written is ASCII (`0-9`, `a-f`, `-`), which is valid UTF-8.
     unsafe { std::str::from_utf8_unchecked(out) }
 }

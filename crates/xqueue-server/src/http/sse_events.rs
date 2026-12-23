@@ -69,9 +69,9 @@ impl SseHub {
             return;
         };
         let hub_bg = Arc::clone(self);
-        let backend = Arc::clone(&self.backend);
+        // Subscribe synchronously BEFORE spawning so the first SSE client never misses an event!
+        let mut ev_rx = self.backend.events().subscribe();
         tokio::spawn(async move {
-            let mut ev_rx = backend.events().subscribe();
             loop {
                 tokio::select! {
                     _ = stop_rx.changed() => break,

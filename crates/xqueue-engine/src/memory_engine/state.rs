@@ -62,6 +62,7 @@ pub struct ShardedMemoryEngine {
     pub(crate) pull_latency: LatencyHistogram,
     pub(crate) ack_latency: LatencyHistogram,
     pub(crate) reverse_dep_edges: AtomicUsize,
+    pub(crate) shard_reverse_deps: Vec<AtomicUsize>,
     pub(crate) has_deferred_failure: AtomicBool,
     pub(crate) draining: AtomicBool,
 }
@@ -84,6 +85,9 @@ impl ShardedMemoryEngine {
         let started_at_ms = now_ms();
         let shards = (0..config.shard_count)
             .map(|_| RwLock::new(QueueShard::new()))
+            .collect();
+        let shard_reverse_deps = (0..config.shard_count)
+            .map(|_| AtomicUsize::new(0))
             .collect();
         let processing_shards = (0..config.shard_count)
             .map(|_| RwLock::new(ProcessingShard::new()))
@@ -141,6 +145,7 @@ impl ShardedMemoryEngine {
             pull_latency: LatencyHistogram::new(),
             ack_latency: LatencyHistogram::new(),
             reverse_dep_edges: AtomicUsize::new(0),
+            shard_reverse_deps,
             has_deferred_failure: AtomicBool::new(false),
             draining: AtomicBool::new(false),
         }

@@ -52,8 +52,15 @@ export const controlMethods = {
     return this.drain();
   },
 
-  async obliterate(this: Ctx): Promise<void> {
-    await this.call({ cmd: 'Obliterate', queue: this.name });
+  async obliterate(this: Ctx, opts?: { force?: boolean; count?: number }): Promise<void> {
+    await this.call(
+      compact({
+        cmd: 'Obliterate',
+        queue: this.name,
+        force: opts?.force,
+        count: opts?.count,
+      }) as { cmd: string }
+    );
   },
 
   async clean(this: Ctx, graceMs: number, limit?: number, state?: JobStateName): Promise<number> {
