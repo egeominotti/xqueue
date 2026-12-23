@@ -48,9 +48,9 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" v
   <rect width="1200" height="630" fill="#09090B"/>
   <g transform="translate(152 152) scale(0.778)">${mark}</g>
   ${text({ text: 'xqueue', x: 232, y: 170, size: 52, weight: 600, fill: '#FAFAFA', tracking: -0.032 })}
-  ${text({ text: 'The job queue that', x: 96, y: 356, ...heading })}
-  ${text({ text: 'idles at 27 MiB.', x: 96, y: 446, ...heading })}
-  ${text({ text: 'Queue, workflows, and pub/sub relay in one Rust binary.', x: 96, y: 526, size: 30, weight: 400, fill: '#A1A1AA' })}
+  ${text({ text: 'Jobs, schedules, and', x: 96, y: 356, ...heading })}
+  ${text({ text: 'pub/sub in one binary.', x: 96, y: 446, ...heading })}
+  ${text({ text: 'A fast broker written in Rust. In memory, on SQLite, or on PostgreSQL.', x: 96, y: 526, size: 30, weight: 400, fill: '#A1A1AA' })}
 </svg>`;
 
 await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(join(WEBSITE, 'public/og.png'));

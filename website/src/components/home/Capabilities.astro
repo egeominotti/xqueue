@@ -1,0 +1,25 @@
+---
+/** What the broker does, one row per docs page. The whole row is the link. */
+const capabilities = [
+  { name: 'Queues', href: '/queues/', text: 'Add jobs with a priority, a delay, a deduplication key, or a rate limit.' },
+  { name: 'Workers', href: '/workers/', text: 'Run your function on each job. Failed jobs retry, then move to a dead letter queue.' },
+  { name: 'Flows & Cron', href: '/flows-and-cron/', text: 'Run a parent job after its children complete, or add a job on a schedule.' },
+  { name: 'Workflows', href: '/workflows/', text: 'A Rust library that saves progress after every step and undoes finished steps when one fails.' },
+  { name: 'Relay', href: '/relay/', text: 'Publish a message to every subscriber whose pattern matches its topic.' },
+  { name: 'MCP', href: '/mcp/', text: 'Let an AI agent add jobs, inspect queues, and manage the broker.' },
+];
+---
+
+<section class="xq-section" aria-labelledby="xq-capabilities-title">
+  <h2 id="xq-capabilities-title">What it does</h2>
+  <ul class="xq-rows xq-links">
+    {
+      capabilities.map(({ name, href, text }) => (
+        <li>
+          <h3><a href={href}>{name}</a></h3>
+          <p>{text}</p>
+        </li>
+      ))
+    }
+  </ul>
+</section>

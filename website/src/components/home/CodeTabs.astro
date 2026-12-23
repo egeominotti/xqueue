@@ -2,8 +2,7 @@
 /**
  * One task, push a job and process it, in four clients. Every panel is a tested sample.
  * Without JavaScript all panels show in sequence. The inline script runs before first paint,
- * so turning them into ARIA tabs shifts nothing; panels share one grid cell, so switching
- * tabs keeps the height of the tallest one.
+ * so turning them into ARIA tabs shifts nothing.
  */
 import rust from '@crates/xqueue-client/examples/quickstart.rs?raw';
 import http from '@examples/http.sh?raw';
@@ -19,11 +18,14 @@ const panels = [
 ];
 ---
 
-<section class="xq-section xq-code" aria-labelledby="xq-code-title">
-  <h2 id="xq-code-title">Push a job and process it</h2>
-  <p class="xq-lede">
-    Start a broker with <code>xqueue start</code>. It listens on port 6789 for TCP and 6790 for HTTP.
-  </p>
+<section class="xq-section" aria-labelledby="xq-code-title">
+  <div class="xq-intro">
+    <h2 id="xq-code-title">Push a job and process it</h2>
+    <p>
+      Start a broker with <code>xqueue start</code>, then run one of these. The clients are not on npm or
+      crates.io yet: <a href="/sdks/">set up an SDK</a> first.
+    </p>
+  </div>
   <div class="xq-tabs">
     <div class="xq-tablist" role="tablist" aria-label="Client">
       {
@@ -88,7 +90,4 @@ const panels = [
       root.dataset.enhanced = '';
     })();
   </script>
-  <p class="xq-note">
-    The clients are not on npm or crates.io yet. <a href="/sdks/">Set up an SDK</a>.
-  </p>
 </section>

@@ -29,7 +29,7 @@ test('copyCommand reports copied only when the clipboard accepted it', async () 
 
 test('the page has one h1, the headline, and its own browser title', () => {
   expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
-  expect(html).toContain('The job queue that idles at 27 MiB.');
+  expect(html).toContain('Jobs, schedules, and pub/sub in one binary.');
   expect(html).toContain('<title>xqueue: job queue, workflows, and relay in Rust</title>');
 });
 
@@ -52,6 +52,12 @@ test('metrics come from benchmarks.json and link to the full table', () => {
     expect(html).toContain(label);
   }
   expect(html).toContain('href="/benchmarks/"');
+});
+
+test('the home links every capability to its page', () => {
+  for (const page of ['queues', 'workers', 'flows-and-cron', 'workflows', 'relay', 'mcp']) {
+    expect(html).toMatch(new RegExp(`<h3[^>]*><a href="/${page}/"`));
+  }
 });
 
 test('the footer shows the workspace version', () => {

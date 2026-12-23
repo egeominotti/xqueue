@@ -4,6 +4,7 @@
  * headline and tagline come from the `hero` frontmatter of index.mdx.
  */
 import { site } from '../../data/site';
+import Capabilities from './Capabilities.astro';
 import CodeTabs from './CodeTabs.astro';
 import Metrics from './Metrics.astro';
 import RingDiagram from './RingDiagram.astro';
@@ -38,8 +39,9 @@ const { title = data.title, tagline } = data.hero ?? {};
     </div>
     <RingDiagram />
   </section>
-  <Metrics />
+  <Capabilities />
   <CodeTabs />
+  <Metrics />
   <StoragePath />
   <footer class="xq-foot">
     <a href="/quickstart/">Docs</a>

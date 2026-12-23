@@ -21,11 +21,11 @@ compensated: reserve
 state: failed, rollback: Some(Completed)
 ```
 
-`path` is the SQLite file that keeps the runs. Run the example from the repository with `cargo run -p xqueue-workflow --example order_saga`. The crate is not on crates.io; add it to your project as a Git dependency:
+`path` is the SQLite file that keeps the runs. Run the example from the repository with `cargo run -p xqueue-workflow --example order_saga`. The crate is not on crates.io. Clone the repository next to your project, as [SDKs](/sdks/#rust) shows, and add it by path:
 
 ```toml title="Cargo.toml"
 [dependencies]
-xqueue-workflow = { git = "https://github.com/egeominotti/xqueue" }
+xqueue-workflow = { path = "../xqueue/crates/xqueue-workflow" }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 ```

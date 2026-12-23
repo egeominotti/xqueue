@@ -3,19 +3,21 @@
 import benchmarks from '../../data/benchmarks.json';
 ---
 
-<section class="xq-section xq-metrics" aria-labelledby="xq-metrics-title">
-  <h2 id="xq-metrics-title">Benchmarks</h2>
-  <dl>
-    {
-      benchmarks.headline.map(({ value, label }) => (
-        <div>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))
-    }
-  </dl>
-  <p class="xq-note">
-    Measured on {benchmarks.environment}. <a href="/benchmarks/">See all benchmarks</a>.
-  </p>
+<section class="xq-section" aria-labelledby="xq-metrics-title">
+  <h2 id="xq-metrics-title">Measured on one broker</h2>
+  <div>
+    <dl class="xq-metrics">
+      {
+        benchmarks.headline.map(({ value, label }) => (
+          <div>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))
+      }
+    </dl>
+    <p class="xq-note">
+      Test machine: {benchmarks.environment}. <a href="/benchmarks/">See all benchmarks</a>
+    </p>
+  </div>
 </section>

@@ -15,9 +15,7 @@ kbd {
 }
 
 /* Set by rehype-whole-words: a short word never splits. */
-code .whole {
-  white-space: nowrap;
-}
+code .whole { white-space: nowrap; }
 
 ::selection {
   background: var(--sl-color-white);
@@ -80,23 +78,15 @@ code .whole {
 }
 
 /* Header: mark and wordmark, quiet controls. */
-.site-title {
-  gap: 0.625rem;
-}
-.site-title img {
-  height: 1.75rem;
-}
-site-search button[data-open-modal] {
-  border-radius: 0;
-}
+.site-title { gap: 0.625rem; }
+.site-title img { height: 1.75rem; }
+site-search button[data-open-modal] { border-radius: 0; }
 site-search dialog {
   --pagefind-ui-border-radius: 0;
   --sl-search-corners: 0px;
   border-radius: 0;
 }
-.header .social-icons::after {
-  display: none;
-}
+.header .social-icons::after { display: none; }
 
 /* Sidebar: the diamond at the center of the logo's X marks the current page. */
 #starlight__sidebar .group-label .large {
@@ -104,9 +94,7 @@ site-search dialog {
   font-size: var(--sl-text-sm);
   font-weight: 400;
 }
-#starlight__sidebar .caret {
-  opacity: 0.5;
-}
+#starlight__sidebar .caret { opacity: 0.5; }
 #starlight__sidebar ul ul li {
   border: 0;
   margin: 0;
@@ -143,9 +131,7 @@ site-search dialog {
 .starlight-aside--caution {
   border-inline-start-color: var(--sl-color-white);
 }
-.starlight-aside__title {
-  font-size: var(--sl-text-base);
-}
+.starlight-aside__title { font-size: var(--sl-text-base); }
 
 /* Table of contents, previous and next. */
 .right-sidebar h2 {
@@ -154,12 +140,8 @@ site-search dialog {
   font-weight: 400;
   letter-spacing: 0;
 }
-.pagination-links a {
-  border-radius: 0;
-}
-.pagination-links .link-title {
-  font-size: var(--sl-text-lg);
-}
+.pagination-links a { border-radius: 0; }
+.pagination-links .link-title { font-size: var(--sl-text-lg); }
 
 /* Phones and tablets: 44px targets, a quiet menu button, no sideways tables. */
 @media (max-width: 49.99em) {
@@ -203,9 +185,7 @@ site-search dialog {
   }
 }
 
-mobile-starlight-toc .toggle.toggle {
-  border-radius: 0;
-}
+mobile-starlight-toc .toggle.toggle { border-radius: 0; }
 
 /* In a narrow column, name and default share a line; the explanation follows below. */
 [data-has-sidebar] .sl-markdown-content {

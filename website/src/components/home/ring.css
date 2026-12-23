@@ -1,10 +1,9 @@
-/* The ring diagram on the home page. Shares the --xq-* variables set on .xq-home in home.css. */
-/* The ring. Geometry is in the markup; colors follow the theme, as in the mark. */
+/* The ring diagram. Geometry is in the markup; colors follow the theme, as in the mark. */
 .xq-ring {
   grid-area: ring;
   justify-self: center;
   width: 100%;
-  max-width: 34rem;
+  max-width: 32rem;
   fill: none;
 }
 .xq-ring-wait { stroke: var(--sl-color-gray-5); }
@@ -13,7 +12,7 @@
 .xq-ring-core { fill: var(--xq-bg); }
 .xq-ring-labels {
   fill: var(--xq-quiet);
-  font: 400 9px var(--xq-mono);
+  font: 400 9.5px var(--xq-mono);
 }
 .xq-ring .xq-job {
   offset-path: var(--xq-job-path);
@@ -24,7 +23,7 @@
 .xq-ring .xq-job[data-state='run'] { fill: var(--xq-bg); }
 .xq-ring .xq-job[data-state='done'] { fill: var(--xq-fg); }
 /* Every 3 s each job moves one slot in 1.2 s, then rests. xq-state switches color without
-   blending, as a job crosses onto or off the bright arc. */
+   blending, as a job crosses onto or off the bright arc (28.9% and 79.8% of the path). */
 @media (prefers-reduced-motion: no-preference) {
   .xq-ring .xq-job {
     animation:
@@ -46,6 +45,6 @@
 }
 @keyframes xq-state {
   0% { fill: var(--xq-quiet); }
-  34.85% { fill: var(--xq-bg); }
-  84.5% { fill: var(--xq-fg); }
+  34.65% { fill: var(--xq-bg); }
+  84.8% { fill: var(--xq-fg); }
 }
