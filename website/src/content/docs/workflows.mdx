@@ -34,9 +34,13 @@ tokio = { version = "1", features = ["full"] }
 
 `engine.start(name, input)` runs until the workflow completes, fails, or waits. Each step output is saved in the store, `SqliteWorkflowStore` or `PostgresWorkflowStore`. A step can retry with `StepOptions { retry, timeout_ms, backoff, .. }`.
 
-When a step fails, the engine runs the `compensate` function of each step that ran, the failed one included, in reverse order. After a `pivot`, nothing is undone: the run has committed. The result has a `state` and a `rollback_status` of `Completed`, `NotApplicable`, or `Stuck`.
+When a step fails, the engine runs the `compensate` function of each step that ran, the failed one included, in reverse order. After a `pivot`, nothing is undone: the run has committed. The result has a `state` and a `rollback_status` of `Completed`, `NotApplicable`, or `Stuck`. `Stuck` means a compensation failed: retry it with `engine.resume_compensation(id)`.
 
-The engine has no timer of its own. Call `engine.recover()` when your program starts, and then on a schedule, to resume interrupted runs and runs whose sleep is over. `engine.signal(id, event, payload)` resumes a run that waits for that event.
+The engine has no timer of its own. Register your workflows, then call `engine.recover()` when your program starts and again on a schedule. It resumes interrupted runs and runs whose sleep is over. `engine.signal(id, event, payload)` resumes a run that waits for that event.
+
+:::caution[Steps can run twice]
+`recover()` also picks up runs that this engine is still executing, and runs their current step again. Call it when no run is executing, or make your steps safe to repeat.
+:::
 
 ## Nodes
 
@@ -49,10 +53,10 @@ The engine has no timer of its own. Call `engine.recover()` when your program st
 | `sleep` | Waits a number of milliseconds. |
 | `sleep_until` | Waits until a timestamp. |
 | `map` | Computes a value from the context. |
-| `for_each` | Runs a list of nodes once per item. |
+| `for_each` | Runs a list of nodes once per item, up to 1,000 items. `for_each_with_max` changes the limit. |
 | `do_until` | Repeats a list of nodes until a condition is true. |
 | `do_while` | Repeats a list of nodes while a condition is true. |
-| `sub_workflow` | Runs another registered workflow. Fails if that one does not complete. |
+| `sub_workflow` | Runs another registered workflow. It must finish without waiting: do not use `sleep`, `sleep_until`, or `wait_for` in it. |
 | `pivot` | Marks the point after which nothing is undone. |
 
 ## Next

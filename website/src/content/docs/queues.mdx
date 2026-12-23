@@ -30,13 +30,13 @@ Pass options as the third argument of `queue.add(name, data, options)`.
 | `priority` | `0` | Higher numbers run first. Inside a group, lower numbers run first. |
 | `delay` | `0` | Milliseconds before the job can run. |
 | `attempts` | `3` | Total tries before the job fails for good. |
-| `backoff` | exponential, `1000` | Wait between tries in ms, or `{ type: 'fixed' \| 'exponential', delay, jitter, maxDelay }`. |
+| `backoff` | exponential, `1000` | A number is a base in ms: the waits are about 2, 4, and 8 times that number, with random jitter. For an exact wait, use `{ type: 'fixed', delay: 1000, jitter: 0 }`. |
 | `timeout` | none | Fails the attempt when processing takes longer, in ms. |
-| `jobId` | generated | Your own id for the job. |
+| `jobId` | generated | Your own id, unique across all queues. If an unfinished job already has it, nothing is added. |
 | `deduplication` | none | `{ id, ttl }`. Adding a job with an id in use returns the existing job. `ttl` limits that window in ms. |
-| `groupId` | none | Puts the job in a group. Groups take turns; jobs in a group run in order. |
+| `groupId` | none | Puts the job in a group. Groups take turns, and jobs in a group start in order. To run them one at a time, set `setGroupConcurrency(groupId, 1)`. |
 | `lifo` | `false` | Runs the job before older jobs of the same priority. |
-| `removeOnComplete` | `false` | Deletes the job when it completes: `true`, a count to keep, or `{ age, count }`. |
+| `removeOnComplete` | `false` | Deletes the job when it completes: `true`, a count to keep, or `{ age, count }` with `age` in seconds. |
 | `removeOnFail` | `false` | The same, for jobs that fail for good. |
 
 Retries and backoff are covered in [Workers](/workers/). Parent and child jobs are covered in [Flows & Cron](/flows-and-cron/).

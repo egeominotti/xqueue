@@ -33,7 +33,7 @@ A child fails for good when it has no attempts left. Set one of these job option
 | `ignoreDependencyOnFailure` | Runs when the other children complete. `queue.getIgnoredChildrenFailures(parentId)` returns the errors. |
 | `removeDependencyOnFailure` | Runs when the other children complete. The failure is not recorded. |
 
-If a child sets more than one, the first in this table wins.
+Set only one per child. A flow with a child that sets more is rejected.
 
 ## Cron
 
@@ -49,10 +49,10 @@ The broker adds a job to the `reports` queue each time the schedule comes due. A
 | Fixed interval | `--every` | `every` | In milliseconds. |
 | Time zone | none | `tz` | An IANA name such as `Europe/Rome`. Default UTC. |
 | Run count | none | `limit` | Deletes the cron after this many jobs. |
-| Overlap | none | `preventOverlap` | Adds no new job while the previous one has not finished. |
+| Overlap | none | `preventOverlap` | On by default: adds no new job while the previous one has not finished. Set `false` to add one every time. |
 | No workers | none | `skipIfNoWorker` | Skips a run when no worker listens on the queue. |
 
-The job name and data come from `template`: `{ name, data, opts }`. The CLI always adds empty data.
+The job comes from `template`: `{ name, data, opts }`. `opts` accepts `priority`, `attempts`, `backoff`, `delay`, `timeout`, `stallTimeout`, `deduplication`, `removeOnComplete`, and `removeOnFail`; other options are ignored or rejected. The CLI always adds a job named `default` with empty data.
 
 ## Next
 

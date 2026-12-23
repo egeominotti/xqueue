@@ -40,7 +40,7 @@ A topic is a list of segments separated by dots, such as `orders.eu.created`. It
 | Option | Default | Effect |
 | :--- | :--- | :--- |
 | `namespace` | `default` | Group of topics this client publishes and subscribes in. |
-| `maxMessageSize` | `524288` | Largest message, in bytes of JSON. |
+| `maxMessageSize` | `524288` | Largest message, in bytes of JSON. You can only lower it. |
 | `inboxMaxLength` | `10000` | Undelivered messages the broker keeps for this client. Older ones are dropped. |
 | `publish(topic, data, { retain })` | `0` | Keeps the last message on the topic for `retain` ms. A new subscriber to that exact topic, without wildcards, receives it at once. |
 

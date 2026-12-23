@@ -33,12 +33,12 @@ When the broker has auth tokens (`AUTH_TOKENS`), send `{"cmd":"Auth","token":"..
 
 ## HTTP
 
-Send `Authorization: Bearer <token>` when the broker has auth tokens. The most used routes:
+Send JSON bodies with `Content-Type: application/json`, and `Authorization: Bearer <token>` when the broker has auth tokens. The most used routes:
 
 | Method and path | Does |
 | :--- | :--- |
 | `POST /queues/:queue/jobs` | Add a job: `{"name","data","jobId"}` and job options. |
-| `GET /queues/:queue/jobs?timeout=1000` | Pull the next job, waiting up to `timeout` ms. |
+| `GET /queues/:queue/jobs?timeout=1000` | Pull the next job, waiting up to `timeout` ms. Finish it within 30 seconds, or call `POST /jobs/:id/heartbeat`. |
 | `POST /jobs/:id/ack` | Complete a job, with an optional `result`. |
 | `POST /jobs/:id/fail` | Fail a job, so it retries or moves to the dead letter queue. |
 | `GET /jobs/:id` | Read a job. |
@@ -49,7 +49,7 @@ Send `Authorization: Bearer <token>` when the broker has auth tokens. The most u
 
 ## Server-sent events
 
-`GET /events` streams every job and queue event. `GET /events/queues/:queue` streams one queue. After a reconnect, the `Last-Event-ID` header replays the events you missed. `GET /jobs/:id/stream` streams the chunks one job writes.
+`GET /events` streams every job and queue event. `GET /events/queues/:queue` streams one queue. After a reconnect, the `Last-Event-ID` header replays the events you missed, from the last 1,000. After a broker restart, connect without it. `GET /jobs/:id/stream` streams the chunks one job writes.
 
 ## WebSocket
 
