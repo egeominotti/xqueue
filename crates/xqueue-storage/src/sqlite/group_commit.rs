@@ -8,7 +8,7 @@
 //!   the WAL commit succeeds (falling back to row-by-row isolation on any constraint/IO error).
 
 use super::SqliteStore;
-use super::job_upsert::{UPSERT_JOB_SQL, execute_upsert_job};
+use super::job_upsert::{INSERT_JOB_SQL, UPSERT_JOB_SQL, execute_upsert_job};
 use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
 use xqueue_core::Job;
@@ -97,8 +97,14 @@ impl SqliteStore {
 
         if followers.is_empty() {
             let res = (|| -> rusqlite::Result<()> {
-                let mut stmt = conn.prepare_cached(UPSERT_JOB_SQL)?;
-                execute_upsert_job(&mut stmt, leader_job)
+                let mut stmt = conn.prepare_cached(INSERT_JOB_SQL)?;
+                match execute_upsert_job(&mut stmt, leader_job) {
+                    Ok(()) => Ok(()),
+                    Err(_) => {
+                        let mut up = conn.prepare_cached(UPSERT_JOB_SQL)?;
+                        execute_upsert_job(&mut up, leader_job)
+                    }
+                }
             })();
             drop(conn);
             return match res {
@@ -117,7 +123,7 @@ impl SqliteStore {
         let batch_res = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             {
-                let mut stmt = tx.prepare_cached(UPSERT_JOB_SQL)?;
+                let mut stmt = tx.prepare_cached(INSERT_JOB_SQL)?;
                 execute_upsert_job(&mut stmt, leader_job)?;
                 for h in &followers {
                     let g = h.0.lock();
@@ -178,7 +184,7 @@ impl SqliteStore {
         let batch_res = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             {
-                let mut stmt = tx.prepare_cached(UPSERT_JOB_SQL)?;
+                let mut stmt = tx.prepare_cached(INSERT_JOB_SQL)?;
                 for h in &followers {
                     let g = h.0.lock();
                     execute_upsert_job(&mut stmt, &g.job)?;

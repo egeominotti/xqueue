@@ -86,6 +86,9 @@ impl GroupScheduler {
 
     /// Peek earliest delayed wake timestamp across all groups.
     pub fn earliest_delayed_at(&self, slab: &JobSlab) -> Option<i64> {
+        if self.total_delayed == 0 {
+            return None;
+        }
         let mut earliest: Option<i64> = None;
         for &idx in self.by_group.values() {
             if let Some(lane) = self.lanes[idx as usize].as_ref()

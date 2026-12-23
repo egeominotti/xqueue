@@ -152,6 +152,19 @@ pub fn try_dispatch_sync(
             })
         }
         "ACKB" => handle_ackb_sync(entries, raw_frame, ctx, req_id),
+        "PUSHF" => {
+            if !b.supports_sync_fast_path() { return None; }
+            let flow_inputs = match super::core_push::parse_push_flow_inputs(entries, req_id) {
+                Ok(v) => v,
+                Err(reply) => return Some(reply),
+            };
+            let mut buf = Vec::new();
+            let res = b.try_push_flow_encoded_sync(flow_inputs, req_id, &mut buf)?;
+            Some(match res {
+                Ok(()) => DispatchReply::MsgPack(buf),
+                Err(e) => error_reply(e, req_id),
+            })
+        }
         "RelayPublish" | "RelayAck" => {
             super::fast_relay::try_dispatch_relay_sync(cmd, entries, ctx, req_id)
         }
@@ -237,22 +250,14 @@ fn handle_ackb_sync(
             }
             Some(out)
         }
-        Some(Value::Array(_)) => {
-            return Some(json_error(
-                "ACKB removeOnCompletes length must match ids length",
-                req_id,
-            ));
-        }
+        Some(Value::Array(_)) => return Some(json_error("ACKB removeOnCompletes length must match ids length", req_id)),
         _ => return Some(json_error("ACKB removeOnCompletes must be an array", req_id)),
     };
     let res = ctx.backend.try_ack_batch_sync(ids, results, tokens, rocs)?;
     Some(match res {
         Ok(out) if out.ignored_ids.is_empty() => json_ok(req_id),
         Ok(out) => json_data(
-            serde_json::json!({
-                "ignoredIds": out.ignored_ids,
-                "ignoredIndices": out.ignored_indices,
-            }),
+            serde_json::json!({ "ignoredIds": out.ignored_ids, "ignoredIndices": out.ignored_indices }),
             req_id,
         ),
         Err(e) => error_reply(e, req_id),
@@ -261,8 +266,7 @@ fn handle_ackb_sync(
 
 fn encode_ping_reply(req_id: Option<&str>) -> DispatchReply {
     let mut buf = Vec::with_capacity(64);
-    let fields = if req_id.is_some() { 3 } else { 2 };
-    let _ = rmp::encode::write_map_len(&mut buf, fields);
+    let _ = rmp::encode::write_map_len(&mut buf, if req_id.is_some() { 3 } else { 2 });
     let _ = rmp::encode::write_str(&mut buf, "ok");
     let _ = rmp::encode::write_bool(&mut buf, true);
     let _ = rmp::encode::write_str(&mut buf, "data");
@@ -280,8 +284,7 @@ fn encode_ping_reply(req_id: Option<&str>) -> DispatchReply {
 
 fn encode_state_reply(id: &str, state: &str, req_id: Option<&str>) -> DispatchReply {
     let mut buf = Vec::with_capacity(64 + id.len());
-    let fields = if req_id.is_some() { 4 } else { 3 };
-    let _ = rmp::encode::write_map_len(&mut buf, fields);
+    let _ = rmp::encode::write_map_len(&mut buf, if req_id.is_some() { 4 } else { 3 });
     let _ = rmp::encode::write_str(&mut buf, "ok");
     let _ = rmp::encode::write_bool(&mut buf, true);
     let _ = rmp::encode::write_str(&mut buf, "id");

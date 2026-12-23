@@ -16,19 +16,40 @@ use xqueue_engine::backend::BrokerBackend;
 pub(in crate::tcp) const MAX_WRITE_QUEUE_BYTES: usize = 64 * 1024 * 1024;
 pub(in crate::tcp) const MAX_SUBS_PER_CONN: usize = 64;
 
+#[derive(Clone)]
+pub(in crate::tcp) enum FrameSink {
+    Mpsc(mpsc::UnboundedSender<BytesMut>),
+    #[cfg(target_os = "linux")]
+    Direct(Arc<dyn Fn(BytesMut) + Send + Sync>),
+}
+
 /// Outbound bounded byte-budget frame sender so slow readers cannot exhaust server RAM.
 #[derive(Clone)]
 pub(in crate::tcp) struct BoundedFrameWriter {
-    pub(in crate::tcp) tx: mpsc::UnboundedSender<BytesMut>,
+    pub(in crate::tcp) sink: FrameSink,
     pub(in crate::tcp) queued_bytes: Arc<AtomicUsize>,
     pub(in crate::tcp) overflowed: Arc<AtomicBool>,
 }
 
 impl BoundedFrameWriter {
-    pub(in crate::tcp) fn send_payload(&self, payload: &[u8]) -> bool {
-        let Ok(frame) = encode_frame(payload) else {
-            return false;
-        };
+    pub(in crate::tcp) fn mpsc(
+        tx: mpsc::UnboundedSender<BytesMut>,
+        queued_bytes: Arc<AtomicUsize>,
+        overflowed: Arc<AtomicBool>,
+    ) -> Self {
+        Self { sink: FrameSink::Mpsc(tx), queued_bytes, overflowed }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::tcp) fn direct(
+        f: Arc<dyn Fn(BytesMut) + Send + Sync>,
+        queued_bytes: Arc<AtomicUsize>,
+        overflowed: Arc<AtomicBool>,
+    ) -> Self {
+        Self { sink: FrameSink::Direct(f), queued_bytes, overflowed }
+    }
+
+    pub(in crate::tcp) fn send_frame(&self, frame: BytesMut) -> bool {
         let len = frame.len();
         let prev = self.queued_bytes.fetch_add(len, Ordering::AcqRel);
         if prev + len > MAX_WRITE_QUEUE_BYTES {
@@ -36,11 +57,24 @@ impl BoundedFrameWriter {
             self.overflowed.store(true, Ordering::Release);
             return false;
         }
-        if self.tx.send(frame).is_err() {
-            self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
-            return false;
+        match &self.sink {
+            FrameSink::Mpsc(tx) => {
+                if tx.send(frame).is_err() {
+                    self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
+                    return false;
+                }
+            }
+            #[cfg(target_os = "linux")]
+            FrameSink::Direct(f) => f(frame),
         }
         true
+    }
+
+    pub(in crate::tcp) fn send_payload(&self, payload: &[u8]) -> bool {
+        let Ok(frame) = encode_frame(payload) else {
+            return false;
+        };
+        self.send_frame(frame)
     }
 
     pub(in crate::tcp) fn send_json(&self, val: &serde_json::Value) -> bool {

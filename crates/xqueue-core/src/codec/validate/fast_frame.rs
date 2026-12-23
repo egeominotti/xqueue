@@ -1,19 +1,17 @@
 //! Single-pass, zero-AST validated MessagePack fast scanner for hot Protocol v3 commands
-//! (`Ping`, `GetState`, plain `PUSH`, plain `PUSHB`, non-blocking `PULLB`, plain `ACK`, plain `ACKB`).
-//!
-//! Validates every byte with the exact same security rules as `validate_msgpack_frame`
-//! while avoiding `rmpv::Value` tree allocation and 928-byte `JobInput` copies.
-//! Falls back cleanly (`FastFrame::Fallback`) on any complex option or edge case.
+//! (`Ping`, `GetState`, plain `PUSH`, plain `PUSHB`, non-blocking `PULLB` (incl. `tags`),
+//! plain `ACK`, plain `ACKB`, `RelayPublish`, `RelayAck`).
 
+use super::fast_frame_build::{ScannedFastFields, build_fast_frame};
 use super::fast_readers::{
     MAX_FAST_DATA_BYTES, read_compact_id_array, read_map_len, read_nil_or_ext0, read_number_f64,
-    read_opt_str_array, read_plain_job_array, read_str, read_str_bytes, validate_plain_fields,
+    read_opt_str_array, read_plain_job_array, read_safe_nonneg_i64, read_str, read_str_array,
+    read_str_bytes,
 };
 use super::scanner::scan_msgpack_value_flags;
 use crate::id::CompactJobId;
-use crate::slab::{CompactBytes, CompactStr};
 use crate::types::{MAX_MSGPACK_DEPTH, MAX_PULLB_COUNT, PlainJobInput};
-use crate::validation::{clamp_duration_ms, validate_queue_name};
+use crate::validation::clamp_duration_ms;
 
 const MAX_REQ_ID_LEN: usize = 256;
 
@@ -40,6 +38,7 @@ pub enum FastFrame<'a> {
         count: usize,
         owner: Option<&'a str>,
         lock_ttl_ms: Option<i64>,
+        tags: Vec<&'a str>,
         req_id: Option<&'a str>,
     },
     PlainAck {
@@ -50,6 +49,20 @@ pub enum FastFrame<'a> {
     PlainAckBatch {
         ids: Vec<CompactJobId>,
         tokens: Option<Vec<Option<&'a str>>>,
+        req_id: Option<&'a str>,
+    },
+    RelayPublish {
+        namespace: &'a str,
+        topic: &'a str,
+        data: &'a str,
+        retain_ms: i64,
+        max_size: Option<usize>,
+        req_id: Option<&'a str>,
+    },
+    RelayAck {
+        namespace: &'a str,
+        node_id: &'a str,
+        up_to_seq: u64,
         req_id: Option<&'a str>,
     },
     Fallback,
@@ -75,9 +88,17 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
     let mut count: Option<usize> = None;
     let mut job_name: Option<&'a str> = None;
     let mut data_slice: Option<&'a [u8]> = None;
+    let mut data_str: Option<&'a str> = None;
     let mut jobs_batch: Option<Vec<PlainJobInput>> = None;
     let mut ids_batch: Option<Vec<CompactJobId>> = None;
     let mut tokens_batch: Option<Vec<Option<&'a str>>> = None;
+    let mut tags: Option<Vec<&'a str>> = None;
+    let mut namespace: Option<&'a str> = None;
+    let mut topic: Option<&'a str> = None;
+    let mut node_id: Option<&'a str> = None;
+    let mut retain_ms = 0i64;
+    let mut max_size: Option<usize> = None;
+    let mut up_to_seq: Option<u64> = None;
     let mut priority = 0.0f64;
     let mut delay = 0i64;
     let mut max_attempts = 3u32;
@@ -110,78 +131,59 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
                     b"ACKB" => "ACKB",
                     b"Ping" => "Ping",
                     b"GetState" => "GetState",
+                    b"RelayPublish" => "RelayPublish",
+                    b"RelayAck" => "RelayAck",
                     _ => return FastFrame::Fallback,
                 });
             }
             b"reqId" => {
                 let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                if s.len() <= MAX_REQ_ID_LEN {
-                    req_id = Some(s);
-                }
+                if s.len() <= MAX_REQ_ID_LEN { req_id = Some(s); }
             }
-            b"queue" => {
-                let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                queue = Some(s);
-            }
-            b"name" => {
-                let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                job_name = Some(s);
-            }
+            b"queue" => queue = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"name" => job_name = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
             b"data" => {
                 let start = pos;
-                let Ok((end, needs_norm)) =
-                    scan_msgpack_value_flags(buf, start, MAX_MSGPACK_DEPTH - 1)
-                else {
-                    return FastFrame::Fallback;
-                };
-                if needs_norm || end - start > MAX_FAST_DATA_BYTES {
-                    return FastFrame::Fallback;
+                if let Some(s) = read_str(buf, &mut pos) {
+                    if pos - start > MAX_FAST_DATA_BYTES { return FastFrame::Fallback; }
+                    data_str = Some(s);
+                    data_slice = Some(&buf[start..pos]);
+                } else {
+                    let Ok((end, needs_norm)) = scan_msgpack_value_flags(buf, start, MAX_MSGPACK_DEPTH - 1) else {
+                        return FastFrame::Fallback;
+                    };
+                    if needs_norm || end - start > MAX_FAST_DATA_BYTES { return FastFrame::Fallback; }
+                    data_slice = Some(&buf[start..end]);
+                    pos = end;
                 }
-                data_slice = Some(&buf[start..end]);
-                pos = end;
             }
-            b"jobs" => {
-                let Some(v) = read_plain_job_array(buf, &mut pos) else { return FastFrame::Fallback };
-                jobs_batch = Some(v);
+            b"jobs" => jobs_batch = Some(match read_plain_job_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }),
+            b"ids" => ids_batch = Some(match read_compact_id_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }),
+            b"tokens" => tokens_batch = Some(match read_opt_str_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }),
+            b"tags" => tags = Some(match read_str_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }),
+            b"id" => id = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"token" => token = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"owner" => owner = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"namespace" => namespace = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"topic" => topic = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"nodeId" => node_id = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }),
+            b"retainMs" => retain_ms = match read_safe_nonneg_i64(buf, &mut pos) { Some(n) => n, None => return FastFrame::Fallback },
+            b"maxSize" => {
+                let Some(n) = read_safe_nonneg_i64(buf, &mut pos).filter(|&v| v >= 1) else { return FastFrame::Fallback };
+                max_size = Some(n as usize);
             }
-            b"ids" => {
-                let Some(v) = read_compact_id_array(buf, &mut pos) else { return FastFrame::Fallback };
-                ids_batch = Some(v);
-            }
-            b"tokens" => {
-                let Some(v) = read_opt_str_array(buf, &mut pos) else { return FastFrame::Fallback };
-                tokens_batch = Some(v);
-            }
-            b"id" => {
-                let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                id = Some(s);
-            }
-            b"token" => {
-                let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                token = Some(s);
-            }
-            b"owner" => {
-                let Some(s) = read_str(buf, &mut pos) else { return FastFrame::Fallback };
-                owner = Some(s);
-            }
+            b"upToSeq" => up_to_seq = Some(match read_safe_nonneg_i64(buf, &mut pos) { Some(n) => n as u64, None => return FastFrame::Fallback }),
             b"lockTtl" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
-                if !v.is_finite() || v <= 0.0 || v > i64::MAX as f64 {
-                    return FastFrame::Fallback;
-                }
+                if !v.is_finite() || v <= 0.0 || v > i64::MAX as f64 { return FastFrame::Fallback; }
                 lock_ttl_ms = Some(v.trunc() as i64);
             }
             b"count" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
-                if !v.is_finite() || v.fract() != 0.0 || v < 1.0 || v > MAX_PULLB_COUNT as f64 {
-                    return FastFrame::Fallback;
-                }
+                if !v.is_finite() || v.fract() != 0.0 || v < 1.0 || v > MAX_PULLB_COUNT as f64 { return FastFrame::Fallback; }
                 count = Some(v as usize);
             }
-            b"priority" => {
-                let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
-                priority = v;
-            }
+            b"priority" => priority = match read_number_f64(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback },
             b"delay" => {
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 let Ok(d) = clamp_duration_ms(v) else { return FastFrame::Fallback };
@@ -189,9 +191,7 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
             }
             b"maxAttempts" | b"attempts" => {
                 let Some(a) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
-                if !a.is_finite() {
-                    return FastFrame::Fallback;
-                }
+                if !a.is_finite() { return FastFrame::Fallback; }
                 max_attempts = a.ceil().clamp(1.0, i32::MAX as f64) as u32;
             }
             b"timeout" => {
@@ -211,90 +211,19 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
             }
             b"weight" => {
                 let Some(w) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
-                if !w.is_finite() || w.fract() != 0.0 || w <= 0.0 || w > 9_007_199_254_740_991.0 {
-                    return FastFrame::Fallback;
-                }
+                if !w.is_finite() || w.fract() != 0.0 || w <= 0.0 || w > 9_007_199_254_740_991.0 { return FastFrame::Fallback; }
                 weight = w as u64;
             }
             _ => return FastFrame::Fallback,
         }
     }
 
-    if pos != buf.len() {
-        return FastFrame::Fallback;
-    }
-
-    let Some(cmd) = cmd else {
-        return FastFrame::Fallback;
-    };
-    match cmd {
-        "Ping" => FastFrame::Ping { req_id },
-        "GetState" => match id {
-            Some(i) => FastFrame::GetState { id: i, req_id },
-            None => FastFrame::Fallback,
-        },
-        "PUSH" => {
-            let (Some(q), Some(name)) = (queue, job_name) else {
-                return FastFrame::Fallback;
-            };
-            if validate_queue_name(q).is_err() || !validate_plain_fields(name, priority) {
-                return FastFrame::Fallback;
-            }
-            FastFrame::PlainPush {
-                queue: q,
-                req_id,
-                input: PlainJobInput {
-                    name: CompactStr::from_str_slice(name),
-                    data_msgpack: data_slice.map(CompactBytes::from_slice).unwrap_or_else(CompactBytes::nil),
-                    priority,
-                    delay,
-                    max_attempts,
-                    timeout,
-                    lifo,
-                    durable,
-                    weight,
-                },
-            }
-        }
-        "PUSHB" => {
-            let (Some(q), Some(inputs)) = (queue, jobs_batch) else {
-                return FastFrame::Fallback;
-            };
-            if validate_queue_name(q).is_err() {
-                return FastFrame::Fallback;
-            }
-            FastFrame::PlainPushBatch { queue: q, req_id, inputs }
-        }
-        "PULLB" => {
-            let (Some(q), Some(c)) = (queue, count) else {
-                return FastFrame::Fallback;
-            };
-            if timeout.unwrap_or(0) != 0 || validate_queue_name(q).is_err() {
-                return FastFrame::Fallback;
-            }
-            FastFrame::FastPullBatch {
-                queue: q,
-                count: c,
-                owner,
-                lock_ttl_ms,
-                req_id,
-            }
-        }
-        "ACK" => match id {
-            Some(i) if !i.is_empty() => FastFrame::PlainAck { id: i, token, req_id },
-            _ => FastFrame::Fallback,
-        },
-        "ACKB" => {
-            let Some(ids) = ids_batch else { return FastFrame::Fallback };
-            if tokens_batch.as_ref().is_some_and(|t| t.len() != ids.len()) {
-                return FastFrame::Fallback;
-            }
-            FastFrame::PlainAckBatch {
-                ids,
-                tokens: tokens_batch,
-                req_id,
-            }
-        }
-        _ => FastFrame::Fallback,
-    }
+    if pos != buf.len() { return FastFrame::Fallback; }
+    let Some(cmd) = cmd else { return FastFrame::Fallback };
+    build_fast_frame(ScannedFastFields {
+        cmd, req_id, queue, id, token, owner, lock_ttl_ms, count, job_name,
+        data_slice, data_str, jobs_batch, ids_batch, tokens_batch, tags,
+        namespace, topic, node_id, retain_ms, max_size, up_to_seq,
+        priority, delay, max_attempts, timeout, lifo, durable, weight,
+    })
 }

@@ -1,5 +1,6 @@
 //! Batch push (`PUSHB`) with single-lock fast path and general per-job admission fallback.
 
+use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use ahash::AHashSet;
 use std::time::Instant;
@@ -62,8 +63,7 @@ impl ShardedMemoryEngine {
             let qid = self.interner.intern_queue(queue);
             let any_durable = inputs.iter().any(|i| i.durable);
             let mut records = Vec::with_capacity(inputs.len());
-            let mut event_meta: Vec<(CompactJobId, String, Option<String>)> =
-                Vec::with_capacity(inputs.len());
+            let mut compact_events: Vec<CompactEvent> = Vec::with_capacity(inputs.len());
             let mut persisted_views = if self.persistence.is_persistent() {
                 Some(Vec::with_capacity(inputs.len()))
             } else {
@@ -77,8 +77,15 @@ impl ShardedMemoryEngine {
                 }
                 let id = generate_job_id_for_shard(sidx);
                 ids.push(id.clone());
-                event_meta.push((id.clone(), inp.name.clone(), inp.group_id.clone()));
-                let rec = JobRecord::from_input(id, qid, inp, now, &self.interner);
+                let rec = JobRecord::from_input(id.clone(), qid, inp, now, &self.interner);
+                compact_events.push(CompactEvent {
+                    event_type: EventType::Pushed,
+                    timestamp: now,
+                    seq: 0,
+                    job_id: id,
+                    name_id: Some(rec.name),
+                    group_sym: rec.group_sym_opt(),
+                });
                 if let Some(ref mut pv) = persisted_views {
                     pv.push(rec.to_job_view(&self.interner));
                 }
@@ -107,19 +114,7 @@ impl ShardedMemoryEngine {
                 }
             }
 
-            let batch_events: Vec<JobEvent> = event_meta
-                .into_iter()
-                .map(|(jid, jname, gid)| JobEvent {
-                    event_type: EventType::Pushed.as_str().to_string(),
-                    queue: queue.to_string(),
-                    job_id: jid.to_string_owned(),
-                    timestamp: now,
-                    name: Some(jname),
-                    group_id: gid,
-                    ..Default::default()
-                })
-                .collect();
-            self.emit_batch_rich_events(queue, batch_events);
+            self.emit_compact_batch(queue, compact_events);
 
             self.throughput.inc_push(pushed_count);
             if notify_count > 0 {

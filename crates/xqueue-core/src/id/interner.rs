@@ -110,6 +110,18 @@ impl SymbolInterner {
     }
 
     #[inline]
+    pub fn with_resolved_tags<R>(&self, tags: &[TagId], f: impl FnOnce(&[&str]) -> R) -> R {
+        let guard = self.inner.read();
+        let mut resolved: smallvec::SmallVec<[&str; 4]> = smallvec::SmallVec::new();
+        for t in tags {
+            if let Some(b) = guard.to_str.get(t.0 as usize) {
+                resolved.push(b.as_ref());
+            }
+        }
+        f(&resolved)
+    }
+
+    #[inline]
     pub fn intern_queue(&self, s: &str) -> QueueId {
         QueueId(self.intern(s))
     }
@@ -131,6 +143,65 @@ impl SymbolInterner {
     #[inline]
     pub fn intern_group(&self, s: &str) -> GroupSym {
         GroupSym(self.intern(s))
+    }
+
+    /// Single-lock batch interning for `(name, group_id, tags)` on `JobRecord::from_input`.
+    /// Acquires `self.inner.read()` once on the warm hit path instead of `2 + tags.len()` locks.
+    pub fn intern_job_symbols(
+        &self,
+        name: &str,
+        group_id: Option<&str>,
+        tags: &[String],
+    ) -> (NameId, u32, smallvec::SmallVec<[TagId; 4]>) {
+        let mut tag_ids: smallvec::SmallVec<[TagId; 4]> = smallvec::SmallVec::new();
+        {
+            let guard = self.inner.read();
+            let nid = if name == "default" {
+                Some(Self::DEFAULT_NAME_ID)
+            } else {
+                guard.to_id.get(name).copied().map(NameId)
+            };
+            let gsym = match group_id {
+                None => Some(u32::MAX),
+                Some(g) => guard.to_id.get(g).copied(),
+            };
+            if let (Some(n), Some(g)) = (nid, gsym) {
+                let mut all_tags = true;
+                for t in tags {
+                    if let Some(&tid) = guard.to_id.get(t.as_str()) {
+                        tag_ids.push(TagId(tid));
+                    } else {
+                        all_tags = false;
+                        break;
+                    }
+                }
+                if all_tags {
+                    return (n, g, tag_ids);
+                }
+            }
+        }
+        tag_ids.clear();
+        let mut guard = self.inner.write();
+        let mut get_or_ins = |s: &str| -> u32 {
+            if let Some(&id) = guard.to_id.get(s) {
+                return id;
+            }
+            let id = guard.to_str.len() as u32;
+            let boxed: Box<str> = s.into();
+            guard.to_id.insert(boxed.clone(), id);
+            guard.to_str.push(boxed);
+            id
+        };
+        let n = if name == "default" {
+            Self::DEFAULT_NAME_ID
+        } else {
+            NameId(get_or_ins(name))
+        };
+        let g = group_id.map(&mut get_or_ins).unwrap_or(u32::MAX);
+        for t in tags {
+            tag_ids.push(TagId(get_or_ins(t.as_str())));
+        }
+        (n, g, tag_ids)
     }
 
     #[inline]

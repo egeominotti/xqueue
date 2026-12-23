@@ -1,14 +1,17 @@
 use super::matcher::{
-    topic_matches_pattern, validate_relay_id, validate_relay_pattern, validate_relay_topic,
+    topic_matches_pattern, validate_relay_id, validate_relay_id_ref, validate_relay_pattern,
+    validate_relay_topic,
 };
+use super::store_delivery::push_node_inbox;
 use super::store_nodes::RelayStore;
 use super::types::{
     DEFAULT_RELAY_MAX_MESSAGE_SIZE, RelayDeliveryEvent, RelayInboxEntry, RelayPublishResult,
     RelayRetainedEntry, RelayRetainedPayload,
 };
 use crate::error::{RelayError, RelayErrorCode};
-use crate::id::generate_uuid_v7_string;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::id::generate_uuid_v7_string_at;
+use crate::slab::CompactStr;
+use smallvec::SmallVec;
 
 impl RelayStore {
     pub fn add_subscription(
@@ -97,7 +100,23 @@ impl RelayStore {
         max_size: usize,
         now: i64,
     ) -> Result<(RelayPublishResult, Vec<RelayDeliveryEvent>), RelayError> {
-        let ns = validate_relay_id(namespace, "namespace")?;
+        let (res, evs) =
+            self.publish_with_options(namespace, topic, data, retain_ms, max_size, now, true)?;
+        Ok((res, evs.into_vec()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_with_options(
+        &mut self,
+        namespace: &str,
+        topic: &str,
+        data: String,
+        retain_ms: i64,
+        max_size: usize,
+        now: i64,
+        emit_events: bool,
+    ) -> Result<(RelayPublishResult, SmallVec<[RelayDeliveryEvent; 2]>), RelayError> {
+        let ns = validate_relay_id_ref(namespace, "namespace")?;
         validate_relay_topic(topic)?;
         let cap = max_size.min(DEFAULT_RELAY_MAX_MESSAGE_SIZE);
         if data.len() > cap {
@@ -107,8 +126,14 @@ impl RelayStore {
             ));
         }
 
-        let mid = generate_uuid_v7_string();
-        let bucket = self.namespaces.entry(ns.clone()).or_default();
+        let mid = generate_uuid_v7_string_at(now);
+        if !self.namespaces.contains_key(ns) {
+            if retain_ms <= 0 {
+                return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, SmallVec::new()));
+            }
+            self.namespaces.entry(ns.to_string()).or_default();
+        }
+        let bucket = self.namespaces.get_mut(ns).unwrap();
 
         if retain_ms > 0 {
             bucket.retained.insert(
@@ -123,27 +148,12 @@ impl RelayStore {
             );
         }
 
-        // Fast O(1) single-subscriber exact-topic path (zero BTreeMap/BTreeSet allocation!)
-        if bucket.wildcard_index.is_empty() {
-            let Some(targets) = bucket.exact_index.get(topic) else {
-                return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, Vec::new()));
-            };
-            if targets.len() == 1 {
-                let (nid, ep) = targets.iter().next().unwrap();
-                let (nid_owned, ep_owned) = (nid.clone(), ep.clone());
-                if let Some(ev) = push_node_inbox(bucket, &ns, nid_owned, vec![ep_owned], &mid, topic, data, now) {
-                    return Ok((RelayPublishResult { mid, nodes: 1, endpoints: 1 }, vec![ev]));
-                }
-                return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, Vec::new()));
-            }
-        }
-
-        // Collect matched live nodes -> sorted endpoint_ids (O(1) exact lookup + wildcards).
-        let mut per_node: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        // Collect matched live (node_id, endpoint_id) pairs on the stack (zero BTreeMap/BTreeSet!).
+        let mut matches: SmallVec<[(CompactStr, CompactStr); 8]> = SmallVec::new();
         if let Some(targets) = bucket.exact_index.get(topic) {
             for (nid, ep) in targets {
                 if bucket.nodes.get(nid).is_some_and(|node| node.lease_until > now) {
-                    per_node.entry(nid.clone()).or_default().insert(ep.clone());
+                    matches.push((CompactStr::from_str_slice(nid), CompactStr::from_str_slice(ep)));
                 }
             }
         }
@@ -151,32 +161,62 @@ impl RelayStore {
             if topic_matches_pattern(topic, pattern) {
                 for (nid, ep) in targets {
                     if bucket.nodes.get(nid).is_some_and(|node| node.lease_until > now) {
-                        per_node.entry(nid.clone()).or_default().insert(ep.clone());
+                        matches.push((
+                            CompactStr::from_str_slice(nid),
+                            CompactStr::from_str_slice(ep),
+                        ));
                     }
                 }
             }
         }
 
-        let mut total_endpoints = 0usize;
-        let mut events = Vec::with_capacity(per_node.len());
-        for (nid, eps) in per_node {
-            let endpoint_ids: Vec<String> = eps.into_iter().collect();
-            total_endpoints += endpoint_ids.len();
-            if let Some(ev) =
-                push_node_inbox(bucket, &ns, nid, endpoint_ids, &mid, topic, data.clone(), now)
-            {
-                events.push(ev);
+        if matches.is_empty() {
+            return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, SmallVec::new()));
+        }
+        if matches.len() == 1 {
+            let (nid, ep) = matches.pop().unwrap();
+            let (delivered, ev_opt) = push_node_inbox(
+                bucket, ns, nid.as_str(), vec![ep.into_string()], &mid, topic, data, now, emit_events,
+            );
+            if delivered {
+                let mut evs = SmallVec::new();
+                if let Some(e) = ev_opt { evs.push(e); }
+                return Ok((RelayPublishResult { mid, nodes: 1, endpoints: 1 }, evs));
             }
+            return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, SmallVec::new()));
         }
 
-        Ok((
-            RelayPublishResult {
-                mid,
-                nodes: events.len(),
-                endpoints: total_endpoints,
-            },
-            events,
-        ))
+        matches.sort_unstable_by(|a, b| {
+            a.0.as_str()
+                .cmp(b.0.as_str())
+                .then_with(|| a.1.as_str().cmp(b.1.as_str()))
+        });
+        matches.dedup_by(|a, b| a.0.as_str() == b.0.as_str() && a.1.as_str() == b.1.as_str());
+
+        let mut total_nodes = 0usize;
+        let mut total_endpoints = 0usize;
+        let mut events: SmallVec<[RelayDeliveryEvent; 2]> = SmallVec::new();
+        let mut idx = 0usize;
+        while idx < matches.len() {
+            let mut end = idx + 1;
+            while end < matches.len() && matches[end].0.as_str() == matches[idx].0.as_str() {
+                end += 1;
+            }
+            let endpoint_ids: Vec<String> =
+                matches[idx..end].iter().map(|(_, ep)| ep.as_str().to_string()).collect();
+            let ep_len = endpoint_ids.len();
+            let (delivered, ev_opt) = push_node_inbox(
+                bucket, ns, matches[idx].0.as_str(), endpoint_ids, &mid, topic, data.clone(), now, emit_events,
+            );
+            if delivered {
+                total_nodes += 1;
+                total_endpoints += ep_len;
+                if let Some(ev) = ev_opt { events.push(ev); }
+            }
+            idx = end;
+        }
+
+        Ok((RelayPublishResult { mid, nodes: total_nodes, endpoints: total_endpoints }, events))
     }
 
     pub fn read_inbox(
@@ -192,7 +232,7 @@ impl RelayStore {
         let Some(node) = self.namespaces.get(&ns).and_then(|b| b.nodes.get(&nid)) else { return Ok(Vec::new()); };
         if node.inbox.is_empty() { return Ok(Vec::new()); }
         let cap = if limit == 0 { usize::MAX } else { limit };
-        Ok(node.inbox.iter().filter(|e| e.seq > after_seq).take(cap).cloned().collect())
+        Ok(node.inbox.iter().filter(|e| e.seq > after_seq).take(cap).map(|e| (**e).clone()).collect())
     }
 
     pub fn ack(
@@ -202,12 +242,12 @@ impl RelayStore {
         up_to_seq: u64,
         _now: i64,
     ) -> Result<usize, RelayError> {
-        let ns = validate_relay_id(namespace, "namespace")?;
-        let nid = validate_relay_id(node_id, "nodeId")?;
+        let ns = validate_relay_id_ref(namespace, "namespace")?;
+        let nid = validate_relay_id_ref(node_id, "nodeId")?;
         let Some(node) = self
             .namespaces
-            .get_mut(&ns)
-            .and_then(|b| b.nodes.get_mut(&nid))
+            .get_mut(ns)
+            .and_then(|b| b.nodes.get_mut(nid))
         else {
             return Ok(0);
         };
@@ -252,43 +292,4 @@ impl RelayStore {
     ) -> Result<bool, RelayError> {
         Ok(self.delete_retained_with_status(namespace, topic, now)?.0)
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_node_inbox(
-    bucket: &mut super::store_nodes::RelayNamespaceBucket,
-    ns: &str,
-    nid: String,
-    endpoint_ids: Vec<String>,
-    mid: &str,
-    topic: &str,
-    data: String,
-    now: i64,
-) -> Option<RelayDeliveryEvent> {
-    let node = bucket.nodes.get_mut(&nid)?;
-    if node.lease_until <= now {
-        return None;
-    }
-    let seq = node.next_seq;
-    node.next_seq += 1;
-    let entry = RelayInboxEntry {
-        seq,
-        mid: mid.to_string(),
-        topic: topic.to_string(),
-        data,
-        ts: now,
-        endpoint_ids,
-    };
-    node.inbox.push_back(entry.clone());
-    while node.inbox.len() > node.inbox_max_length {
-        node.inbox.pop_front();
-        node.dropped += 1;
-    }
-    Some(RelayDeliveryEvent {
-        namespace: ns.to_string(),
-        node_id: nid,
-        entry,
-        backlog: node.inbox.len(),
-        dropped: node.dropped,
-    })
 }

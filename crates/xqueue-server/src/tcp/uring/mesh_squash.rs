@@ -206,6 +206,7 @@ fn execute_single_remote(
                 count,
                 owner,
                 lock_ttl_ms,
+                tags,
                 client_id,
                 req_id,
             } = *req;
@@ -217,10 +218,11 @@ fn execute_single_remote(
                 timeout_ms: 0,
                 owner: owner.map(CompactStr::into_string),
                 lock_ttl_ms,
+                tags: tags.into_iter().map(CompactStr::into_string).collect(),
                 client_id: Some(client_id.into_string()),
                 ..PullOptions::default()
             };
-            let mut frame = Vec::with_capacity(64 + count.min(64) * 224);
+            let mut frame = Vec::with_capacity(64 + count.min(64) * 640);
             match shared.backend.try_pull_batch_encoded_sync(
                 queue.as_str(),
                 count,

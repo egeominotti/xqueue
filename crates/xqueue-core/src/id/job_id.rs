@@ -61,29 +61,14 @@ fn next_uuid_rand64() -> u64 {
 }
 
 /// Generate a strictly monotonic UUIDv7 as a 128-bit integer (zero heap allocation).
+#[inline]
 pub fn generate_uuid_v7_u128() -> u128 {
-    let now = (now_ms().max(0) as u64) & 0x0000_ffff_ffff_ffff;
-    // Pack 48-bit timestamp + 12-bit monotonic sub-ms counter into AtomicU64.
-    let (ts, seq) = loop {
-        let prev = LAST_UUID_TS_SEQ.load(AtomicOrdering::Relaxed);
-        let prev_ts = prev >> 12;
-        let prev_seq = prev & 0x0fff;
-        let (next_ts, next_seq) = if now > prev_ts {
-            (now, 0u64)
-        } else if prev_seq < 0x0fff {
-            (prev_ts, prev_seq + 1)
-        } else {
-            (prev_ts + 1, 0u64)
-        };
-        let next = (next_ts << 12) | next_seq;
-        if LAST_UUID_TS_SEQ
-            .compare_exchange_weak(prev, next, AtomicOrdering::Relaxed, AtomicOrdering::Relaxed)
-            .is_ok()
-        {
-            break (next_ts, next_seq);
-        }
-    };
+    generate_uuid_v7_u128_at(now_ms())
+}
 
+#[inline]
+fn generate_uuid_v7_u128_at(now_ms_val: i64) -> u128 {
+    let (ts, seq) = generate_uuid_v7_batch_u128(1, now_ms_val);
     let rand_tail: u64 = next_uuid_rand64();
     let ver_seq: u16 = 0x7000 | (seq as u16 & 0x0fff);
     let variant_rand: u64 = (0b10u64 << 62) | (rand_tail & 0x3fff_ffff_ffff_ffff);
@@ -143,6 +128,15 @@ pub fn generate_job_id_for_shard(shard: usize) -> CompactJobId {
 #[inline]
 pub fn generate_uuid_v7_string() -> String {
     let bytes = generate_uuid_v7_u128().to_be_bytes();
+    let mut buf = [0u8; 36];
+    encode_canonical_lower_uuid(&bytes, &mut buf).to_owned()
+}
+
+/// Generate a monotonic UUIDv7 string reusing a caller-supplied millisecond timestamp
+/// (avoids a redundant `clock_gettime` syscall on hot paths like `RelayStore::publish`).
+#[inline]
+pub fn generate_uuid_v7_string_at(now_ms_val: i64) -> String {
+    let bytes = generate_uuid_v7_u128_at(now_ms_val).to_be_bytes();
     let mut buf = [0u8; 36];
     encode_canonical_lower_uuid(&bytes, &mut buf).to_owned()
 }

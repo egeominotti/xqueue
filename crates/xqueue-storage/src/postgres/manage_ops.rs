@@ -81,26 +81,15 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let updated = client
             .execute(
-                "UPDATE xqueue_jobs SET result = $1
-                 WHERE namespace = $2 AND id = $3 AND state = 'active'
-                   AND (lease_token IS NULL OR lease_token = $4)",
-                &[
-                    &result_msgpack.as_ref(),
-                    &self.config.namespace,
-                    &id.to_string_owned(),
-                    &token,
-                ],
+                "UPDATE xqueue_jobs SET result = $1 WHERE namespace = $2 AND id = $3 AND state = 'active' AND (lease_token IS NULL OR lease_token = $4)",
+                &[&result_msgpack.as_ref(), &self.config.namespace, &id.to_string_owned(), &token],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(updated > 0)
     }
 
-    pub(crate) async fn update_job_data_impl(
-        &self,
-        id: &CompactJobId,
-        data_msgpack: Box<[u8]>,
-    ) -> XResult<()> {
+    pub(crate) async fn update_job_data_impl(&self, id: &CompactJobId, data_msgpack: Box<[u8]>) -> XResult<()> {
         let Some(mut job) = self.get_job_impl(id).await? else {
             return Err(XQueueError::not_found("Job not found"));
         };
@@ -117,43 +106,27 @@ impl PostgresEngine {
         Ok(())
     }
 
-    pub(crate) async fn update_parent_impl(
-        &self,
-        child_id: &CompactJobId,
-        parent_id: &CompactJobId,
-    ) -> XResult<()> {
+    pub(crate) async fn update_parent_impl(&self, child_id: &CompactJobId, parent_id: &CompactJobId) -> XResult<()> {
         let client = self.get_conn().await?;
         client
             .execute(
                 "UPDATE xqueue_jobs SET parent_id = $1 WHERE namespace = $2 AND id = $3",
-                &[
-                    &parent_id.to_string_owned(),
-                    &self.config.namespace,
-                    &child_id.to_string_owned(),
-                ],
+                &[&parent_id.to_string_owned(), &self.config.namespace, &child_id.to_string_owned()],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(())
     }
 
-    pub(crate) async fn change_priority_impl(
-        &self,
-        id: &CompactJobId,
-        priority: f64,
-        lifo: Option<bool>,
-    ) -> XResult<()> {
+    pub(crate) async fn change_priority_impl(&self, id: &CompactJobId, priority: f64, lifo: Option<bool>) -> XResult<()> {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE xqueue_jobs SET priority = $1, lifo = COALESCE($2, lifo)
+                "UPDATE xqueue_jobs SET priority = $1, lifo = COALESCE($2, lifo),
+                 state = CASE WHEN state IN ('waiting', 'prioritized') AND group_id IS NULL THEN
+                     CASE WHEN $1::double precision > 0.0 THEN 'prioritized' ELSE 'waiting' END ELSE state END
                  WHERE namespace = $3 AND id = $4",
-                &[
-                    &priority,
-                    &lifo,
-                    &self.config.namespace,
-                    &id.to_string_owned(),
-                ],
+                &[&priority, &lifo, &self.config.namespace, &id.to_string_owned()],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
@@ -165,7 +138,9 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE xqueue_jobs SET state = 'waiting', run_at = $1
+                "UPDATE xqueue_jobs
+                 SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                     run_at = $1
                  WHERE namespace = $2 AND id = $3 AND state = 'delayed'",
                 &[&now, &self.config.namespace, &id.to_string_owned()],
             )
@@ -191,7 +166,9 @@ impl PostgresEngine {
                     SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'delayed'
                     ORDER BY run_at ASC LIMIT $3 FOR UPDATE SKIP LOCKED
                  )
-                 UPDATE xqueue_jobs j SET state = 'waiting', run_at = $4
+                 UPDATE xqueue_jobs j
+                 SET state = CASE WHEN j.priority > 0 AND j.group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                     run_at = $4
                  FROM target t WHERE j.namespace = $1 AND j.id = t.id",
                 &[&self.config.namespace, &queue, &lim, &now],
             )
@@ -253,7 +230,9 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE xqueue_jobs SET state = 'waiting', run_at = $1,
+                "UPDATE xqueue_jobs
+                 SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                     run_at = $1,
                  attempts = CASE WHEN $2 THEN 0 ELSE attempts END,
                  started_at = NULL, lease_owner = NULL, lease_token = NULL, lease_until = NULL
                  WHERE namespace = $3 AND id = $4

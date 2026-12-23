@@ -250,3 +250,24 @@ pub(super) fn read_opt_str_array<'a>(buf: &'a [u8], pos: &mut usize) -> Option<V
     }
     Some(out)
 }
+
+pub(super) fn read_str_array<'a>(buf: &'a [u8], pos: &mut usize) -> Option<Vec<&'a str>> {
+    let len = read_array_len(buf, pos)?;
+    if len > 64 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        out.push(read_str(buf, pos)?);
+    }
+    Some(out)
+}
+
+#[inline]
+pub(super) fn read_safe_nonneg_i64(buf: &[u8], pos: &mut usize) -> Option<i64> {
+    let v = read_number_f64(buf, pos)?;
+    if !v.is_finite() || v.fract() != 0.0 || v < 0.0 || v > 9_007_199_254_740_991.0 {
+        return None;
+    }
+    Some(v as i64)
+}

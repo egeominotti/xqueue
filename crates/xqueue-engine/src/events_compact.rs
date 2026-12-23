@@ -100,6 +100,22 @@ impl QueueEventRing {
         self.events.push_back(ev);
     }
 
+    pub(crate) fn push_compact_batch(&mut self, events: Vec<CompactEvent>) {
+        let n = events.len();
+        self.total_events += n as u64;
+        if n >= self.max_len {
+            self.events.clear();
+            let skip = n - self.max_len;
+            self.events.extend(events.into_iter().skip(skip).map(RingEvent::Compact));
+            return;
+        }
+        let excess = (self.events.len() + n).saturating_sub(self.max_len);
+        if excess > 0 {
+            self.events.drain(..excess);
+        }
+        self.events.extend(events.into_iter().map(RingEvent::Compact));
+    }
+
     pub(crate) fn trim(&mut self, max_len: usize) -> usize {
         let mut removed = 0;
         while self.events.len() > max_len {

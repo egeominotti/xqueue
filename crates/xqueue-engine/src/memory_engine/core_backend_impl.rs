@@ -47,6 +47,12 @@ impl CoreBackend for ShardedMemoryEngine {
         }
         Some(self.push_batch_sync(queue, inputs))
     }
+    fn try_push_flow_sync(&self, jobs: Vec<AtomicFlowJobInput>) -> Option<XResult<Vec<Job>>> {
+        (!self.persistence.is_persistent()).then(|| self.push_flow_sync(jobs))
+    }
+    fn try_push_flow_encoded_sync(&self, jobs: Vec<AtomicFlowJobInput>, req_id: Option<&str>, out: &mut Vec<u8>) -> Option<XResult<()>> {
+        self.try_push_flow_encoded_sync_impl(jobs, req_id, out)
+    }
     fn try_ack_sync(
         &self,
         id: &CompactJobId,

@@ -40,22 +40,36 @@ impl<K: Eq + Hash + Clone> BoundedFifoSet<K> {
         evicted
     }
 
+    #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        let room = self.max_size.saturating_sub(self.set.len());
+        let want = additional.min(room);
+        if want > 0 {
+            self.set.reserve(want);
+            self.order.reserve(want);
+        }
+    }
+
     pub fn insert_into(&mut self, k: K, evicted: &mut Vec<K>) {
+        if self.set.len() < self.max_size {
+            if self.set.insert(k.clone()) {
+                self.order.push_back(k);
+            }
+            return;
+        }
         if self.set.contains(&k) {
             return;
         }
-        if self.set.len() >= self.max_size {
-            let drop_n = (self.max_size / 10).max(1);
-            let mut dropped = 0;
-            while dropped < drop_n {
-                if let Some(old) = self.order.pop_front() {
-                    if self.set.remove(&old) {
-                        evicted.push(old);
-                        dropped += 1;
-                    }
-                } else {
-                    break;
+        let drop_n = (self.max_size / 10).max(1);
+        let mut dropped = 0;
+        while dropped < drop_n {
+            if let Some(old) = self.order.pop_front() {
+                if self.set.remove(&old) {
+                    evicted.push(old);
+                    dropped += 1;
                 }
+            } else {
+                break;
             }
         }
         self.set.insert(k.clone());

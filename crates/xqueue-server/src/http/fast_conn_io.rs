@@ -94,6 +94,12 @@ fn verify_auth_header(raw: Option<&str>, state: &HttpState) -> bool {
     !trimmed.is_empty() && state.auth.verify(trimmed)
 }
 
+/// SAFETY: Caller has verified `b.is_ascii()` so every byte is valid UTF-8.
+#[inline]
+unsafe fn ascii_str(b: &[u8]) -> &str {
+    unsafe { std::str::from_utf8_unchecked(b) }
+}
+
 #[inline]
 pub(super) fn parse_fast_headers<'a>(
     hdr_bytes: &'a [u8],
@@ -106,7 +112,7 @@ pub(super) fn parse_fast_headers<'a>(
     if first_nl == 0 || hdr_bytes[first_nl - 1] != b'\r' {
         return None;
     }
-    let req_line = std::str::from_utf8(&hdr_bytes[..first_nl - 1]).ok()?;
+    let req_line = unsafe { ascii_str(&hdr_bytes[..first_nl - 1]) };
     let rest = req_line.strip_prefix("POST /queues/")?;
     let path_end = rest.strip_suffix(" HTTP/1.1")?;
     let queue = path_end.strip_suffix("/jobs")?;
@@ -136,8 +142,8 @@ pub(super) fn parse_fast_headers<'a>(
         };
         rem = next_rem;
         let colon = raw_line.iter().position(|&b| b == b':')?;
-        let name = std::str::from_utf8(&raw_line[..colon]).ok()?.trim();
-        let val = std::str::from_utf8(&raw_line[colon + 1..]).ok()?.trim();
+        let name = unsafe { ascii_str(&raw_line[..colon]) }.trim();
+        let val = unsafe { ascii_str(&raw_line[colon + 1..]) }.trim();
         if name.eq_ignore_ascii_case("content-length") {
             if content_length.is_some() {
                 return None;

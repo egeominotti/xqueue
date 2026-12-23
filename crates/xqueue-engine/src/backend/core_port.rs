@@ -77,6 +77,17 @@ pub trait CoreBackend: Send + Sync {
     ) -> Option<XResult<Vec<CompactJobId>>> {
         None
     }
+    fn try_push_flow_sync(&self, _jobs: Vec<AtomicFlowJobInput>) -> Option<XResult<Vec<Job>>> {
+        None
+    }
+    fn try_push_flow_encoded_sync(
+        &self,
+        _jobs: Vec<AtomicFlowJobInput>,
+        _req_id: Option<&str>,
+        _out: &mut Vec<u8>,
+    ) -> Option<XResult<()>> {
+        None
+    }
     fn try_ack_sync(
         &self,
         _id: &CompactJobId,

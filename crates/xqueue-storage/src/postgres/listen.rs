@@ -109,9 +109,9 @@ impl PostgresEngine {
                             for entry in entries {
                                 if entry.seq == seq {
                                     eng_r.relay.broadcast_delivery(RelayDeliveryEvent {
-                                        namespace: rns.clone(),
-                                        node_id: nid.clone(),
-                                        entry,
+                                        namespace: xqueue_core::CompactStr::from_str_slice(&rns),
+                                        node_id: xqueue_core::CompactStr::from_str_slice(&nid),
+                                        entry: Arc::new(entry),
                                         backlog: 1,
                                         dropped: 0,
                                     });

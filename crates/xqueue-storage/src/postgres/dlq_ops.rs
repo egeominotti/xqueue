@@ -99,7 +99,9 @@ impl PostgresEngine {
         let n = if let Some(jid) = job_id {
             client
                 .execute(
-                    "UPDATE xqueue_jobs SET state = 'waiting', attempts = 0, run_at = $1, error = NULL, dlq_entry = NULL
+                    "UPDATE xqueue_jobs
+                     SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                         attempts = 0, run_at = $1, error = NULL, dlq_entry = NULL
                      WHERE namespace = $2 AND queue = $3 AND id = $4 AND state = 'failed'",
                     &[&now, &self.config.namespace, &queue, &jid.to_string_owned()],
                 )
@@ -113,7 +115,9 @@ impl PostgresEngine {
                         SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'failed'
                         ORDER BY created_at ASC LIMIT $3
                      )
-                     UPDATE xqueue_jobs j SET state = 'waiting', attempts = 0, run_at = $4, error = NULL, dlq_entry = NULL
+                     UPDATE xqueue_jobs j
+                     SET state = CASE WHEN j.priority > 0 AND j.group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                         attempts = 0, run_at = $4, error = NULL, dlq_entry = NULL
                      FROM target t WHERE j.namespace = $1 AND j.id = t.id",
                     &[&self.config.namespace, &queue, &lim, &now],
                 )
@@ -166,7 +170,9 @@ impl PostgresEngine {
         let n = if let Some(jid) = id {
             client
                 .execute(
-                    "UPDATE xqueue_jobs SET state = 'waiting', attempts = 0, run_at = $1, completed_at = NULL
+                    "UPDATE xqueue_jobs
+                     SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                         attempts = 0, run_at = $1, completed_at = NULL
                      WHERE namespace = $2 AND queue = $3 AND id = $4 AND state = 'completed'",
                     &[&now, &self.config.namespace, &queue, &jid.to_string_owned()],
                 )
@@ -180,7 +186,9 @@ impl PostgresEngine {
                         SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'completed'
                         LIMIT $3
                      )
-                     UPDATE xqueue_jobs j SET state = 'waiting', attempts = 0, run_at = $4, completed_at = NULL
+                     UPDATE xqueue_jobs j
+                     SET state = CASE WHEN j.priority > 0 AND j.group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                         attempts = 0, run_at = $4, completed_at = NULL
                      FROM target t WHERE j.namespace = $1 AND j.id = t.id",
                     &[&self.config.namespace, &queue, &lim, &now],
                 )

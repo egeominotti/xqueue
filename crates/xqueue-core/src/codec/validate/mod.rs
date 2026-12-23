@@ -4,6 +4,7 @@
 //! banned extension types (0x62/0x69/0x70/0x72), invalid UTF-8, and trailing garbage.
 
 mod fast_frame;
+mod fast_frame_build;
 mod fast_push;
 mod fast_readers;
 mod scanner;

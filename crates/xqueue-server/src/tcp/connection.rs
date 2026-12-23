@@ -50,11 +50,8 @@ pub(super) async fn handle_connection<S>(
     let (tx, mut rx) = mpsc::unbounded_channel::<BytesMut>();
     let queued_bytes = Arc::new(AtomicUsize::new(0));
     let overflowed = Arc::new(AtomicBool::new(false));
-    let frame_writer = BoundedFrameWriter {
-        tx,
-        queued_bytes: Arc::clone(&queued_bytes),
-        overflowed: Arc::clone(&overflowed),
-    };
+    let frame_writer =
+        BoundedFrameWriter::mpsc(tx, Arc::clone(&queued_bytes), Arc::clone(&overflowed));
 
     // Dedicated writer task coalescing queued frames with `write_all` + `flush`
     let qb_w = Arc::clone(&queued_bytes);

@@ -218,6 +218,9 @@ fn try_claim_ungrouped_slot(
 }
 
 fn dec_slot_tags(q: &mut QueueData, key: SlotKey) {
+    if q.tag_ready_counts.is_empty() {
+        return;
+    }
     if let Some(rec) = q.slab.get(key) {
         let tags: smallvec::SmallVec<[TagId; 4]> = rec.tags_slice().iter().copied().collect();
         for t in tags {

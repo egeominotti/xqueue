@@ -2,8 +2,10 @@
 
 use super::buf_ring::PBUF_BGID;
 use super::worker::{OP_ACCEPT, OP_EVENTFD, OP_RECV, OP_SEND, OP_TIMEOUT, WorkerState, pack_ud};
+use crate::tcp_dispatch::json_error;
 use io_uring::{IoUring, opcode, squeue, types};
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 impl WorkerState {
     pub(super) fn submit_sqe(ring: &mut IoUring, entry: squeue::Entry) {
@@ -70,13 +72,12 @@ impl WorkerState {
                 .build()
                 .user_data(pack_ud(OP_RECV, conn.generation, slot))
         } else {
-            opcode::Recv::new(
-                types::Fd(conn.fd),
-                conn.recv_raw.as_mut_ptr(),
-                conn.recv_raw.len() as u32,
-            )
-            .build()
-            .user_data(pack_ud(OP_RECV, conn.generation, slot))
+            let raw = conn
+                .recv_raw
+                .get_or_insert_with(|| Box::new([0u8; 16 * 1024]));
+            opcode::Recv::new(types::Fd(conn.fd), raw.as_mut_ptr(), raw.len() as u32)
+                .build()
+                .user_data(pack_ud(OP_RECV, conn.generation, slot))
         };
         Self::submit_sqe(ring, sqe);
         conn.recv_inflight = true;
@@ -113,11 +114,12 @@ impl WorkerState {
         if conn.send_inflight.is_some() || conn.write_pending.is_empty() {
             return;
         }
-        let buf = conn.write_pending.split();
-        let ptr = buf.as_ptr();
-        let len = buf.len() as u32;
-        conn.send_inflight = Some((buf, 0));
-        let sqe = opcode::Send::new(types::Fd(conn.fd), ptr, len)
+        std::mem::swap(&mut conn.write_pending, &mut conn.send_buf);
+        conn.write_pending.clear();
+        let len = conn.send_buf.len();
+        let ptr = conn.send_buf.as_ptr();
+        conn.send_inflight = Some((0, len));
+        let sqe = opcode::Send::new(types::Fd(conn.fd), ptr, len as u32)
             .flags(libc::MSG_NOSIGNAL)
             .build()
             .user_data(pack_ud(OP_SEND, conn.generation, slot));
@@ -153,5 +155,21 @@ impl WorkerState {
             self.shared.active_conns.fetch_sub(1, Ordering::AcqRel);
             self.shared.counters.tcp.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+
+    pub(super) fn check_auth_timeouts(&mut self, ring: &mut IoUring) {
+        self.timeout_inflight = false;
+        let now = Instant::now();
+        for slot in 0..self.conns.len() {
+            if let Some(conn) = self.conns[slot].as_mut()
+                && !conn.authenticated && !conn.closing && now >= conn.auth_deadline
+            {
+                conn.queue_payload(&json_error("Authentication timeout", None).into_msgpack());
+                conn.closing = true;
+                self.arm_send(slot, ring);
+                self.initiate_close(slot, false);
+            }
+        }
+        self.arm_auth_timeout(ring);
     }
 }

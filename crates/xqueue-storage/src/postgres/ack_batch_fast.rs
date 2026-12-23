@@ -143,6 +143,8 @@ impl PostgresEngine {
         let mut stream_notifies = Vec::with_capacity(n);
         let mut retention_checks: Vec<(String, KeepJobsPolicy)> = Vec::new();
         let mut batch_now = now_ms();
+        let ns_json =
+            serde_json::to_string(&self.config.namespace).unwrap_or_else(|_| "\"\"".into());
 
         for (idx, id_s) in id_strs.iter().enumerate() {
             let Some((queue, payload, state, db_tok, now)) = row_map.remove(id_s) else {
@@ -196,8 +198,7 @@ impl PostgresEngine {
                 }
             }
             stream_notifies.push(format!(
-                "{{\"namespace\":{},\"jobId\":{},\"closed\":true,\"state\":\"completed\"}}",
-                serde_json::to_string(&self.config.namespace).unwrap_or_else(|_| "\"\"".into()),
+                "{{\"namespace\":{ns_json},\"jobId\":{},\"closed\":true,\"state\":\"completed\"}}",
                 serde_json::to_string(id_s).unwrap_or_else(|_| "\"\"".into()),
             ));
         }

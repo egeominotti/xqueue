@@ -33,6 +33,7 @@ impl QueueConcurrencyLimiter {
     pub fn clear_limit(&mut self) {
         self.limit = None;
         self.expires_at = None;
+        self.holders.clear();
     }
 
     pub fn expire_if_needed(&mut self, now: i64) -> bool {
@@ -50,7 +51,11 @@ impl QueueConcurrencyLimiter {
         self.holders.len()
     }
 
+    #[inline]
     pub fn can_acquire(&mut self, now: i64) -> bool {
+        if self.limit.is_none() {
+            return true;
+        }
         self.expire_if_needed(now);
         match self.limit {
             Some(cap) => self.holders.len() < cap,
@@ -58,7 +63,11 @@ impl QueueConcurrencyLimiter {
         }
     }
 
+    #[inline]
     pub fn acquire(&mut self, job_id: CompactJobId, now: i64) -> bool {
+        if self.limit.is_none() {
+            return true;
+        }
         if !self.can_acquire(now) {
             return false;
         }
@@ -66,8 +75,11 @@ impl QueueConcurrencyLimiter {
         true
     }
 
+    #[inline]
     pub fn release(&mut self, job_id: &CompactJobId) {
-        self.holders.remove(job_id);
+        if !self.holders.is_empty() {
+            self.holders.remove(job_id);
+        }
     }
 
     pub fn is_maxed(&mut self, now: i64) -> bool {

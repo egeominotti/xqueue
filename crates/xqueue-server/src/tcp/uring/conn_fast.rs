@@ -1,19 +1,20 @@
 //! Zero-AST fast-frame handler and compact 64-byte `PlainJobInput` micro-batch flusher
-//! for Linux `io_uring` connections (`PUSH`, `PUSHB`, `PULLB`, `ACK`, `ACKB`, `Ping`, `GetState`).
+//! for Linux `io_uring` connections (`PUSH`, `PUSHB`, `PULLB` (incl. `tags`), `ACK`, `ACKB`,
+//! `RelayPublish`, `RelayAck`, `Ping`, `GetState`).
 
 use super::UringShared;
+use super::bridge::WorkerBridge;
+use super::bridge_durable::DurablePushReq;
 use super::conn::{MAX_IN_FLIGHT_PER_CONN, UringConn};
 use super::conn_flush::PendingPlainPush;
 use super::mesh::{CoreMesh, CoreMsg, PullBatchMsg};
 use crate::tcp_dispatch::{error_reply, json_data, json_error};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use xqueue_core::codec::{FastFrame, try_scan_fast_frame};
 use xqueue_core::{CompactJobId, CompactStr, PullOptions, TransitionOutcome};
 
 impl UringConn {
-    /// Handle hot authenticated commands directly from the validated raw frame slice
-    /// without allocating `rmpv::Value` ASTs or 928-byte `JobInput`s.
-    /// Routes non-local queues to their exclusive owner core via the lock-free SPSC mesh.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn try_handle_fast_frame(
         &mut self,
@@ -23,15 +24,28 @@ impl UringConn {
         pending_plain: &mut Vec<PendingPlainPush>,
         mesh: &Arc<CoreMesh>,
         shared: &Arc<UringShared>,
+        bridge: &WorkerBridge,
         now: i64,
     ) -> bool {
         match try_scan_fast_frame(payload) {
             FastFrame::PlainPush { queue, req_id, input } => {
-                if input.durable
-                    && shared.active_conns.load(std::sync::atomic::Ordering::Relaxed) > 2
-                {
+                if input.durable && shared.active_conns.load(Ordering::Relaxed) > 2 {
                     self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
-                    return false;
+                    if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
+                        self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
+                        return true;
+                    }
+                    self.in_flight += 1;
+                    shared.durable_writer.enqueue(DurablePushReq {
+                        slot,
+                        generation: self.generation,
+                        queue: CompactStr::from_str_slice(queue),
+                        input,
+                        req_id: req_id.map(CompactStr::from_str_slice),
+                        bridge: bridge.clone(),
+                        _permit: Arc::clone(&self.in_flight_sem).try_acquire_owned().ok(),
+                    });
+                    return true;
                 }
                 let max_batch = MAX_IN_FLIGHT_PER_CONN.saturating_sub(self.in_flight).max(1);
                 let same_q = pending_plain.first().is_none_or(|p| p.queue.as_str() == queue)
@@ -53,9 +67,9 @@ impl UringConn {
                     return true;
                 }
                 let target = mesh.owner_for_queue(queue);
-                let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
+                let active = shared.active_conns.load(Ordering::Relaxed);
                 let contended = shared.backend.is_queue_shard_contended(queue);
-                let inputs = if mesh.should_route_remote(worker_id, target, active, contended)
+                let inputs = if mesh.should_route_remote(worker_id, target, active, queue, contended)
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                 {
                     match mesh.try_send(
@@ -82,35 +96,25 @@ impl UringConn {
                 };
                 if let Some(res) = shared.backend.try_push_plain_batch_sync(queue, inputs) {
                     match res {
-                        Ok(ids) => {
-                            self.queue_ok_ids_direct(&ids, req_id);
-                        }
-                        Err(e) => {
-                            self.queue_payload(&error_reply(e, req_id).into_msgpack());
-                        }
+                        Ok(ids) => { self.queue_ok_ids_direct(&ids, req_id); }
+                        Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                     }
                     return true;
                 }
                 false
             }
-            FastFrame::FastPullBatch {
-                queue,
-                count,
-                owner,
-                lock_ttl_ms,
-                req_id,
-            } => {
+            FastFrame::FastPullBatch { queue, count, owner, lock_ttl_ms, tags, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
                 let target = mesh.owner_for_queue(queue);
-                let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
+                let active = shared.active_conns.load(Ordering::Relaxed);
                 let contended = shared.backend.is_queue_shard_contended(queue);
-                if mesh.should_route_remote(worker_id, target, active, contended)
+                if mesh.should_route_remote(worker_id, target, active, queue, contended)
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
-                    && !shared.draining.load(std::sync::atomic::Ordering::Acquire)
+                    && !shared.draining.load(Ordering::Acquire)
                 {
                     let msg = CoreMsg::PullBatch(Box::new(PullBatchMsg {
                         from: worker_id,
@@ -121,6 +125,7 @@ impl UringConn {
                         count,
                         owner: owner.map(CompactStr::from_str_slice),
                         lock_ttl_ms,
+                        tags: tags.iter().map(|t| CompactStr::from_str_slice(t)).collect(),
                         client_id: CompactStr::from_str_slice(&self.client_id),
                         req_id: req_id.map(CompactStr::from_str_slice),
                     }));
@@ -134,28 +139,18 @@ impl UringConn {
                     timeout_ms: 0,
                     owner: owner.map(ToString::to_string),
                     lock_ttl_ms,
+                    tags: tags.into_iter().map(ToString::to_string).collect(),
                     client_id: Some(self.client_id.clone()),
                     ..PullOptions::default()
                 };
                 let mut frame = std::mem::take(&mut self.pull_scratch);
                 frame.clear();
                 let res = shared.backend.try_pull_batch_encoded_sync(
-                    queue,
-                    count,
-                    opts,
-                    has_owner,
-                    req_id,
-                    &mut frame,
+                    queue, count, opts, has_owner, req_id, &mut frame,
                 );
                 let handled = match res {
-                    Some(Ok(())) => {
-                        self.queue_frame(&frame);
-                        true
-                    }
-                    Some(Err(e)) => {
-                        self.queue_payload(&error_reply(e, req_id).into_msgpack());
-                        true
-                    }
+                    Some(Ok(())) => { self.queue_frame(&frame); true }
+                    Some(Err(e)) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); true }
                     None => false,
                 };
                 self.pull_scratch = frame;
@@ -164,30 +159,17 @@ impl UringConn {
             FastFrame::PlainAck { id, token, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if let Some(res) = shared.backend.try_ack_sync(
-                    &CompactJobId::from_str_smart(id),
-                    None,
-                    token,
-                    None,
+                    &CompactJobId::from_str_smart(id), None, token, None,
                 ) {
                     match res {
-                        Ok(TransitionOutcome::Applied) => {
-                            self.queue_ok_direct(req_id);
-                        }
+                        Ok(TransitionOutcome::Applied) => { self.queue_ok_direct(req_id); }
                         Ok(TransitionOutcome::AlreadyFinalized) => {
-                            self.queue_payload(
-                                &json_data(
-                                    serde_json::json!({
-                                        "applied": false,
-                                        "reason": "already-finalized"
-                                    }),
-                                    req_id,
-                                )
-                                .into_msgpack(),
-                            );
+                            self.queue_payload(&json_data(
+                                serde_json::json!({ "applied": false, "reason": "already-finalized" }),
+                                req_id,
+                            ).into_msgpack());
                         }
-                        Err(e) => {
-                            self.queue_payload(&error_reply(e, req_id).into_msgpack());
-                        }
+                        Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                     }
                     return true;
                 }
@@ -195,40 +177,29 @@ impl UringConn {
             }
             FastFrame::PlainAckBatch { ids, tokens, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
-                let active = shared.active_conns.load(std::sync::atomic::Ordering::Relaxed);
-                let uniform_target = (active > 2)
-                    .then(|| {
-                        ids.first().and_then(|first| {
-                            let t = mesh.owner_for_id(first);
-                            (t != worker_id && ids.iter().all(|id| mesh.owner_for_id(id) == t))
-                                .then_some(t)
-                        })
-                    })
-                    .flatten();
+                let active = shared.active_conns.load(Ordering::Relaxed);
+                let uniform_target = ids.first().and_then(|first| {
+                    let t = mesh.owner_for_id(first);
+                    let contended = shared.backend.is_proc_shard_contended(first);
+                    (mesh.should_route_remote_id(worker_id, t, active, first, contended)
+                        && ids.iter().all(|id| mesh.owner_for_id(id) == t))
+                    .then_some(t)
+                });
                 let ids = if let Some(target) = uniform_target
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                 {
                     let owned_toks = tokens.as_ref().map(|v| {
-                        v.iter()
-                            .map(|o| o.map(CompactStr::from_str_slice))
-                            .collect()
+                        v.iter().map(|o| o.map(CompactStr::from_str_slice)).collect()
                     });
                     match mesh.try_send(
                         worker_id,
                         target,
                         CoreMsg::AckBatch {
-                            from: worker_id,
-                            slot,
-                            generation: self.generation,
-                            ids,
-                            tokens: owned_toks,
-                            req_id: req_id.map(CompactStr::from_str_slice),
+                            from: worker_id, slot, generation: self.generation,
+                            ids, tokens: owned_toks, req_id: req_id.map(CompactStr::from_str_slice),
                         },
                     ) {
-                        Ok(()) => {
-                            self.in_flight += 1;
-                            return true;
-                        }
+                        Ok(()) => { self.in_flight += 1; return true; }
                         Err(CoreMsg::AckBatch { ids, .. }) => ids,
                         Err(_) => return false,
                     }
@@ -237,28 +208,44 @@ impl UringConn {
                 };
                 if let Some(res) = shared.backend.try_ack_batch_plain_sync(ids, tokens.as_deref()) {
                     match res {
-                        Ok(out) if out.ignored_ids.is_empty() => {
-                            self.queue_ok_direct(req_id);
-                        }
+                        Ok(out) if out.ignored_ids.is_empty() => { self.queue_ok_direct(req_id); }
                         Ok(out) => {
-                            self.queue_payload(
-                                &json_data(
-                                    serde_json::json!({
-                                        "ignoredIds": out.ignored_ids,
-                                        "ignoredIndices": out.ignored_indices,
-                                    }),
-                                    req_id,
-                                )
-                                .into_msgpack(),
-                            );
+                            self.queue_payload(&json_data(
+                                serde_json::json!({ "ignoredIds": out.ignored_ids, "ignoredIndices": out.ignored_indices }),
+                                req_id,
+                            ).into_msgpack());
                         }
-                        Err(e) => {
-                            self.queue_payload(&error_reply(e, req_id).into_msgpack());
-                        }
+                        Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                     }
                     return true;
                 }
                 false
+            }
+            FastFrame::RelayPublish { namespace, topic, data, retain_ms, max_size, req_id } => {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
+                    self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
+                    return true;
+                }
+                match shared.backend.relay().publish(namespace, topic, data.to_string(), retain_ms, max_size) {
+                    Ok(res) => {
+                        self.queue_relay_publish_direct(&res.mid, res.nodes as u64, res.endpoints as u64, req_id);
+                    }
+                    Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
+                }
+                true
+            }
+            FastFrame::RelayAck { namespace, node_id, up_to_seq, req_id } => {
+                self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
+                    self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
+                    return true;
+                }
+                match shared.backend.relay().ack(namespace, node_id, up_to_seq) {
+                    Ok(acked) => { self.queue_relay_ack_direct(acked as u64, req_id); }
+                    Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
+                }
+                true
             }
             FastFrame::Ping { req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
@@ -275,9 +262,7 @@ impl UringConn {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
-                if let Some(st) =
-                    shared.backend.try_get_state_sync(&CompactJobId::from_str_smart(id))
-                {
+                if let Some(st) = shared.backend.try_get_state_sync(&CompactJobId::from_str_smart(id)) {
                     self.queue_state_direct(id, st.as_str(), req_id);
                     return true;
                 }

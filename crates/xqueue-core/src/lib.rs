@@ -19,7 +19,8 @@ pub use error::{ConfigError, ErrorCode, RelayError, RelayErrorCode, XQueueError}
 pub use id::{
     CompactJobId, GroupSym, NameId, QueueId, SlotKey, SymbolInterner, TagId, fnv1a_32,
     generate_job_id, generate_job_id_for_shard, generate_job_id_from_ts_seq,
-    generate_uuid_v7_batch_u128, generate_uuid_v7_string, now_ms, shard_count, shard_index,
+    generate_uuid_v7_batch_u128, generate_uuid_v7_string, generate_uuid_v7_string_at, now_ms,
+    shard_count, shard_index,
 };
 pub use slab::{
     CompactBytes, CompactStr, JobExtras, JobFlags, JobLocation, JobLocationKind, JobRecord,

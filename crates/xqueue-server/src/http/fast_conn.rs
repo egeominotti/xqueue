@@ -87,68 +87,98 @@ pub(super) async fn serve_tcp_http_conn(
             return;
         }
 
-        let cmp_len = read_buf.len().min(FAST_PREFIX.len());
-        if read_buf[..cmp_len] != FAST_PREFIX[..cmp_len] {
-            handoff_to_hyper(stream, read_buf, addr, app).await;
-            return;
-        }
-
-        let hdr_end = loop {
-            if let Some(pos) = find_crlfcrlf(&read_buf) {
-                break pos;
-            }
-            if read_buf.len() >= MAX_FAST_HDR_BYTES {
-                handoff_to_hyper(stream, read_buf, addr, app).await;
-                return;
-            }
-            if !read_more(&mut stream, &mut read_buf, &mut stop_rx).await {
-                return;
-            }
-        };
-
-        let Some(parsed) = parse_fast_headers(&read_buf[..hdr_end], &state) else {
-            handoff_to_hyper(stream, read_buf, addr, app).await;
-            return;
-        };
-        let total_len = hdr_end + 4 + parsed.content_length;
-        let close = parsed.connection_close;
-        let queue_start = FAST_PREFIX.len();
-        let queue_end = queue_start + parsed.queue.len();
-
-        while read_buf.len() < total_len {
-            if !read_more(&mut stream, &mut read_buf, &mut stop_rx).await {
-                return;
-            }
-        }
-
-        let body = &read_buf[hdr_end + 4..total_len];
-        let Some(input) = try_parse_plain_http_push(body) else {
-            handoff_to_hyper(stream, read_buf, addr, app).await;
-            return;
-        };
-
         write_buf.clear();
+        let mut close_after_flush = false;
+        let mut handoff = false;
         let now = now_ms();
-        if !state.rate_limiter.is_allowed_at(rl_shard, &peer_ip, now) {
-            append_429(&mut write_buf, close);
-        } else {
-            let queue = std::str::from_utf8(&read_buf[queue_start..queue_end]).unwrap_or("");
-            match state.backend.try_push_plain_sync(queue, input) {
-                Some(Ok(id)) => id.with_str(|s| append_200_id(&mut write_buf, s, close)),
-                Some(Err(e)) => append_400_err(&mut write_buf, &e.to_string(), close),
-                None => {
-                    handoff_to_hyper(stream, read_buf, addr, app).await;
-                    return;
+
+        loop {
+            if read_buf.is_empty() {
+                break;
+            }
+            let cmp_len = read_buf.len().min(FAST_PREFIX.len());
+            if read_buf[..cmp_len] != FAST_PREFIX[..cmp_len] {
+                handoff = true;
+                break;
+            }
+
+            let hdr_end = if write_buf.is_empty() {
+                loop {
+                    if let Some(pos) = find_crlfcrlf(&read_buf) {
+                        break Some(pos);
+                    }
+                    if read_buf.len() >= MAX_FAST_HDR_BYTES {
+                        break None;
+                    }
+                    if !read_more(&mut stream, &mut read_buf, &mut stop_rx).await {
+                        return;
+                    }
+                }
+            } else {
+                find_crlfcrlf(&read_buf)
+            };
+            let Some(hdr_end) = hdr_end else {
+                if write_buf.is_empty() {
+                    handoff = true;
+                }
+                break;
+            };
+
+            let Some(parsed) = parse_fast_headers(&read_buf[..hdr_end], &state) else {
+                handoff = true;
+                break;
+            };
+            let total_len = hdr_end + 4 + parsed.content_length;
+            let close = parsed.connection_close;
+            let queue_start = FAST_PREFIX.len();
+            let queue_end = queue_start + parsed.queue.len();
+
+            if read_buf.len() < total_len {
+                if !write_buf.is_empty() {
+                    break;
+                }
+                while read_buf.len() < total_len {
+                    if !read_more(&mut stream, &mut read_buf, &mut stop_rx).await {
+                        return;
+                    }
                 }
             }
-        }
-        read_buf.advance(total_len);
 
-        if stream.write_all(&write_buf).await.is_err() {
+            let body = &read_buf[hdr_end + 4..total_len];
+            let Some(input) = try_parse_plain_http_push(body) else {
+                handoff = true;
+                break;
+            };
+
+            if !state.rate_limiter.is_allowed_at(rl_shard, &peer_ip, now) {
+                append_429(&mut write_buf, close);
+            } else {
+                let queue = unsafe { std::str::from_utf8_unchecked(&read_buf[queue_start..queue_end]) };
+                match state.backend.try_push_plain_sync(queue, input) {
+                    Some(Ok(id)) => id.with_str(|s| append_200_id(&mut write_buf, s, close)),
+                    Some(Err(e)) => append_400_err(&mut write_buf, &e.to_string(), close),
+                    None => {
+                        handoff = true;
+                        break;
+                    }
+                }
+            }
+            read_buf.advance(total_len);
+            if close {
+                close_after_flush = true;
+                break;
+            }
+        }
+
+        if !write_buf.is_empty() && stream.write_all(&write_buf).await.is_err() {
             return;
         }
-        if close {
+        if close_after_flush {
             let _ = stream.shutdown().await;
+            return;
+        }
+        if handoff {
+            handoff_to_hyper(stream, read_buf, addr, app).await;
             return;
         }
     }

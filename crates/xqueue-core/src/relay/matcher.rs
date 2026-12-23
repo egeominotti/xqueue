@@ -1,8 +1,9 @@
 use super::types::{MAX_RELAY_ID_LENGTH, MAX_RELAY_TOPIC_BYTES, MAX_RELAY_TOPIC_SEGMENTS};
 use crate::error::{RelayError, RelayErrorCode};
 
-/// Validate Relay identifier (`namespace`, `nodeId`, `endpointId`).
-pub fn validate_relay_id(value: &str, label: &str) -> Result<String, RelayError> {
+/// Validate Relay identifier (`namespace`, `nodeId`, `endpointId`) without allocating.
+#[inline]
+pub fn validate_relay_id_ref<'a>(value: &'a str, label: &str) -> Result<&'a str, RelayError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(RelayError::new(
@@ -22,7 +23,12 @@ pub fn validate_relay_id(value: &str, label: &str) -> Result<String, RelayError>
             format!("{label} contains control characters"),
         ));
     }
-    Ok(trimmed.to_string())
+    Ok(trimmed)
+}
+
+/// Validate Relay identifier (`namespace`, `nodeId`, `endpointId`).
+pub fn validate_relay_id(value: &str, label: &str) -> Result<String, RelayError> {
+    Ok(validate_relay_id_ref(value, label)?.to_string())
 }
 
 fn validate_segments(value: &str, allow_wildcards: bool) -> Result<(), RelayError> {
@@ -49,15 +55,22 @@ fn validate_segments(value: &str, allow_wildcards: bool) -> Result<(), RelayErro
             "cannot contain whitespace or control characters",
         ));
     }
-    let segments: Vec<&str> = value.split('.').collect();
-    if segments.len() > MAX_RELAY_TOPIC_SEGMENTS {
-        return Err(RelayError::new(
-            code,
-            format!("exceeds {MAX_RELAY_TOPIC_SEGMENTS} segments"),
-        ));
-    }
-    let last_idx = segments.len() - 1;
-    for (i, seg) in segments.iter().enumerate() {
+    let mut seg_count = 0usize;
+    let mut saw_gt = false;
+    for seg in value.split('.') {
+        seg_count += 1;
+        if seg_count > MAX_RELAY_TOPIC_SEGMENTS {
+            return Err(RelayError::new(
+                code,
+                format!("exceeds {MAX_RELAY_TOPIC_SEGMENTS} segments"),
+            ));
+        }
+        if saw_gt {
+            return Err(RelayError::new(
+                RelayErrorCode::InvalidPattern,
+                "'>' is only allowed as the final segment",
+            ));
+        }
         if seg.is_empty() {
             return Err(RelayError::new(code, "cannot contain empty segments"));
         }
@@ -70,25 +83,20 @@ fn validate_segments(value: &str, allow_wildcards: bool) -> Result<(), RelayErro
             ));
         }
         if allow_wildcards {
-            if has_star && *seg != "*" {
+            if has_star && seg != "*" {
                 return Err(RelayError::new(
                     RelayErrorCode::InvalidPattern,
                     "'*' must occupy an entire segment",
                 ));
             }
             if has_gt {
-                if *seg != ">" {
+                if seg != ">" {
                     return Err(RelayError::new(
                         RelayErrorCode::InvalidPattern,
                         "'>' must occupy an entire segment",
                     ));
                 }
-                if i != last_idx {
-                    return Err(RelayError::new(
-                        RelayErrorCode::InvalidPattern,
-                        "'>' is only allowed as the final segment",
-                    ));
-                }
+                saw_gt = true;
             }
         }
     }

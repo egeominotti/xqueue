@@ -143,5 +143,15 @@ async fn postgres_oracle_parity_flows_groups_locks_streams_dlq_and_relay() {
     assert_eq!(replaced.subscriptions, 0);
     assert_eq!(replaced.backlog, 0);
 
+    // 9. Delayed job with priority > 0 promotes to 'prioritized' (not 'waiting')
+    let mut del_in = make_input("delayed-prio", serde_json::json!({}));
+    del_in.delay = 60_000;
+    let del_job = eng.push("q-prio", del_in).await.unwrap();
+    eng.change_priority(&del_job.id, 9.0, None).await.unwrap();
+    eng.promote(&del_job.id).await.unwrap();
+    assert_eq!(eng.get_state(&del_job.id).await.unwrap(), JobState::Prioritized);
+    eng.change_priority(&del_job.id, 0.0, None).await.unwrap();
+    assert_eq!(eng.get_state(&del_job.id).await.unwrap(), JobState::Waiting);
+
     eng.shutdown().await.unwrap();
 }

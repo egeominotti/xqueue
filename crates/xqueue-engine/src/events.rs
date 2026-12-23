@@ -156,9 +156,7 @@ impl EventsManager {
                     .entry(queue.to_string())
                     .or_insert_with(|| QueueEventRing::new(DEFAULT_RING_CAPACITY)),
             };
-            for ev in events {
-                ring.push(RingEvent::Compact(ev));
-            }
+            ring.push_compact_batch(events);
         }
         if let Some(batch) = to_broadcast {
             for ev in batch {

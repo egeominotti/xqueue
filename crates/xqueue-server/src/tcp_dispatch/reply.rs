@@ -138,7 +138,7 @@ pub(super) fn encode_pull_reply(
     token: Option<Option<&str>>,
     req_id: Option<&str>,
 ) -> DispatchReply {
-    let mut buf = Vec::with_capacity(256);
+    let mut buf = Vec::with_capacity(512);
     let mut fields = 2u32;
     if token.is_some() { fields += 1; }
     if req_id.is_some() { fields += 1; }
@@ -171,7 +171,7 @@ pub(super) fn encode_jobs_reply(
     include_view_fields: bool,
     req_id: Option<&str>,
 ) -> DispatchReply {
-    let mut buf = Vec::with_capacity(64 + jobs.len() * 192);
+    let mut buf = Vec::with_capacity(64 + jobs.len() * 512);
     let mut fields = 2u32;
     if tokens.is_some() { fields += 1; }
     if req_id.is_some() { fields += 1; }
@@ -201,7 +201,7 @@ pub(super) fn encode_jobs_reply(
 }
 
 pub(super) fn encode_single_job_view_reply(job: &Job, req_id: Option<&str>) -> DispatchReply {
-    let mut buf = Vec::with_capacity(256);
+    let mut buf = Vec::with_capacity(512);
     let fields = if req_id.is_some() { 3 } else { 2 };
     let _ = rmp::encode::write_map_len(&mut buf, fields);
     let _ = rmp::encode::write_str(&mut buf, "ok");
@@ -239,7 +239,7 @@ pub(super) fn encode_dlq_reply(entries: &[DlqEntry], req_id: Option<&str>) -> Di
 }
 
 pub(super) fn encode_push_flow_reply(jobs: &[Job], req_id: Option<&str>) -> DispatchReply {
-    let mut buf = Vec::with_capacity(128 + jobs.len() * 256);
+    let mut buf = Vec::with_capacity(128 + jobs.len() * 640);
     let fields = if req_id.is_some() { 3 } else { 2 };
     let _ = rmp::encode::write_map_len(&mut buf, fields);
     let _ = rmp::encode::write_str(&mut buf, "ok");

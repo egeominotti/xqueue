@@ -6,11 +6,9 @@ use super::conn::UringConn;
 use super::mesh_squash::execute_spsc_batch;
 use super::worker::{OP_SEND, WorkerState, pack_ud};
 use super::{URING_NEXT_CONN_ID, extract_peer_ip};
-use crate::tcp_dispatch::json_error;
 use io_uring::{IoUring, cqueue, opcode, types};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 impl WorkerState {
     pub(super) fn on_accept(&mut self, res: i32, ring: &mut IoUring) {
@@ -36,7 +34,14 @@ impl WorkerState {
                 let conn_id = URING_NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
                 self.next_gen = self.next_gen.wrapping_add(1).max(1);
                 let generation = self.next_gen;
-                let conn = UringConn::new(fd, generation, conn_id, peer, &self.shared);
+                let conn = UringConn::new(
+                    fd,
+                    generation,
+                    conn_id,
+                    peer,
+                    self.buf_ring.is_some(),
+                    &self.shared,
+                );
                 let slot = if let Some(s) = self.free_slots.pop() {
                     self.conns[s] = Some(conn);
                     s
@@ -93,24 +98,36 @@ impl WorkerState {
             return;
         }
         let n = res as usize;
-        if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
-            if let Some(data) = br.slice(b, n) {
-                self.conns[slot].as_mut().unwrap().read_buf.extend_from_slice(data);
-            }
-            br.recycle(b);
-        } else {
-            let conn = self.conns[slot].as_mut().unwrap();
-            conn.read_buf.extend_from_slice(&conn.recv_raw[..n]);
-        }
         let worker_id = self.worker_id;
         let mesh = Arc::clone(&self.mesh);
         let bridge = self.bridge.clone();
         let shared = Arc::clone(&self.shared);
-        let conn = self.conns[slot].as_mut().unwrap();
-        if conn.can_parse_more() {
-            conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
+        if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
+            if let Some(data) = br.slice(b, n) {
+                let conn = self.conns[slot].as_mut().unwrap();
+                if conn.read_buf.is_empty() && conn.can_parse_more() {
+                    let consumed = conn.drain_slice(data, slot, worker_id, &mesh, &shared, &bridge);
+                    if consumed < data.len() {
+                        conn.read_buf.extend_from_slice(&data[consumed..]);
+                    }
+                } else {
+                    conn.read_buf.extend_from_slice(data);
+                    if conn.can_parse_more() {
+                        conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
+                    }
+                }
+            }
+            br.recycle(b);
+        } else {
+            let conn = self.conns[slot].as_mut().unwrap();
+            if let Some(raw) = conn.recv_raw.as_deref() {
+                conn.read_buf.extend_from_slice(&raw[..n]);
+            }
+            if conn.can_parse_more() {
+                conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
+            }
         }
-        let is_closing = conn.closing;
+        let is_closing = self.conns[slot].as_ref().unwrap().closing;
         if is_closing {
             self.arm_send(slot, ring);
             self.initiate_close(slot, false);
@@ -124,14 +141,14 @@ impl WorkerState {
         let Some(conn) = self.conns.get(slot).and_then(Option::as_ref) else { return; };
         if conn.generation != generation { return; }
         let conn = self.conns[slot].as_mut().unwrap();
-        let Some((buf, offset)) = conn.send_inflight.take() else {
+        let Some((offset, len)) = conn.send_inflight.take() else {
             return;
         };
         if res <= 0 {
             if res == -libc::EAGAIN || res == -libc::EINTR {
-                let ptr = unsafe { buf.as_ptr().add(offset) };
-                let rem = (buf.len() - offset) as u32;
-                conn.send_inflight = Some((buf, offset));
+                let ptr = unsafe { conn.send_buf.as_ptr().add(offset) };
+                let rem = (len - offset) as u32;
+                conn.send_inflight = Some((offset, len));
                 let sqe = opcode::Send::new(types::Fd(conn.fd), ptr, rem)
                     .flags(libc::MSG_NOSIGNAL)
                     .build()
@@ -139,16 +156,17 @@ impl WorkerState {
                 Self::submit_sqe(ring, sqe);
                 return;
             }
-            conn.queued_bytes = conn.queued_bytes.saturating_sub(buf.len());
+            conn.queued_bytes = conn.queued_bytes.saturating_sub(len);
+            conn.send_buf.clear();
             conn.write_pending.clear();
             self.initiate_close(slot, false);
             return;
         }
         let next_off = offset + res as usize;
-        if next_off < buf.len() {
-            let ptr = unsafe { buf.as_ptr().add(next_off) };
-            let rem = (buf.len() - next_off) as u32;
-            conn.send_inflight = Some((buf, next_off));
+        if next_off < len {
+            let ptr = unsafe { conn.send_buf.as_ptr().add(next_off) };
+            let rem = (len - next_off) as u32;
+            conn.send_inflight = Some((next_off, len));
             let sqe = opcode::Send::new(types::Fd(conn.fd), ptr, rem)
                 .flags(libc::MSG_NOSIGNAL)
                 .build()
@@ -156,7 +174,8 @@ impl WorkerState {
             Self::submit_sqe(ring, sqe);
             return;
         }
-        conn.queued_bytes = conn.queued_bytes.saturating_sub(buf.len());
+        conn.queued_bytes = conn.queued_bytes.saturating_sub(len);
+        conn.send_buf.clear();
         conn.shrink_idle_buffers();
         self.mark_send_dirty(slot);
         let should_shut = self.conns[slot].as_ref().is_some_and(|c| {
@@ -241,6 +260,9 @@ impl WorkerState {
                 .and_then(Option::as_ref)
                 .is_some_and(|c| c.generation == generation);
             if !valid {
+                if let BridgeEvent::Unsolicited { frame, queued_bytes, .. } = ev {
+                    queued_bytes.fetch_sub(frame.len(), Ordering::AcqRel);
+                }
                 continue;
             }
             let conn = self.conns[slot].as_mut().unwrap();
@@ -249,11 +271,11 @@ impl WorkerState {
                     conn.in_flight = conn.in_flight.saturating_sub(1);
                     conn.queue_frame(&frame);
                 }
-                BridgeEvent::SubDone { .. } => {
-                    conn.awaiting_sub = false;
-                }
-                BridgeEvent::Unsolicited { frame, .. } => {
+                BridgeEvent::SubDone { .. } => { conn.awaiting_sub = false; }
+                BridgeEvent::Unsolicited { frame, queued_bytes, .. } => {
+                    let len = frame.len();
                     conn.queue_frame(&frame);
+                    queued_bytes.fetch_sub(len, Ordering::AcqRel);
                 }
             }
             let worker_id = self.worker_id;
@@ -273,21 +295,5 @@ impl WorkerState {
             }
         }
         true
-    }
-
-    pub(super) fn check_auth_timeouts(&mut self, ring: &mut IoUring) {
-        self.timeout_inflight = false;
-        let now = Instant::now();
-        for slot in 0..self.conns.len() {
-            if let Some(conn) = self.conns[slot].as_mut()
-                && !conn.authenticated && !conn.closing && now >= conn.auth_deadline
-            {
-                conn.queue_payload(&json_error("Authentication timeout", None).into_msgpack());
-                conn.closing = true;
-                self.arm_send(slot, ring);
-                self.initiate_close(slot, false);
-            }
-        }
-        self.arm_auth_timeout(ring);
     }
 }

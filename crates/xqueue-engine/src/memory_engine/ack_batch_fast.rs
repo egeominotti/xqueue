@@ -26,44 +26,50 @@ fn extract_from_pshard(
     id: &CompactJobId,
     token: Option<&str>,
 ) -> XResult<ExtractStep> {
-    if let Some(entry) = pshard.active.get(id) {
-        if let Some(ref lock) = entry.lock {
-            match token {
-                Some(tok) if !lock.token.eq_str(tok) => {
-                    if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
-                        || pshard.stall_retry_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
-                    {
-                        return Ok(ExtractStep::AlreadyFinalized);
+    if let std::collections::hash_map::Entry::Occupied(occ) = pshard.active.entry(id.clone()) {
+        {
+            let entry = occ.get();
+            if let Some(ref lock) = entry.lock {
+                match token {
+                    Some(tok) if !lock.token.eq_str(tok) => {
+                        if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
+                            || pshard.stall_retry_tokens.peek(id).is_some_and(|t| t.eq_str(tok))
+                        {
+                            return Ok(ExtractStep::AlreadyFinalized);
+                        }
+                        return Err(XQueueError::lock_mismatch("Invalid lock token"));
                     }
-                    return Err(XQueueError::lock_mismatch("Invalid lock token"));
+                    None => {
+                        return Err(XQueueError::lock_mismatch(
+                            "Lock token required for leased active job",
+                        ));
+                    }
+                    Some(_) => {}
                 }
-                None => {
-                    return Err(XQueueError::lock_mismatch(
-                        "Lock token required for leased active job",
-                    ));
+            } else if let Some(tok) = token {
+                if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok)) {
+                    return Ok(ExtractStep::AlreadyFinalized);
                 }
-                Some(_) => {}
+                if pshard.stale_active_tokens.peek(id).is_some_and(|t| t.eq_str(tok)) {
+                    return Err(XQueueError::lock_mismatch("Stale lock token"));
+                }
             }
-        } else if let Some(tok) = token {
-            if pshard.retired_timeout_tokens.peek(id).is_some_and(|t| t.eq_str(tok)) {
-                return Ok(ExtractStep::AlreadyFinalized);
-            }
-            if pshard.stale_active_tokens.peek(id).is_some_and(|t| t.eq_str(tok)) {
-                return Err(XQueueError::lock_mismatch("Stale lock token"));
+            let roc = entry.record.remove_on_complete_policy();
+            let is_complex = !matches!(roc, KeepJobsPolicy::Bool(_))
+                || entry.record.extras.as_deref().is_some_and(|e| {
+                    e.unique_key.is_some()
+                        || e.repeat.is_some()
+                        || e.deduplication_next_job.is_some()
+                });
+            if is_complex {
+                return Ok(ExtractStep::Complex);
             }
         }
-        let roc = entry.record.remove_on_complete_policy();
-        let is_complex = !matches!(roc, KeepJobsPolicy::Bool(_))
-            || entry.record.extras.as_deref().is_some_and(|e| {
-                e.unique_key.is_some()
-                    || e.repeat.is_some()
-                    || e.deduplication_next_job.is_some()
-            });
-        if is_complex {
-            return Ok(ExtractStep::Complex);
+        let entry = occ.remove();
+        if !pshard.stalled_candidates.is_empty() {
+            pshard.stalled_candidates.remove(id);
         }
-        pshard.stalled_candidates.remove(id);
-        return Ok(ExtractStep::Plain(pshard.active.remove(id).unwrap()));
+        return Ok(ExtractStep::Plain(entry));
     }
     let is_retired = match token {
         Some(tok) => {
@@ -229,6 +235,7 @@ impl ShardedMemoryEngine {
         }
         {
             let mut dc = self.dep_completions.write();
+            dc.reserve(dep_ids.len());
             for id in &dep_ids {
                 dc.mark_completed(id.clone(), false);
             }
@@ -236,6 +243,7 @@ impl ShardedMemoryEngine {
         let mut evicted_completed = Vec::new();
         if !kept_ids.is_empty() {
             let mut cj = self.completed_jobs.write();
+            cj.reserve(kept_ids.len());
             for id in kept_ids {
                 cj.insert_into(id, &mut evicted_completed);
             }
@@ -245,6 +253,7 @@ impl ShardedMemoryEngine {
         }
         if !kept_recs.is_empty() {
             let mut snaps = self.completed_job_snapshots.write();
+            snaps.reserve(kept_recs.len());
             for (id, rec) in kept_recs {
                 snaps.insert(id, rec);
             }

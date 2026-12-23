@@ -121,13 +121,15 @@ impl QueueData {
     ) {
         self.temporal.push_back(key.index, &mut self.slab);
         let (id, group_opt, run_at, priority, tags) = match self.slab.get(key) {
-            Some(r) => (
-                r.id.clone(),
-                r.group_sym_opt(),
-                r.run_at,
-                r.priority,
-                r.tags_slice().to_vec(),
-            ),
+            Some(r) => {
+                let raw = r.tags_slice();
+                let mut tags: smallvec::SmallVec<[xqueue_core::TagId; 4]> =
+                    smallvec::SmallVec::new();
+                if !raw.is_empty() {
+                    tags.extend_from_slice(raw);
+                }
+                (r.id.clone(), r.group_sym_opt(), r.run_at, r.priority, tags)
+            }
             None => return,
         };
 

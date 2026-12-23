@@ -2,11 +2,13 @@
 //! Pure-Rust `io-uring` crate (zero `liburing` C dependency; static `musl` compatible).
 
 mod bridge;
+mod bridge_durable;
 mod buf_ring;
 mod conn;
 mod conn_fast;
 mod conn_flush;
 mod conn_frames;
+mod conn_reply;
 mod mesh;
 mod mesh_encode;
 mod mesh_squash;
@@ -19,6 +21,7 @@ use crate::security::{AuthValidator, ProtocolRateLimiter};
 use crate::tcp::server::TcpServerConfig;
 use crate::tcp_dispatch::ConnectionCounters;
 use bridge::{BridgeEvent, EventFdNotifier};
+use bridge_durable::DurableWriter;
 use io_uring::IoUring;
 use mesh::CoreMesh;
 use parking_lot::Mutex;
@@ -49,6 +52,7 @@ pub(crate) struct UringShared {
     pub(crate) stop_flag: Arc<AtomicBool>,
     pub(crate) tokio_handle: tokio::runtime::Handle,
     pub(crate) teardown_tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    durable_writer: Arc<DurableWriter>,
 }
 
 pub(crate) struct UringServerHandle {
@@ -59,6 +63,7 @@ pub(crate) struct UringServerHandle {
     notifiers: Vec<Arc<EventFdNotifier>>,
     threads: Vec<JoinHandle<()>>,
     teardown_tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    durable_writer: Arc<DurableWriter>,
 }
 
 impl UringServerHandle {
@@ -68,10 +73,12 @@ impl UringServerHandle {
             n.force_wake();
         }
         let threads = self.threads;
+        let dw = self.durable_writer;
         let _ = tokio::task::spawn_blocking(move || {
             for h in threads {
                 let _ = h.join();
             }
+            dw.stop();
         })
         .await;
         let tasks: Vec<_> = self.teardown_tasks.lock().drain(..).collect();
@@ -108,29 +115,19 @@ fn create_eventfd() -> std::io::Result<OwnedFd> {
 }
 
 fn bind_reuseport_listener(addr: SocketAddr) -> std::io::Result<StdTcpListener> {
-    let domain = if addr.is_ipv6() {
-        Domain::IPV6
-    } else {
-        Domain::IPV4
-    };
+    let domain = if addr.is_ipv6() { Domain::IPV6 } else { Domain::IPV4 };
     let sock = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
     sock.set_reuse_address(true)?;
     let one: libc::c_int = 1;
     let rc = unsafe {
         libc::setsockopt(
-            sock.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_REUSEPORT,
+            sock.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEPORT,
             (&one as *const libc::c_int).cast::<libc::c_void>(),
             std::mem::size_of::<libc::c_int>() as libc::socklen_t,
         )
     };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if addr.is_ipv6() {
-        let _ = sock.set_only_v6(false);
-    }
+    if rc != 0 { return Err(std::io::Error::last_os_error()); }
+    if addr.is_ipv6() { let _ = sock.set_only_v6(false); }
     sock.bind(&addr.into())?;
     sock.listen(4096)?;
     Ok(StdTcpListener::from(sock))
@@ -203,6 +200,7 @@ pub(crate) fn start_uring_tcp_server(
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let teardown_tasks = Arc::new(Mutex::new(Vec::new()));
+    let durable_writer = Arc::new(DurableWriter::new(Arc::clone(&backend)));
     let shared = Arc::new(UringShared {
         backend,
         counters,
@@ -216,6 +214,7 @@ pub(crate) fn start_uring_tcp_server(
         stop_flag: Arc::clone(&stop_flag),
         tokio_handle: tokio::runtime::Handle::current(),
         teardown_tasks: Arc::clone(&teardown_tasks),
+        durable_writer: Arc::clone(&durable_writer),
     });
 
     // 4. Spawn pinned worker threads with lock-free N x N SPSC core mesh and optional
@@ -282,6 +281,7 @@ pub(crate) fn start_uring_tcp_server(
         notifiers,
         threads,
         teardown_tasks,
+        durable_writer,
     })
 }
 

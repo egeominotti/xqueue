@@ -10,7 +10,7 @@ use rmpv::Value;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use xqueue_core::codec::encode_frame;
 
 /// Coalesced `eventfd` signaler so bursts of async completions issue at most one kernel write.
@@ -64,6 +64,7 @@ pub(super) enum BridgeEvent {
         slot: usize,
         generation: u32,
         frame: BytesMut,
+        queued_bytes: Arc<AtomicUsize>,
     },
 }
 
@@ -100,44 +101,34 @@ impl WorkerBridge {
     }
 }
 
-/// Lazy per-connection subscription bridge reusing `tcp::writer::handle_subscription_command`.
+/// Lazy per-connection subscription bridge reusing `tcp::writer::handle_subscription_command`
+/// and pushing unsolicited frames directly into `WorkerBridge` (zero extra forwarder task/mpsc!).
 pub(super) struct SubBridge {
     pub(super) subs: Arc<Mutex<ConnSubscriptions>>,
     pub(super) fw: BoundedFrameWriter,
-    forward_task: tokio::task::JoinHandle<()>,
 }
 
 impl SubBridge {
-    pub(super) fn new(
-        slot: usize,
-        generation: u32,
-        bridge: WorkerBridge,
-        tokio_handle: &tokio::runtime::Handle,
-    ) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<BytesMut>();
+    pub(super) fn new(slot: usize, generation: u32, bridge: WorkerBridge) -> Self {
         let queued_bytes = Arc::new(AtomicUsize::new(0));
         let overflowed = Arc::new(AtomicBool::new(false));
         let qb_c = Arc::clone(&queued_bytes);
-        let forward_task = tokio_handle.spawn(async move {
-            while let Some(frame) = rx.recv().await {
-                qb_c.fetch_sub(frame.len(), Ordering::AcqRel);
-                bridge.send(BridgeEvent::Unsolicited { slot, generation, frame });
-            }
+        let sink = Arc::new(move |frame: BytesMut| {
+            bridge.send(BridgeEvent::Unsolicited {
+                slot,
+                generation,
+                frame,
+                queued_bytes: Arc::clone(&qb_c),
+            });
         });
         Self {
             subs: Arc::new(Mutex::new(ConnSubscriptions::default())),
-            fw: BoundedFrameWriter {
-                tx,
-                queued_bytes,
-                overflowed,
-            },
-            forward_task,
+            fw: BoundedFrameWriter::direct(sink, queued_bytes, overflowed),
         }
     }
 
     pub(super) fn abort(self) {
         self.subs.lock().abort_all();
-        self.forward_task.abort();
     }
 }
 

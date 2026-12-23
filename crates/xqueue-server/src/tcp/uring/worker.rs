@@ -21,7 +21,7 @@ pub(super) const OP_RECV: u64 = 3;
 pub(super) const OP_SEND: u64 = 4;
 pub(super) const OP_TIMEOUT: u64 = 5;
 
-const BUSY_POLL_ITERS: u32 = 32;
+const BUSY_POLL_ITERS: u32 = 256;
 
 #[inline]
 pub(super) fn pack_ud(op: u64, generation: u32, slot: usize) -> u64 {
@@ -116,9 +116,8 @@ pub(super) fn run_worker(
         let mut ready_now =
             !ring.completion().is_empty() || st.mesh.has_pending(worker_id) || st.bridge.has_pending();
         if !ready_now && did_work && st.shared.active_conns.load(Ordering::Relaxed) > 2 {
-            if !ring.submission().is_empty() {
-                let _ = ring.submit();
-            }
+            // Submit queued SQEs and flush DEFER_TASKRUN kernel task_work in one syscall.
+            let _ = ring.submit_and_wait(0);
             for _ in 0..BUSY_POLL_ITERS {
                 if !ring.completion().is_empty()
                     || st.mesh.has_pending(worker_id)
@@ -146,6 +145,8 @@ pub(super) fn run_worker(
                 }
                 st.mesh.set_sleeping(worker_id, false);
             }
+        } else if !ring.submission().is_empty() {
+            let _ = ring.submit();
         }
 
         cqes.clear();

@@ -158,7 +158,18 @@ impl RelayManager {
             None
         };
         let mut store = self.store.write();
-        let (result, events) = store.publish(namespace, topic, data, retain_ms, cap, now)?;
+        let subs = self.subscribers.read();
+        let ns_trimmed = namespace.trim();
+        let has_subs = subs.get(ns_trimmed).is_some_and(|m| !m.is_empty());
+        let (result, events) = store.publish_with_options(
+            namespace,
+            topic,
+            data,
+            retain_ms,
+            cap,
+            now,
+            is_persistent || has_subs,
+        )?;
 
         if is_persistent {
             let retained_entry = persist_data.map(|d| RelayRetainedEntry {
@@ -170,22 +181,23 @@ impl RelayManager {
             });
             let persisted_deliveries: Vec<(String, RelayInboxEntry, u64, usize)> = events
                 .iter()
-                .map(|e| (e.node_id.clone(), e.entry.clone(), e.dropped, e.backlog))
+                .map(|e| (e.node_id.as_str().to_string(), (*e.entry).clone(), e.dropped, e.backlog))
                 .collect();
             self.persistence.persist_relay_publish(
-                namespace.trim(),
+                ns_trimmed,
                 retained_entry.as_ref(),
                 &persisted_deliveries,
             )?;
         }
 
-        let subs = self.subscribers.read();
-        for ev in events {
-            if let Some(tx) = subs
-                .get(ev.namespace.as_str())
-                .and_then(|m| m.get(ev.node_id.as_str()))
-            {
-                let _ = tx.send(ev);
+        if has_subs {
+            for ev in events {
+                if let Some(tx) = subs
+                    .get(ev.namespace.as_str())
+                    .and_then(|m| m.get(ev.node_id.as_str()))
+                {
+                    let _ = tx.send(ev);
+                }
             }
         }
         Ok(result)

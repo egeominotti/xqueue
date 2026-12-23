@@ -1,6 +1,7 @@
 //! Atomic `PUSHF` Flow admission: ascending shard lock acquisition, root deduplication,
 //! `groupMaxSize` enforcement, persistence-before-RAM commit, and atomic graph publication.
 
+use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::QueueShard;
 use ahash::{AHashMap, AHashSet};
@@ -25,11 +26,16 @@ impl ShardedMemoryEngine {
     /// Validates bounds, unique IDs, no colons, symmetric edges, acyclicity, root deduplication,
     /// existing ownership, and `groupMaxSize` across all nodes BEFORE mutating storage or RAM;
     /// locks all touched shards in ascending order and publishes all nodes atomically!
-    pub(crate) async fn push_flow_impl(&self, mut jobs: Vec<AtomicFlowJobInput>) -> XResult<Vec<Job>> {
+    pub(crate) async fn push_flow_impl(&self, jobs: Vec<AtomicFlowJobInput>) -> XResult<Vec<Job>> {
+        self.push_flow_sync(jobs)
+    }
+
+    /// Synchronous atomic `PUSHF` Flow admission (zero `.await` points!).
+    pub(crate) fn push_flow_sync(&self, mut jobs: Vec<AtomicFlowJobInput>) -> XResult<Vec<Job>> {
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
-        let _ = self.validate_push_flow_graph(&mut jobs)?;
+        self.validate_push_flow_graph(&mut jobs)?;
         let now = now_ms();
 
         // Determine distinct touched shards and lock them in strict ascending order!
@@ -132,9 +138,11 @@ impl ShardedMemoryEngine {
             }
 
             // Commit ALL nodes to storage in ONE atomic transaction before touching RAM!
-            let all_views: Vec<Job> = prepared.iter().map(|p| p.view.clone()).collect();
-            self.persistence
-                .insert_flow_atomic(&all_views, &completion_pins)?;
+            if self.persistence.is_persistent() {
+                let all_views: Vec<Job> = prepared.iter().map(|p| p.view.clone()).collect();
+                self.persistence
+                    .insert_flow_atomic(&all_views, &completion_pins)?;
+            }
 
             if !completion_pins.is_empty() {
                 let mut dep_c = self.dep_completions.write();
@@ -222,27 +230,35 @@ impl ShardedMemoryEngine {
         }
         if !out_views.is_empty() {
             self.throughput.inc_push(out_views.len() as u64);
+            let mut per_q: AHashMap<&str, Vec<CompactEvent>> = AHashMap::new();
             for v in &out_views {
-                self.emit_rich_event(JobEvent {
-                    event_type: EventType::Pushed.as_str().to_string(),
-                    queue: v.queue.clone(),
-                    job_id: v.id.to_string_owned(),
+                let gsym = v
+                    .group_id
+                    .as_deref()
+                    .and_then(|g| self.interner.lookup(g).map(xqueue_core::GroupSym));
+                let nid = self.interner.lookup(&v.name).map(xqueue_core::NameId);
+                let list = per_q.entry(v.queue.as_str()).or_default();
+                list.push(CompactEvent {
+                    event_type: EventType::Pushed,
                     timestamp: now,
-                    name: Some(v.name.clone()),
-                    group_id: v.group_id.clone(),
-                    ..Default::default()
+                    seq: 0,
+                    job_id: v.id.clone(),
+                    name_id: nid,
+                    group_sym: gsym,
                 });
                 if v.state == Some(JobState::WaitingChildren) {
-                    self.emit_event(
-                        EventType::WaitingChildren,
-                        &v.queue,
-                        &v.id,
-                        None,
-                        None,
-                        None,
-                        v.group_id.clone(),
-                    );
+                    list.push(CompactEvent {
+                        event_type: EventType::WaitingChildren,
+                        timestamp: now,
+                        seq: 0,
+                        job_id: v.id.clone(),
+                        name_id: None,
+                        group_sym: gsym,
+                    });
                 }
+            }
+            for (qname, evs) in per_q {
+                self.emit_compact_batch(qname, evs);
             }
             for (qname, cnt) in notify_queues {
                 self.waiters.notify(&qname, cnt);

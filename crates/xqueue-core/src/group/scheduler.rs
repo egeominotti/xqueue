@@ -123,8 +123,8 @@ impl GroupScheduler {
             };
         }
 
-        // If affinity targets one specific group, check only that lane.
-        let candidates: Vec<u32> = if let Some(aff) = affinity {
+        // Zero-alloc candidate traversal: affinity inspects 1 lane; otherwise walk circular ring in-place.
+        let (affinity_lane, ring_steps) = if let Some(aff) = affinity {
             match self.by_group.get(&aff) {
                 Some(&idx)
                     if self.lanes[idx as usize]
@@ -132,7 +132,7 @@ impl GroupScheduler {
                         .map(|l| l.in_ring)
                         .unwrap_or(false) =>
                 {
-                    vec![idx]
+                    (Some(idx), 1usize)
                 }
                 _ => {
                     return GroupDequeueOutcome::Empty {
@@ -141,20 +141,7 @@ impl GroupScheduler {
                 }
             }
         } else {
-            let mut list = Vec::with_capacity(self.ring_len);
-            let start = self.ring_cursor;
-            let mut cur = start;
-            for _ in 0..self.ring_len {
-                list.push(cur);
-                cur = self.lanes[cur as usize]
-                    .as_ref()
-                    .map(|l| l.ring_next)
-                    .unwrap_or(UNLINKED);
-                if cur == UNLINKED || cur == start {
-                    break;
-                }
-            }
-            list
+            (None, self.ring_len)
         };
 
         let worker_conc = group_opts.and_then(|g| g.concurrency);
@@ -165,7 +152,20 @@ impl GroupScheduler {
             None
         };
 
-        for lane_idx in candidates {
+        let mut cur_lane = affinity_lane.unwrap_or(self.ring_cursor);
+        for _ in 0..ring_steps {
+            if cur_lane == UNLINKED {
+                break;
+            }
+            let lane_idx = cur_lane;
+            cur_lane = if affinity_lane.is_some() {
+                UNLINKED
+            } else {
+                self.lanes[lane_idx as usize]
+                    .as_ref()
+                    .map(|l| l.ring_next)
+                    .unwrap_or(UNLINKED)
+            };
             let group_sym = match self.lanes[lane_idx as usize].as_mut() {
                 Some(lane) => {
                     let drained = drain_lane_expired_heads(lane, now, slab, expired_out);

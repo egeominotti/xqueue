@@ -11,6 +11,7 @@
 mod ack_batch_fast;
 mod ack_ops;
 mod codec;
+mod codec_bin;
 pub mod config;
 mod core_backend_impl;
 mod cron_ops;

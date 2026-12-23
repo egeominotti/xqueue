@@ -55,7 +55,7 @@ impl UringConn {
             let has_durable = inputs.iter().any(|i| i.durable);
             let can_remote = !has_durable
                 && rejected.is_empty()
-                && mesh.should_route_remote(worker_id, target, active, contended)
+                && mesh.should_route_remote(worker_id, target, active, queue.as_str(), contended)
                 && self.in_flight < MAX_IN_FLIGHT_PER_CONN;
             let (inputs, req_ids) = if can_remote {
                 match mesh.try_send(

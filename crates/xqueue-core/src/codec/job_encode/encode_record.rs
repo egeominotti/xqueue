@@ -126,12 +126,13 @@ pub fn encode_job_record_with_hints_into<W: Write>(
         if tags.is_empty() {
             rmp::encode::write_array_len(w, 0)?;
         } else {
-            let mut resolved = smallvec::SmallVec::<[String; 4]>::new();
-            for t in tags {
-                if let Some(s) = interner.resolve(t.0) { resolved.push(s); }
-            }
-            rmp::encode::write_array_len(w, resolved.len() as u32)?;
-            for s in &resolved { rmp::encode::write_str(w, s)?; }
+            interner.with_resolved_tags(tags, |resolved| -> std::io::Result<()> {
+                rmp::encode::write_array_len(w, resolved.len() as u32)?;
+                for &s in resolved {
+                    rmp::encode::write_str(w, s)?;
+                }
+                Ok(())
+            })?;
         }
         rmp::encode::write_str(w, "groupId")?;
         if rec.group_sym == UNLINKED {

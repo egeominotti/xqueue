@@ -4,6 +4,7 @@
 //! Eliminates per-job `Job::clone()`, Base64 encoding, `serde_json::Value` AST construction,
 //! and `rmpv::Value` tree conversion on every PG19 `PUSH`, `PUSHB`, `PULLB`, and `ACKB`.
 
+use super::codec_bin::{PG_JOB_MAGIC_V2, decode_xqp2_job, encode_xqp2_job};
 use xqueue_core::codec::msgpack_bytes_to_json;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, DlqEntry, Job, JobInput, JobState};
@@ -21,28 +22,15 @@ struct LegacyPgJobPayload {
     checkpoint_b64: Option<String>,
 }
 
-/// Encode `Job` directly into `XQP1` binary envelope:
-/// `[4B magic][4B data_len BE][data_msgpack][4B cp_len BE (u32::MAX=None)][cp][UTF-8 JSON meta]`
+/// Encode `Job` into zero-JSON `XQP2` compact binary format.
 pub(crate) fn encode_pg_job(job: &Job) -> Vec<u8> {
-    let data = &job.data_msgpack;
-    let cp = job.checkpoint_result_msgpack.as_deref();
-    let cp_bytes = cp.map_or(0, <[u8]>::len);
-    let mut out = Vec::with_capacity(12 + data.len() + cp_bytes + 384);
-    out.extend_from_slice(PG_JOB_MAGIC);
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(data);
-    match cp {
-        Some(b) => {
-            out.extend_from_slice(&(b.len() as u32).to_be_bytes());
-            out.extend_from_slice(b);
-        }
-        None => out.extend_from_slice(&NO_CHECKPOINT.to_be_bytes()),
-    }
-    let _ = serde_json::to_writer(&mut out, job);
-    out
+    encode_xqp2_job(job)
 }
 
 pub(crate) fn decode_pg_job(bytes: &[u8]) -> XResult<Job> {
+    if bytes.len() >= 12 && &bytes[..4] == PG_JOB_MAGIC_V2 {
+        return decode_xqp2_job(bytes);
+    }
     if bytes.len() >= 12 && &bytes[..4] == PG_JOB_MAGIC {
         let data_len = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
         let data_end = 8usize.saturating_add(data_len);
@@ -198,7 +186,7 @@ mod tests {
     use xqueue_core::codec::json_to_msgpack_bytes;
 
     #[test]
-    fn xqp1_job_roundtrip_with_checkpoint() {
+    fn xqp2_job_roundtrip_plain_and_full_cold_fields() {
         let id = CompactJobId::from_str_smart("0196a1b2-c3d4-7e5f-8000-000000000123");
         let mut job = build_job_from_input(
             "orders",
@@ -207,15 +195,25 @@ mod tests {
                 name: "charge".into(),
                 data_msgpack: json_to_msgpack_bytes(&serde_json::json!({"amt": 99})).unwrap(),
                 priority: 5.0,
-                tags: vec!["vip".into()],
+                tags: vec!["vip".into(), "eu".into()],
                 ..JobInput::default()
             },
             1_700_000_000_000,
         );
         job.checkpoint_result_msgpack = Some(vec![0x81, 0xa1, b'k', 0x01].into_boxed_slice());
+        job.started_at = Some(1_700_000_000_050);
+        job.attempts_started = Some(1);
+        job.processed_by = Some("worker-1".into());
         let enc = encode_pg_job(&job);
-        assert!(enc.starts_with(PG_JOB_MAGIC));
-        let dec = decode_pg_job(&enc).unwrap();
-        assert_eq!(dec, job);
+        assert!(enc.starts_with(PG_JOB_MAGIC_V2));
+        assert_eq!(decode_pg_job(&enc).unwrap(), job);
+
+        // Full cold fields (KeepJobsPolicy::Config + timeline + stacktrace + manually_parked)
+        job.remove_on_complete = xqueue_core::KeepJobsPolicy::Count(50);
+        job.stacktrace = Some(vec!["err line 1".into()]);
+        job.manually_parked = Some(true);
+        job.keep_logs = Some(12);
+        let enc_cold = encode_pg_job(&job);
+        assert_eq!(decode_pg_job(&enc_cold).unwrap(), job);
     }
 }

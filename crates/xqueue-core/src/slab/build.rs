@@ -95,12 +95,8 @@ impl JobRecord {
     ) -> Self {
         let created_at = input.timestamp.unwrap_or(now);
         let run_at = created_at.saturating_add(input.delay);
-        let name = interner.intern_name(&input.name);
-        let group_sym = input
-            .group_id
-            .as_deref()
-            .map(|g| interner.intern_group(g).0)
-            .unwrap_or(UNLINKED);
+        let (name, group_sym, interned_tags) =
+            interner.intern_job_symbols(&input.name, input.group_id.as_deref(), &input.tags);
 
         let mut flags = JobFlags::default();
         flags.set(JobFlags::LIFO, input.lifo && group_sym == UNLINKED);
@@ -196,9 +192,7 @@ impl JobRecord {
             ex.depends_on = input.depends_on;
             ex.parent_id = input.parent_id;
             ex.children_ids = input.children_ids;
-            for t in &input.tags {
-                ex.tags.push(interner.intern_tag(t));
-            }
+            ex.tags = interned_tags;
             ex.repeat = input.repeat;
             ex.stack_trace_limit = input.stack_trace_limit;
             ex.keep_logs = input.keep_logs;

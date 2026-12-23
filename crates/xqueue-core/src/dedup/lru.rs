@@ -64,8 +64,61 @@ impl<K: Eq + Hash + Clone, V> LruMap<K, V> {
         self.nodes[idx].as_mut().map(|n| &mut n.val)
     }
 
+    #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        let room = self.max_size.saturating_sub(self.map.len());
+        let want = additional.min(room);
+        if want > 0 {
+            self.map.reserve(want);
+            self.nodes.reserve(want.saturating_sub(self.free.len()));
+        }
+    }
+
     /// Insert or update; returns evicted `(K, V)` if capacity overflowed.
     pub fn insert(&mut self, key: K, val: V) -> Option<(K, V)> {
+        if self.map.len() < self.max_size {
+            match self.map.entry(key.clone()) {
+                std::collections::hash_map::Entry::Occupied(occ) => {
+                    let idx = *occ.get();
+                    if let Some(node) = self.nodes[idx].as_mut() {
+                        node.val = val;
+                    }
+                    self.move_to_front(idx);
+                    return None;
+                }
+                std::collections::hash_map::Entry::Vacant(vac) => {
+                    let idx = if let Some(f) = self.free.pop() {
+                        self.nodes[f] = Some(LruNode {
+                            key,
+                            val,
+                            prev: LRU_NONE,
+                            next: self.head,
+                        });
+                        f
+                    } else {
+                        let f = self.nodes.len();
+                        self.nodes.push(Some(LruNode {
+                            key,
+                            val,
+                            prev: LRU_NONE,
+                            next: self.head,
+                        }));
+                        f
+                    };
+                    if self.head != LRU_NONE
+                        && let Some(h) = self.nodes[self.head].as_mut()
+                    {
+                        h.prev = idx;
+                    }
+                    self.head = idx;
+                    if self.tail == LRU_NONE {
+                        self.tail = idx;
+                    }
+                    vac.insert(idx);
+                    return None;
+                }
+            }
+        }
         if let Some(&idx) = self.map.get(&key) {
             if let Some(node) = self.nodes[idx].as_mut() {
                 node.val = val;
@@ -73,11 +126,7 @@ impl<K: Eq + Hash + Clone, V> LruMap<K, V> {
             self.move_to_front(idx);
             return None;
         }
-        let evicted = if self.map.len() >= self.max_size {
-            self.pop_lru()
-        } else {
-            None
-        };
+        let evicted = self.pop_lru();
         let idx = if let Some(f) = self.free.pop() {
             self.nodes[f] = Some(LruNode {
                 key: key.clone(),

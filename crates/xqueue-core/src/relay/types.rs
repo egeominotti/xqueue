@@ -1,4 +1,6 @@
+use crate::slab::CompactStr;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub const MAX_RELAY_ID_LENGTH: usize = 256;
 pub const MAX_RELAY_TOPIC_BYTES: usize = 1024;
@@ -109,9 +111,9 @@ pub struct RelayPublishResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayDeliveryEvent {
-    pub namespace: String,
-    pub node_id: String,
-    pub entry: RelayInboxEntry,
+    pub namespace: CompactStr,
+    pub node_id: CompactStr,
+    pub entry: Arc<RelayInboxEntry>,
     pub backlog: usize,
     pub dropped: u64,
 }

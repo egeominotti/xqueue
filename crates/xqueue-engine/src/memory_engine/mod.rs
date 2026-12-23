@@ -39,6 +39,8 @@ mod push_batch;
 mod push_dedup;
 mod push_flow;
 mod push_flow_dedup;
+mod push_flow_encoded;
+mod push_flow_meta;
 mod push_flow_validate;
 mod push_plain;
 mod push_single;

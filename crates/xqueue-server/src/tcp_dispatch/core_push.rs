@@ -11,6 +11,47 @@ use xqueue_core::codec::{extract_fast_push_data_slice, parse_job_input_from_map}
 use xqueue_core::validation::validate_queue_name;
 use xqueue_core::{AtomicFlowJobInput, CompactJobId, MAX_BATCH_COMMAND_ITEMS};
 
+pub(super) fn parse_push_flow_inputs(
+    entries: &[(Value, Value)],
+    req_id: Option<&str>,
+) -> Result<Vec<AtomicFlowJobInput>, DispatchReply> {
+    let Some(Value::Array(raw_jobs)) = map_get(entries, "jobs") else {
+        return Err(json_error("PUSHF jobs must be an array", req_id));
+    };
+    if raw_jobs.len() > MAX_BATCH_COMMAND_ITEMS {
+        return Err(json_error(
+            format!("PUSHF exceeds maximum batch size of {MAX_BATCH_COMMAND_ITEMS}"),
+            req_id,
+        ));
+    }
+    let mut flow_inputs = Vec::with_capacity(raw_jobs.len());
+    for (i, item) in raw_jobs.iter().enumerate() {
+        let Value::Map(jm) = item else {
+            return Err(json_error(format!("PUSHF jobs[{i}] must be an object"), req_id));
+        };
+        let Some(q) = get_str(jm, "queue") else {
+            return Err(json_error(format!("PUSHF jobs[{i}].queue is required"), req_id));
+        };
+        if let Err(e) = validate_queue_name(q) {
+            return Err(error_reply(e, req_id));
+        }
+        let Some(Value::Map(in_map)) = map_get(jm, "input") else {
+            return Err(json_error(format!("PUSHF jobs[{i}].input must be an object"), req_id));
+        };
+        let parsed = parse_job_input_from_map(in_map, None, false)
+            .map_err(|e| error_reply(e, req_id))?;
+        let id = get_str(jm, "id")
+            .map(CompactJobId::from_str_smart)
+            .unwrap_or_else(xqueue_core::generate_job_id);
+        flow_inputs.push(AtomicFlowJobInput {
+            id,
+            queue: q.to_string(),
+            input: parsed,
+        });
+    }
+    Ok(flow_inputs)
+}
+
 pub(super) async fn handle(
     cmd: &str,
     entries: &[(Value, Value)],
@@ -72,45 +113,10 @@ pub(super) async fn handle(
             }
         }
         "PUSHF" => {
-            let Some(Value::Array(raw_jobs)) = map_get(entries, "jobs") else {
-                return json_error("PUSHF jobs must be an array", req_id);
+            let flow_inputs = match parse_push_flow_inputs(entries, req_id) {
+                Ok(v) => v,
+                Err(reply) => return reply,
             };
-            if raw_jobs.len() > MAX_BATCH_COMMAND_ITEMS {
-                return json_error(
-                    format!("PUSHF exceeds maximum batch size of {MAX_BATCH_COMMAND_ITEMS}"),
-                    req_id,
-                );
-            }
-            let mut flow_inputs = Vec::with_capacity(raw_jobs.len());
-            for (i, item) in raw_jobs.iter().enumerate() {
-                let Value::Map(jm) = item else {
-                    return json_error(format!("PUSHF jobs[{i}] must be an object"), req_id);
-                };
-                let Some(q) = get_str(jm, "queue") else {
-                    return json_error(format!("PUSHF jobs[{i}].queue is required"), req_id);
-                };
-                if let Err(e) = validate_queue_name(q) {
-                    return error_reply(e, req_id);
-                }
-                let Some(Value::Map(in_map)) = map_get(jm, "input") else {
-                    return json_error(
-                        format!("PUSHF jobs[{i}].input must be an object"),
-                        req_id,
-                    );
-                };
-                let parsed = match parse_job_input_from_map(in_map, None, false) {
-                    Ok(p) => p,
-                    Err(e) => return error_reply(e, req_id),
-                };
-                let id = get_str(jm, "id")
-                    .map(CompactJobId::from_str_smart)
-                    .unwrap_or_else(xqueue_core::generate_job_id);
-                flow_inputs.push(AtomicFlowJobInput {
-                    id,
-                    queue: q.to_string(),
-                    input: parsed,
-                });
-            }
             match b.push_flow(flow_inputs).await {
                 Ok(jobs) => encode_push_flow_reply(&jobs, req_id),
                 Err(e) => error_reply(e, req_id),

@@ -54,6 +54,31 @@ fn plain_ext_blob(durable: bool) -> &'static [u8] {
     .as_slice()
 }
 
+/// Plain `INSERT INTO jobs` without `ON CONFLICT DO UPDATE` (avoids SQLite temp-btree /
+/// statement-journal overhead on brand-new UUIDv7 durable inserts; callers fall back to
+/// `UPSERT_JOB_SQL` if a duplicate primary key ever collides).
+pub(crate) const INSERT_JOB_SQL: &str = r#"
+INSERT INTO jobs (
+    id, queue, name, data, priority, created_at, run_at, started_at, completed_at,
+    attempts, max_attempts, backoff, ttl, timeout, unique_key, custom_id,
+    depends_on, parent_id, children_ids, tags, state, lifo, group_id,
+    progress, progress_msg, remove_on_complete, remove_on_fail,
+    fail_parent_on_failure, remove_dependency_on_failure,
+    continue_parent_on_failure, ignore_dependency_on_failure,
+    stall_timeout, last_heartbeat, stall_count, timeline, stacktrace,
+    dlq_retry_state, extended_options, checkpoint_result
+) VALUES (
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+    ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+    ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+    ?24, ?25, ?26, ?27,
+    ?28, ?29,
+    ?30, ?31,
+    ?32, ?33, ?34, ?35, ?36,
+    ?37, ?38, ?39
+)
+"#;
+
 pub(crate) const UPSERT_JOB_SQL: &str = r#"
 INSERT INTO jobs (
     id, queue, name, data, priority, created_at, run_at, started_at, completed_at,

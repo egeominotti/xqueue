@@ -41,6 +41,16 @@ impl DependencyCompletionTracker {
         self.recent.is_empty() && self.pinned.is_empty()
     }
 
+    #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        let room = self.max_recent.saturating_sub(self.recent.len());
+        let want = additional.min(room);
+        if want > 0 {
+            self.recent.reserve(want);
+            self.recent_order.reserve(want);
+        }
+    }
+
     pub fn mark_completed(&mut self, id: CompactJobId, pin: bool) {
         if pin {
             self.pinned.insert(id.clone());
