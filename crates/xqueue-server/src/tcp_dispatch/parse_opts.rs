@@ -1,4 +1,4 @@
-//! Structured `PullOptions` and `GroupPullOptions` parser matching bunqueue v2.10.2.
+//! Structured `PullOptions` and `GroupPullOptions` parser matching xqueue.
 
 use super::DispatchContext;
 use super::parse::{

@@ -6,11 +6,11 @@ use std::time::Instant;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{
     CompactJobId, EventType, JobEvent, JobInput, JobLocation, JobRecord, MAX_BATCH_COMMAND_ITEMS,
-    generate_job_id, now_ms,
+    generate_job_id_for_shard, now_ms,
 };
 
 impl ShardedMemoryEngine {
-    pub(crate) async fn push_batch_impl(
+    pub(crate) fn push_batch_sync(
         &self,
         queue: &str,
         mut inputs: Vec<JobInput>,
@@ -71,7 +71,11 @@ impl ShardedMemoryEngine {
             };
 
             for inp in inputs {
-                let id = generate_job_id();
+                if inp.deferred_failure.is_some() {
+                    self.has_deferred_failure
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+                let id = generate_job_id_for_shard(sidx);
                 ids.push(id.clone());
                 event_meta.push((id.clone(), inp.name.clone(), inp.group_id.clone()));
                 let rec = JobRecord::from_input(id, qid, inp, now, &self.interner);
@@ -103,8 +107,9 @@ impl ShardedMemoryEngine {
                 }
             }
 
-            for (jid, jname, gid) in event_meta {
-                self.emit_rich_event(JobEvent {
+            let batch_events: Vec<JobEvent> = event_meta
+                .into_iter()
+                .map(|(jid, jname, gid)| JobEvent {
                     event_type: EventType::Pushed.as_str().to_string(),
                     queue: queue.to_string(),
                     job_id: jid.to_string_owned(),
@@ -112,8 +117,9 @@ impl ShardedMemoryEngine {
                     name: Some(jname),
                     group_id: gid,
                     ..Default::default()
-                });
-            }
+                })
+                .collect();
+            self.emit_batch_rich_events(queue, batch_events);
 
             self.throughput.inc_push(pushed_count);
             if notify_count > 0 {

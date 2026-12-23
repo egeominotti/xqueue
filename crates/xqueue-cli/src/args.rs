@@ -3,13 +3,13 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use xqueue_client::ConnectionOptions;
-use xqueue_server::config::BUNQUEUE_COMPAT_VERSION;
+use xqueue_server::config::XQUEUE_VERSION;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "xqueue",
-    version = BUNQUEUE_COMPAT_VERSION,
-    about = "High-performance, low-RAM Rust job queue & workflow engine (100% bunqueue v2.10.2 wire-compatible)"
+    version = XQUEUE_VERSION,
+    about = "High-performance, low-RAM Rust job queue, workflow engine, and pub/sub relay"
 )]
 pub struct Cli {
     /// Broker host (for client commands or server bind).
@@ -202,7 +202,6 @@ pub fn resolve_client_opts(cli: &Cli) -> ConnectionOptions {
         .host
         .clone()
         .or_else(|| std::env::var("XQUEUE_HOST").ok())
-        .or_else(|| std::env::var("BUNQUEUE_HOST").ok())
         .unwrap_or_else(|| "127.0.0.1".into());
     let port = cli
         .port
@@ -215,7 +214,6 @@ pub fn resolve_client_opts(cli: &Cli) -> ConnectionOptions {
         .unwrap_or(6789);
     let token = cli.token.clone().or_else(|| {
         std::env::var("XQUEUE_TOKEN")
-            .or_else(|_| std::env::var("BUNQUEUE_TOKEN"))
             .or_else(|_| std::env::var("AUTH_TOKENS"))
             .ok()
             .and_then(|s| s.split(',').next().map(|t| t.trim().to_string()))

@@ -8,7 +8,7 @@ use xqueue_core::{
 };
 
 impl ShardedMemoryEngine {
-    pub(crate) async fn ack_batch_impl(
+    pub(crate) fn ack_batch_sync(
         &self,
         ids: Vec<CompactJobId>,
         results: Option<Vec<Option<Box<[u8]>>>>,
@@ -43,6 +43,14 @@ impl ShardedMemoryEngine {
             ));
         }
 
+        if results.is_none()
+            && remove_on_completes.is_none()
+            && !self.persistence.is_persistent()
+            && self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) == 0
+        {
+            return self.ack_batch_fast_memory(ids, tokens);
+        }
+
         let mut outcome = BatchAckOutcome::default();
         let mut results_iter = results.map(|v| v.into_iter());
         let mut tokens_iter = tokens.map(|v| v.into_iter());
@@ -52,7 +60,7 @@ impl ShardedMemoryEngine {
             let res = results_iter.as_mut().and_then(|it| it.next()).flatten();
             let tok = tokens_iter.as_mut().and_then(|it| it.next()).flatten();
             let roc = roc_iter.as_mut().and_then(|it| it.next()).flatten();
-            match self.ack_impl(&id, res, tok.as_deref(), roc).await? {
+            match self.ack_sync(&id, res, tok.as_deref(), roc)? {
                 TransitionOutcome::Applied => {}
                 TransitionOutcome::AlreadyFinalized => {
                     outcome.ignored_ids.push(id.to_string_owned());

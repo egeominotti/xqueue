@@ -44,7 +44,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT payload, state, result, error FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "SELECT payload, state, result, error FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
             .await
@@ -68,7 +68,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT payload, state, result, error FROM bunqueue_jobs
+                "SELECT payload, state, result, error FROM xqueue_jobs
                  WHERE namespace = $1 AND custom_id = $2
                  ORDER BY created_at DESC, id DESC LIMIT 1",
                 &[&self.config.namespace, &custom_id],
@@ -93,7 +93,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT state FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "SELECT state FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
             .await
@@ -111,7 +111,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT result FROM bunqueue_completions WHERE namespace = $1 AND job_id = $2",
+                "SELECT result FROM xqueue_completions WHERE namespace = $1 AND job_id = $2",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
             .await
@@ -158,7 +158,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let dir = if asc { "ASC" } else { "DESC" };
         let sql = format!(
-            "SELECT payload, state, result, error FROM bunqueue_jobs
+            "SELECT payload, state, result, error FROM xqueue_jobs
              WHERE namespace = $1 AND queue = $2
                AND ($3::BOOLEAN OR state = ANY($4))
              ORDER BY created_at {dir}, id {dir}
@@ -199,7 +199,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT state, COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 GROUP BY state",
+                "SELECT state, COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 GROUP BY state",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -234,8 +234,8 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT priority, COUNT(*) FROM bunqueue_jobs
-                 WHERE namespace = $1 AND queue = $2 AND state IN ('waiting','prioritized')
+                "SELECT priority, COUNT(*) FROM xqueue_jobs
+                 WHERE namespace = $1 AND queue = $2 AND state IN ('waiting','prioritized','delayed')
                  GROUP BY priority",
                 &[&self.config.namespace, &queue],
             )
@@ -259,7 +259,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let c: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_jobs
+                "SELECT COUNT(*) FROM xqueue_jobs
                  WHERE namespace = $1 AND queue = $2 AND state IN ('waiting','prioritized','delayed','waiting-children')",
                 &[&self.config.namespace, &queue],
             )

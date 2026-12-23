@@ -20,11 +20,8 @@ impl DispatchReply {
         match self {
             Self::MsgPack(b) => b,
             Self::Json(v) => encode_js_safe_value(&json_to_rmpv(&v)).unwrap_or_else(|_| {
-                encode_js_safe_value(&json_to_rmpv(&serde_json::json!({
-                    "ok": false,
-                    "error": "Internal server error"
-                })))
-                .unwrap_or_default()
+                let err = serde_json::json!({ "ok": false, "error": "Internal server error" });
+                encode_js_safe_value(&json_to_rmpv(&err)).unwrap_or_default()
             }),
         }
     }
@@ -39,23 +36,60 @@ impl DispatchReply {
 
 pub(super) fn with_req_id(mut obj: serde_json::Value, req_id: Option<&str>) -> serde_json::Value {
     if let (Some(rid), Some(map)) = (req_id, obj.as_object_mut()) {
-        map.insert(
-            "reqId".to_string(),
-            serde_json::Value::String(rid.to_string()),
-        );
+        map.insert("reqId".into(), serde_json::Value::String(rid.to_string()));
     }
     obj
 }
 
 pub fn json_ok(req_id: Option<&str>) -> DispatchReply {
-    DispatchReply::Json(with_req_id(serde_json::json!({ "ok": true }), req_id))
+    let mut buf = Vec::with_capacity(32);
+    let fields = if req_id.is_some() { 2 } else { 1 };
+    let _ = rmp::encode::write_map_len(&mut buf, fields);
+    let _ = rmp::encode::write_str(&mut buf, "ok");
+    let _ = rmp::encode::write_bool(&mut buf, true);
+    if let Some(rid) = req_id {
+        let _ = rmp::encode::write_str(&mut buf, "reqId");
+        let _ = rmp::encode::write_str(&mut buf, rid);
+    }
+    DispatchReply::MsgPack(buf)
 }
 
 pub fn json_ok_id(id: &str, req_id: Option<&str>) -> DispatchReply {
-    DispatchReply::Json(with_req_id(
-        serde_json::json!({ "ok": true, "id": id }),
-        req_id,
-    ))
+    let mut buf = Vec::with_capacity(64 + id.len());
+    let fields = if req_id.is_some() { 3 } else { 2 };
+    let _ = rmp::encode::write_map_len(&mut buf, fields);
+    let _ = rmp::encode::write_str(&mut buf, "ok");
+    let _ = rmp::encode::write_bool(&mut buf, true);
+    let _ = rmp::encode::write_str(&mut buf, "id");
+    let _ = rmp::encode::write_str(&mut buf, id);
+    if let Some(rid) = req_id {
+        let _ = rmp::encode::write_str(&mut buf, "reqId");
+        let _ = rmp::encode::write_str(&mut buf, rid);
+    }
+    DispatchReply::MsgPack(buf)
+}
+
+pub(super) fn encode_ok_ids_reply(
+    ids: &[xqueue_core::CompactJobId],
+    req_id: Option<&str>,
+) -> DispatchReply {
+    let mut buf = Vec::with_capacity(32 + ids.len() * 40);
+    let fields = if req_id.is_some() { 3 } else { 2 };
+    let _ = rmp::encode::write_map_len(&mut buf, fields);
+    let _ = rmp::encode::write_str(&mut buf, "ok");
+    let _ = rmp::encode::write_bool(&mut buf, true);
+    let _ = rmp::encode::write_str(&mut buf, "ids");
+    let _ = rmp::encode::write_array_len(&mut buf, ids.len() as u32);
+    for id in ids {
+        id.with_str(|s| {
+            let _ = rmp::encode::write_str(&mut buf, s);
+        });
+    }
+    if let Some(rid) = req_id {
+        let _ = rmp::encode::write_str(&mut buf, "reqId");
+        let _ = rmp::encode::write_str(&mut buf, rid);
+    }
+    DispatchReply::MsgPack(buf)
 }
 
 pub fn json_data(data: serde_json::Value, req_id: Option<&str>) -> DispatchReply {

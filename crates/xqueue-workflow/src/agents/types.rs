@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub const AGENT_JOURNAL_APPLICATION_ID: u32 = 0x4251_414a;
+pub const AGENT_JOURNAL_APPLICATION_ID: u32 = 0x5851_414a;
 pub const AGENT_JOURNAL_VERSION: u32 = 1;
 pub const MAX_SAFE_JS_INT: i64 = 9_007_199_254_740_991;
 
@@ -94,14 +94,14 @@ pub struct AgentTurnOutcome {
     pub output: serde_json::Value,
 }
 
-/// Deterministic idempotency key matching bunqueue `agentEffectKey` (`effects.ts:18-21`):
-/// `'bq-agent-' + hex(sha256(JSON.stringify([executionId, stepId, callId])))`.
+/// Deterministic SHA-256 idempotency key:
+/// `'xq-agent-' + hex(sha256(JSON.stringify([executionId, stepId, callId])))`.
 pub fn agent_effect_key(run: &AgentRunIdentity, call_id: &str) -> String {
     let parts = [&run.execution_id, &run.step_id, call_id];
     let encoded = serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into());
     let mut h = Sha256::new();
     h.update(encoded.as_bytes());
-    format!("bq-agent-{}", hex::encode(h.finalize()))
+    format!("xq-agent-{}", hex::encode(h.finalize()))
 }
 
 /// Checked variant of `agent_effect_key` that validates all three raw identities (`<= 4096` bytes).
@@ -114,7 +114,7 @@ pub fn try_agent_effect_key(run: &AgentRunIdentity, call_id: &str) -> AgentResul
         .map_err(|e| AgentJournalError::Validation(e.to_string()))?;
     let mut h = Sha256::new();
     h.update(encoded.as_bytes());
-    Ok(format!("bq-agent-{}", hex::encode(h.finalize())))
+    Ok(format!("xq-agent-{}", hex::encode(h.finalize())))
 }
 
 /// Validate raw agent journal identity without trimming (`progress.ts:10-15`, max 4096 bytes).

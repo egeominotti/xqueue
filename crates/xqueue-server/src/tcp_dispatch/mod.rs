@@ -2,7 +2,7 @@
 //!
 //! Uses zero-copy `extract_fast_push_data_slice` on `PUSH` and direct `encode_job_into`
 //! on hot job-returning commands (`PULL`, `PULLB`, `GetJob`, `GetJobs`, `Dlq`, `PUSHF`),
-//! preserving exact bunqueue v2.10.2 wire response envelopes and error codes.
+//! preserving exact xqueue wire response envelopes and error codes.
 
 mod core_ack_fail;
 mod core_pull;
@@ -10,6 +10,7 @@ mod core_push;
 mod cron;
 mod dashboard;
 mod dlq;
+mod fast_path;
 mod group_admin;
 mod groups;
 mod limits_cfg;
@@ -30,6 +31,7 @@ mod reply;
 mod webhooks_cmd;
 mod workers_webhooks;
 
+pub use fast_path::{PlainPushItem, try_dispatch_sync, try_parse_plain_push};
 pub use parse::map_get;
 pub use reply::{DispatchReply, error_reply, json_data, json_error, json_ok, json_ok_id};
 
@@ -84,6 +86,23 @@ pub struct DispatchContext {
     pub counters: Arc<ConnectionCounters>,
     pub draining: Arc<AtomicBool>,
     pub backup_metrics: Arc<parking_lot::Mutex<PrometheusBackupMetrics>>,
+    pub conn_closed: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+pub(super) async fn wait_conn_closed(rx: &mut Option<tokio::sync::watch::Receiver<bool>>) {
+    match rx {
+        Some(r) => {
+            if *r.borrow() {
+                return;
+            }
+            while r.changed().await.is_ok() {
+                if *r.borrow() {
+                    return;
+                }
+            }
+        }
+        None => std::future::pending::<()>().await,
+    }
 }
 
 /// Dispatch any of the 139 routed Protocol v3 commands (called by TCP, HTTP, and WS).

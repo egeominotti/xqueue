@@ -79,25 +79,25 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         );
     }
     let find_tool = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap();
-    assert!(find_tool("bunqueue_ack_job_batch")["inputSchema"]["properties"]["jobIds"].is_object());
+    assert!(find_tool("xqueue_ack_job_batch")["inputSchema"]["properties"]["jobIds"].is_object());
     assert!(
-        find_tool("bunqueue_job_heartbeat_batch")["inputSchema"]["properties"]["jobIds"].is_object()
+        find_tool("xqueue_job_heartbeat_batch")["inputSchema"]["properties"]["jobIds"].is_object()
     );
     assert!(
-        find_tool("bunqueue_get_children_values")["inputSchema"]["properties"]["parentJobId"]
+        find_tool("xqueue_get_children_values")["inputSchema"]["properties"]["parentJobId"]
             .is_object()
     );
-    assert!(find_tool("bunqueue_pull_job")["inputSchema"]["properties"]["timeoutMs"].is_object());
+    assert!(find_tool("xqueue_pull_job")["inputSchema"]["properties"]["timeoutMs"].is_object());
     assert!(
-        find_tool("bunqueue_pull_job_batch")["inputSchema"]["properties"]["lockTtl"].is_object()
+        find_tool("xqueue_pull_job_batch")["inputSchema"]["properties"]["lockTtl"].is_object()
     );
-    assert!(find_tool("bunqueue_add_flow")["inputSchema"]["properties"]["queueName"].is_object());
-    assert!(find_tool("bunqueue_find_tools")["inputSchema"]["properties"]["request"].is_object());
+    assert!(find_tool("xqueue_add_flow")["inputSchema"]["properties"]["queueName"].is_object());
+    assert!(find_tool("xqueue_find_tools")["inputSchema"]["properties"]["request"].is_object());
     assert!(
-        find_tool("bunqueue_unregister_handler")["inputSchema"]["properties"]["queue"].is_object()
+        find_tool("xqueue_unregister_handler")["inputSchema"]["properties"]["queue"].is_object()
     );
     assert_eq!(
-        find_tool("bunqueue_drain_queue")["inputSchema"]["properties"]["confirm"]["type"],
+        find_tool("xqueue_drain_queue")["inputSchema"]["properties"]["confirm"]["type"],
         "string"
     );
 
@@ -107,7 +107,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         2,
         "tools/call",
-        json!({ "name": "bunqueue_add_job", "arguments": { "queue": "ops", "name": "deploy", "data": { "v": 1 } } }),
+        json!({ "name": "xqueue_add_job", "arguments": { "queue": "ops", "name": "deploy", "data": { "v": 1 } } }),
     )
     .await;
     assert_eq!(add["result"]["isError"], false);
@@ -117,7 +117,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         3,
         "tools/call",
-        json!({ "name": "bunqueue_drain_queue", "arguments": { "queue": "ops" } }),
+        json!({ "name": "xqueue_drain_queue", "arguments": { "queue": "ops" } }),
     )
     .await;
     assert_eq!(missing_confirm["result"]["isError"], true);
@@ -128,7 +128,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         4,
         "tools/call",
-        json!({ "name": "bunqueue_drain_queue", "arguments": { "queue": "ops", "confirm": true } }),
+        json!({ "name": "xqueue_drain_queue", "arguments": { "queue": "ops", "confirm": true } }),
     )
     .await;
     assert_eq!(bool_confirm["result"]["isError"], true);
@@ -138,7 +138,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         5,
         "tools/call",
-        json!({ "name": "bunqueue_drain_queue", "arguments": { "queue": "ops", "confirm": "wrong" } }),
+        json!({ "name": "xqueue_drain_queue", "arguments": { "queue": "ops", "confirm": "wrong" } }),
     )
     .await;
     assert_eq!(wrong_confirm["result"]["isError"], true);
@@ -148,13 +148,13 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         6,
         "tools/call",
-        json!({ "name": "bunqueue_drain_queue", "arguments": { "queue": "ops", "confirm": "ops" } }),
+        json!({ "name": "xqueue_drain_queue", "arguments": { "queue": "ops", "confirm": "ops" } }),
     )
     .await;
     assert_eq!(exact_confirm["result"]["isError"], false);
     assert_eq!(exact_confirm["result"]["structuredContent"]["removed"], 1);
 
-    // 3. Resources: descriptions, bunqueue://queues per-state counts, URL decode, limit & state checks
+    // 3. Resources: descriptions, xqueue://queues per-state counts, URL decode, limit & state checks
     let rlist = rpc(&ctx, &mut toolsets, 7, "resources/list", json!({})).await;
     for res in rlist["result"]["resources"].as_array().unwrap() {
         assert!(res["description"].as_str().is_some_and(|s| !s.is_empty()));
@@ -164,10 +164,10 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         8,
         "tools/call",
-        json!({ "name": "bunqueue_add_job", "arguments": { "queue": "team:billing", "name": "j", "data": {} } }),
+        json!({ "name": "xqueue_add_job", "arguments": { "queue": "team:billing", "name": "j", "data": {} } }),
     )
     .await;
-    let qres = rpc(&ctx, &mut toolsets, 9, "resources/read", json!({ "uri": "bunqueue://queues" }))
+    let qres = rpc(&ctx, &mut toolsets, 9, "resources/read", json!({ "uri": "xqueue://queues" }))
         .await;
     let qparsed: Value =
         serde_json::from_str(qres["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
@@ -185,7 +185,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         10,
         "resources/read",
-        json!({ "uri": "bunqueue://queue/team%3Abilling/jobs/waiting/0/10" }),
+        json!({ "uri": "xqueue://queue/team%3Abilling/jobs/waiting/0/10" }),
     )
     .await;
     assert!(encoded_page["result"]["contents"][0]["text"]
@@ -198,7 +198,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         11,
         "resources/read",
-        json!({ "uri": "bunqueue://queue/ops/jobs/bogus/0/10" }),
+        json!({ "uri": "xqueue://queue/ops/jobs/bogus/0/10" }),
     )
     .await;
     assert!(bad_state["error"].is_object());
@@ -208,7 +208,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         12,
         "resources/read",
-        json!({ "uri": "bunqueue://queue/ops/jobs/all/0/101" }),
+        json!({ "uri": "xqueue://queue/ops/jobs/all/0/101" }),
     )
     .await;
     assert!(bad_limit["error"].is_object());
@@ -219,7 +219,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         13,
         "prompts/get",
-        json!({ "name": "bunqueue_health_check" }),
+        json!({ "name": "xqueue_health_check" }),
     )
     .await;
     let health_txt = p_health["result"]["messages"][0]["content"]["text"]
@@ -232,7 +232,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         14,
         "prompts/get",
-        json!({ "name": "bunqueue_debug_failures", "arguments": { "queue": "my queue" } }),
+        json!({ "name": "xqueue_debug_failures", "arguments": { "queue": "my queue" } }),
     )
     .await;
     let debug_txt = p_debug["result"]["messages"][0]["content"]["text"]
@@ -245,7 +245,7 @@ async fn mcp_schemas_confirm_guard_resources_and_live_prompts() {
         &mut toolsets,
         15,
         "prompts/get",
-        json!({ "name": "bunqueue_incident_response", "arguments": { "queue": "my queue" } }),
+        json!({ "name": "xqueue_incident_response", "arguments": { "queue": "my queue" } }),
     )
     .await;
     let inc_txt = p_inc["result"]["messages"][0]["content"]["text"]

@@ -1,4 +1,4 @@
-//! MCP handlers for the `queues` toolset (12 tools + `bunqueue_get_queue_stats`).
+//! MCP handlers for the `queues` toolset (12 tools + `xqueue_get_queue_stats`).
 
 use super::{McpContext, arg_i64, arg_str, arg_u64, req_str};
 use serde_json::{Map, Value, json};
@@ -24,24 +24,24 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> Option<XResult<Value>> {
         let res = match name {
-            "bunqueue_list_queues" => {
+            "xqueue_list_queues" => {
                 self.send_broker_cmd(json!({ "cmd": "ListQueues" })).await
             }
-            "bunqueue_count_jobs" => async {
+            "xqueue_count_jobs" => async {
                 let q = req_str(args, "queue")?;
                 let c = Queue::new(q, self.transport.clone()).count().await?;
                 Ok(json!({ "queue": q, "count": c }))
             }
             .await,
-            "bunqueue_get_jobs" => self.handle_get_jobs(args).await,
-            "bunqueue_list_jobs_page" => self.handle_list_jobs_page(args).await,
-            "bunqueue_get_job_counts" | "bunqueue_get_queue_stats" => async {
+            "xqueue_get_jobs" => self.handle_get_jobs(args).await,
+            "xqueue_list_jobs_page" => self.handle_list_jobs_page(args).await,
+            "xqueue_get_job_counts" | "xqueue_get_queue_stats" => async {
                 let q = req_str(args, "queue")?;
                 let counts = Queue::new(q, self.transport.clone()).get_job_counts().await?;
                 Ok(serde_json::to_value(counts).unwrap_or_default())
             }
             .await,
-            "bunqueue_get_counts_per_priority" => async {
+            "xqueue_get_counts_per_priority" => async {
                 let q = req_str(args, "queue")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -54,32 +54,32 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_is_paused" => async {
+            "xqueue_is_paused" => async {
                 let q = req_str(args, "queue")?;
                 let paused = Queue::new(q, self.transport.clone()).is_paused().await?;
                 Ok(json!({ "queue": q, "paused": paused }))
             }
             .await,
-            "bunqueue_pause_queue" => async {
+            "xqueue_pause_queue" => async {
                 let q = req_str(args, "queue")?;
                 Queue::new(q, self.transport.clone()).pause().await?;
                 Ok(json!({ "success": true, "queue": q, "paused": true }))
             }
             .await,
-            "bunqueue_resume_queue" => async {
+            "xqueue_resume_queue" => async {
                 let q = req_str(args, "queue")?;
                 Queue::new(q, self.transport.clone()).resume().await?;
                 Ok(json!({ "success": true, "queue": q, "paused": false }))
             }
             .await,
-            "bunqueue_drain_queue" => async {
+            "xqueue_drain_queue" => async {
                 let q = req_str(args, "queue")?;
                 let n = Queue::new(q, self.transport.clone()).drain().await?;
                 Ok(json!({ "success": true, "queue": q, "removed": n }))
             }
             .await,
-            "bunqueue_clean_queue" => self.handle_clean_queue(args).await,
-            "bunqueue_obliterate_queue" => async {
+            "xqueue_clean_queue" => self.handle_clean_queue(args).await,
+            "xqueue_obliterate_queue" => async {
                 let q = req_str(args, "queue")?;
                 let force = args.get("force").and_then(Value::as_bool).unwrap_or(true);
                 Queue::new(q, self.transport.clone()).obliterate(force).await?;

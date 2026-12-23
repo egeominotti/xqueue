@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "xqueue-mcp"
 path = "src/mcp_main.rs"
 
+[features]
+default = []
+prof-alloc = []
+
 [dependencies]
 xqueue-core.workspace = true
 xqueue-engine.workspace = true

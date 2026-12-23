@@ -1,7 +1,7 @@
 //! SQLite WAL persistence backend (`SCHEMA_VERSION = 41`) implementing `PersistenceSink`.
 //!
 //! Features:
-//! - Exact bunqueue v2.10.2 schema v41 (`jobs`, `flow_failures`, `dependency_completions`,
+//! - Exact xqueue schema v41 (`jobs`, `flow_failures`, `dependency_completions`,
 //!   `completed_job_counts` + 4 triggers, `job_results`, `dlq`, `cron_jobs`, `queue_state`,
 //!   `group_state`, `queue_event_counts`, `queue_metrics_meta`, `queue_metric_buckets`,
 //!   `relay_nodes/subscriptions/retained/inbox`, `migrations`, `migration_progress`).
@@ -87,7 +87,7 @@ impl SqliteStore {
             }
         }
 
-        // Apply bunqueue performance PRAGMAs individually (non-fatal if single PRAGMA unsupported)
+        // Apply xqueue performance PRAGMAs individually (non-fatal if single PRAGMA unsupported)
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         let _ = conn.pragma_update(None, "wal_autocheckpoint", 8000);

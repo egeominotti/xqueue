@@ -72,7 +72,7 @@ impl PostgresEngine {
             .query_opt(
                 "SELECT state, lease_token, lease_until,
                         floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-                 FROM bunqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
+                 FROM xqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
                 &[ns, &id_s],
             )
             .await
@@ -107,28 +107,28 @@ impl PostgresEngine {
             .query_one(
                 "WITH next_seq AS (
                     SELECT COALESCE(MAX(seq), 0) + 1 AS seq
-                    FROM bunqueue_job_streams WHERE namespace = $1 AND job_id = $2
+                    FROM xqueue_job_streams WHERE namespace = $1 AND job_id = $2
                  ), inserted AS (
-                    INSERT INTO bunqueue_job_streams (namespace, job_id, seq, event, payload, created_at)
+                    INSERT INTO xqueue_job_streams (namespace, job_id, seq, event, payload, created_at)
                     SELECT $1, $2, next_seq.seq, $3, $4, $5 FROM next_seq
                     RETURNING seq, created_at
                  ), trimmed_count AS (
-                    DELETE FROM bunqueue_job_streams
+                    DELETE FROM xqueue_job_streams
                     WHERE namespace = $1 AND job_id = $2
                       AND (SELECT seq FROM inserted) > $7
                       AND seq <= (SELECT seq - $7 FROM inserted)
                  ), ranked_existing AS (
                     SELECT s.seq,
                            SUM(octet_length(s.payload)) OVER (ORDER BY s.seq DESC) + $6::bigint AS cum_bytes
-                    FROM bunqueue_job_streams AS s
+                    FROM xqueue_job_streams AS s
                     WHERE s.namespace = $1 AND s.job_id = $2
                  ), trimmed_bytes AS (
-                    DELETE FROM bunqueue_job_streams
+                    DELETE FROM xqueue_job_streams
                     WHERE namespace = $1 AND job_id = $2
                       AND seq IN (SELECT seq FROM ranked_existing WHERE cum_bytes > $8)
                  ), notified AS (
                     SELECT pg_notify(
-                        'bunqueue_job_streams',
+                        'xqueue_job_streams',
                         json_build_object('namespace', $1::text, 'jobId', $2::text, 'seq', inserted.seq)::text
                     ) FROM inserted
                  )
@@ -172,7 +172,7 @@ impl PostgresEngine {
 
         let rows = tx
             .query(
-                "SELECT seq, event, payload, created_at FROM bunqueue_job_streams
+                "SELECT seq, event, payload, created_at FROM xqueue_job_streams
                  WHERE namespace = $1 AND job_id = $2 AND seq > $3
                  ORDER BY seq ASC LIMIT $4",
                 &[ns, &id_s, &(after_seq as i64), &cap],
@@ -181,14 +181,14 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let job_row = tx
             .query_opt(
-                "SELECT state, result, error FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "SELECT state, result, error FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[ns, &id_s],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let comp_row = if job_row.is_none() {
             tx.query_opt(
-                "SELECT result FROM bunqueue_completions WHERE namespace = $1 AND job_id = $2",
+                "SELECT result FROM xqueue_completions WHERE namespace = $1 AND job_id = $2",
                 &[ns, &id_s],
             )
             .await

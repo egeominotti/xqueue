@@ -1,7 +1,7 @@
 //! Environment variable configuration parser.
 
 use super::env_cloud::{apply_env_cloud, apply_env_s3, parse_env_bool};
-use super::types::{ServerConfig, StorageDriverChoice, TlsConfig};
+use super::types::{ServerConfig, StorageDriverChoice, TcpIoEngine, TlsConfig};
 use std::path::PathBuf;
 
 pub(super) fn env_var_any(keys: &[&str]) -> Option<String> {
@@ -47,7 +47,7 @@ pub(super) fn parse_driver(raw: &str, problems: &mut Vec<String>) -> StorageDriv
 }
 
 pub(super) fn apply_env_config(cfg: &mut ServerConfig, problems: &mut Vec<String>) {
-    if let Some(h) = env_var_any(&["XQUEUE_HOST", "BUNQUEUE_HOST", "HOST"]) {
+    if let Some(h) = env_var_any(&["XQUEUE_HOST", "HOST"]) {
         cfg.host = h;
     }
     if let Some(p) = parse_env_u64(&["XQUEUE_TCP_PORT", "TCP_PORT"], "TCP_PORT", problems) {
@@ -130,34 +130,46 @@ pub(super) fn apply_env_config(cfg: &mut ServerConfig, problems: &mut Vec<String
     if let Some(n) = parse_env_u64(&["TCP_AUTH_TIMEOUT_MS"], "TCP_AUTH_TIMEOUT_MS", problems) {
         cfg.tcp_auth_timeout_ms = n.max(100);
     }
+    if let Some(raw) = env_var_any(&["XQUEUE_TCP_IO_ENGINE", "TCP_IO_ENGINE"]) {
+        match raw.to_ascii_lowercase().as_str() {
+            "auto" => cfg.tcp_io_engine = TcpIoEngine::Auto,
+            "io_uring" | "iouring" | "uring" => cfg.tcp_io_engine = TcpIoEngine::IoUring,
+            "tokio" => cfg.tcp_io_engine = TcpIoEngine::Tokio,
+            other => problems.push(format!(
+                "Invalid XQUEUE_TCP_IO_ENGINE '{other}' (expected auto|io_uring|tokio)"
+            )),
+        }
+    }
+    if let Some(n) = parse_env_u64(
+        &["XQUEUE_TCP_WORKERS", "TCP_WORKERS"],
+        "XQUEUE_TCP_WORKERS",
+        problems,
+    ) {
+        cfg.tcp_workers = Some((n as usize).clamp(1, 128));
+    }
     if let Some(n) = parse_env_u64(&["SHUTDOWN_TIMEOUT_MS"], "SHUTDOWN_TIMEOUT_MS", problems) {
         cfg.shutdown_timeout_ms = n.max(500);
     }
-    if let Some(d) = env_var_any(&["XQUEUE_STORAGE_DRIVER", "BUNQUEUE_STORAGE_DRIVER"]) {
+    if let Some(d) = env_var_any(&["XQUEUE_STORAGE_DRIVER"]) {
         cfg.storage_driver = parse_driver(&d, problems);
     }
-    if let Some(dp) = env_var_any(&[
-        "XQUEUE_DATA_PATH",
-        "BUNQUEUE_DATA_PATH",
-        "DATA_PATH",
-        "SQLITE_PATH",
-    ]) {
+    if let Some(dp) = env_var_any(&["XQUEUE_DATA_PATH", "DATA_PATH", "SQLITE_PATH"]) {
         cfg.data_path = Some(PathBuf::from(dp));
     }
-    if let Some(pg) = env_var_any(&["XQUEUE_POSTGRES_URL", "BUNQUEUE_POSTGRES_URL"]) {
+    if let Some(pg) = env_var_any(&["XQUEUE_POSTGRES_URL"]) {
         cfg.postgres_url = Some(pg);
     }
-    if let Some(ns) = env_var_any(&["XQUEUE_POSTGRES_NAMESPACE", "BUNQUEUE_POSTGRES_NAMESPACE"]) {
+    if let Some(ns) = env_var_any(&["XQUEUE_POSTGRES_NAMESPACE"]) {
         cfg.postgres_namespace = ns;
     }
     if let Some(n) = parse_env_u64(
-        &["BUNQUEUE_POSTGRES_POOL_SIZE"],
-        "BUNQUEUE_POSTGRES_POOL_SIZE",
+        &["XQUEUE_POSTGRES_POOL_SIZE"],
+        "XQUEUE_POSTGRES_POOL_SIZE",
         problems,
     ) {
         cfg.postgres_pool_size = (n as usize).clamp(1, 256);
     }
-    if let Some(bid) = env_var_any(&["XQUEUE_BROKER_ID", "BUNQUEUE_BROKER_ID"]) {
+    if let Some(bid) = env_var_any(&["XQUEUE_BROKER_ID"]) {
         cfg.broker_id = bid;
     }
     if let Some(lvl) = env_var_any(&["LOG_LEVEL"]) {

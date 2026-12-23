@@ -1,12 +1,12 @@
-//! Independent Durable Agent Journal (`src/agents/` parity with bunqueue v2.10.2).
+//! Independent Durable Agent Journal (`xqueue-workflow/src/agents`).
 //!
 //! Uses a completely dedicated SQLite file (NEVER shared with queue or workflow DBs):
-//! - `PRAGMA application_id = 0x4251414a` ("BQAJ"), `PRAGMA user_version = 1`
+//! - `PRAGMA application_id = 0x5851414a` ("XQAJ"), `PRAGMA user_version = 1`
 //! - OS-level `O_NOFOLLOW` main header AND WAL committed page-1 frame validation BEFORE SQLite open
 //!   so foreign/corrupt files are refused fail-closed without touching WAL/SHM
 //! - Tables: `sessions`, `events`, `retention`, `effects`
 //! - Effect CAS (`claim_effect`, `replace_pending`, `complete_effect`), `run_agent_effect` with
-//!   `reconcile`, `agent_effect_key` (`bq-agent-<sha256>`), `{"value": ...}` result envelope,
+//!   `reconcile`, `agent_effect_key` (`xq-agent-<sha256>`), `{"value": ...}` result envelope,
 //!   strict `AgentEvent` allowlist, and `consume_agent_turn`.
 
 mod effects;

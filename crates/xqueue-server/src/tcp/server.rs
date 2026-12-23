@@ -1,6 +1,7 @@
 //! TCP / TLS / Unix domain socket listener lifecycle and connection acceptor.
 
 use super::connection::handle_connection;
+use crate::config::TcpIoEngine;
 use crate::security::{AuthValidator, HotTlsAcceptor, ProtocolRateLimiter};
 use crate::tcp_dispatch::ConnectionCounters;
 use parking_lot::Mutex;
@@ -21,22 +22,46 @@ pub struct TcpServerConfig {
     pub socket_path: Option<PathBuf>,
     pub max_connections: usize,
     pub auth_timeout_ms: u64,
+    pub tcp_io_engine: TcpIoEngine,
+    pub tcp_workers: Option<usize>,
     pub auth: Arc<AuthValidator>,
     pub rate_limiter: Arc<ProtocolRateLimiter>,
     pub tls: Option<Arc<HotTlsAcceptor>>,
 }
 
+enum TcpServerInner {
+    Tokio {
+        stop_tx: watch::Sender<bool>,
+        accept_task: tokio::task::JoinHandle<()>,
+    },
+    #[cfg(target_os = "linux")]
+    IoUring(super::uring::UringServerHandle),
+}
+
 pub struct TcpServerHandle {
     pub local_addr: Option<SocketAddr>,
     pub socket_path: Option<PathBuf>,
-    stop_tx: watch::Sender<bool>,
-    accept_task: tokio::task::JoinHandle<()>,
+    io_label: String,
+    inner: TcpServerInner,
 }
 
 impl TcpServerHandle {
-    pub fn stop(self) {
-        let _ = self.stop_tx.send(true);
-        self.accept_task.abort();
+    pub fn io_engine_label(&self) -> &str {
+        &self.io_label
+    }
+
+    pub async fn stop(self) {
+        match self.inner {
+            TcpServerInner::Tokio {
+                stop_tx,
+                accept_task,
+            } => {
+                let _ = stop_tx.send(true);
+                accept_task.abort();
+            }
+            #[cfg(target_os = "linux")]
+            TcpServerInner::IoUring(h) => h.stop().await,
+        }
         if let Some(ref sp) = self.socket_path {
             let _ = std::fs::remove_file(sp);
         }
@@ -50,6 +75,46 @@ pub async fn start_tcp_server(
     draining: Arc<AtomicBool>,
     backup_metrics: Arc<Mutex<PrometheusBackupMetrics>>,
 ) -> XResult<TcpServerHandle> {
+    // Use Linux thread-per-core `io_uring` for plaintext TCP unless Tokio is explicitly requested.
+    #[cfg(target_os = "linux")]
+    if cfg.socket_path.is_none()
+        && cfg.tls.is_none()
+        && cfg.tcp_io_engine != TcpIoEngine::Tokio
+    {
+        match super::uring::start_uring_tcp_server(
+            &cfg,
+            Arc::clone(&backend),
+            Arc::clone(&counters),
+            Arc::clone(&draining),
+            Arc::clone(&backup_metrics),
+        ) {
+            Ok(h) => {
+                let local_addr = h.local_addr;
+                let io_label = if h.pbuf_enabled {
+                    format!("io_uring({},pbuf,spsc)", h.worker_count)
+                } else {
+                    format!("io_uring({},spsc)", h.worker_count)
+                };
+                return Ok(TcpServerHandle {
+                    local_addr,
+                    socket_path: None,
+                    io_label,
+                    inner: TcpServerInner::IoUring(h),
+                });
+            }
+            Err(e) if cfg.tcp_io_engine == TcpIoEngine::IoUring => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, "io_uring unavailable; falling back to Tokio TCP");
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if cfg.tcp_io_engine == TcpIoEngine::IoUring {
+        return Err(XQueueError::Validation(
+            "XQUEUE_TCP_IO_ENGINE=io_uring is only supported on Linux".into(),
+        ));
+    }
+
     let (stop_tx, mut stop_rx) = watch::channel(false);
     let max_conns = Arc::new(Semaphore::new(cfg.max_connections.max(1)));
     let auth = cfg.auth;
@@ -98,8 +163,11 @@ pub async fn start_tcp_server(
         return Ok(TcpServerHandle {
             local_addr: None,
             socket_path: Some(sock_clone),
-            stop_tx,
-            accept_task,
+            io_label: "tokio".to_string(),
+            inner: TcpServerInner::Tokio {
+                stop_tx,
+                accept_task,
+            },
         });
     }
 
@@ -180,8 +248,11 @@ pub async fn start_tcp_server(
     Ok(TcpServerHandle {
         local_addr,
         socket_path: None,
-        stop_tx,
-        accept_task,
+        io_label: "tokio".to_string(),
+        inner: TcpServerInner::Tokio {
+            stop_tx,
+            accept_task,
+        },
     })
 }
 

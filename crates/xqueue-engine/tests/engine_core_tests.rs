@@ -112,6 +112,7 @@ async fn atomic_pushf_flow_and_child_failure_policies() {
                 queue: "flows".into(),
                 input: JobInput {
                     name: "parent".into(),
+                    data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__childrenIds": [child_id.to_string()] })).unwrap(),
                     depends_on: vec![child_id.clone()],
                     children_ids: vec![child_id.clone()],
                     ..Default::default()
@@ -122,6 +123,7 @@ async fn atomic_pushf_flow_and_child_failure_policies() {
                 queue: "flows".into(),
                 input: JobInput {
                     name: "child".into(),
+                    data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__parentId": parent_id.to_string(), "__parentQueue": "flows" })).unwrap(),
                     parent_id: Some(parent_id.clone()),
                     ..Default::default()
                 },
@@ -170,6 +172,7 @@ async fn atomic_pushf_flow_and_child_failure_policies() {
             queue: "flows2".into(),
             input: JobInput {
                 name: "p2".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__childrenIds": [c2.to_string()] })).unwrap(),
                 depends_on: vec![c2.clone()],
                 children_ids: vec![c2.clone()],
                 ..Default::default()
@@ -180,6 +183,7 @@ async fn atomic_pushf_flow_and_child_failure_policies() {
             queue: "flows2".into(),
             input: JobInput {
                 name: "c2".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__parentId": p2.to_string(), "__parentQueue": "flows2" })).unwrap(),
                 parent_id: Some(p2.clone()),
                 max_attempts: 1,
                 fail_parent_on_failure: true,

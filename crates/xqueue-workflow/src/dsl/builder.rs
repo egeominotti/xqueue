@@ -174,7 +174,7 @@ impl Workflow {
         self
     }
 
-    /// Context transform node matching bunqueue `Workflow.map(name, transform)` (`mapRunner.ts:14-77`).
+    /// Context transform node matching xqueue `Workflow.map(name, transform)` (`mapRunner.ts:14-77`).
     pub fn map<F>(mut self, name: impl Into<String>, transform: F) -> Self
     where
         F: Fn(StepContext) -> BoxStepFuture + Send + Sync + 'static,

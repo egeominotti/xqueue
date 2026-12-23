@@ -1,7 +1,7 @@
 //! PostgreSQL 17-19 oracle parity integration tests covering KeepJobs retention,
 //! group pull semantics, deferredFailure, lock fencing, PUSHF validation & flow policies,
 //! JobStream atomic seq & unknown-job closure, DLQ stats, and Relay parity.
-//! Executed automatically when `BUNQUEUE_TEST_POSTGRES_URL` is configured.
+//! Executed automatically when `XQUEUE_TEST_POSTGRES_URL` is configured.
 
 use xqueue_core::codec::{encode_js_safe_value, json_to_rmpv};
 use xqueue_core::relay::RelayNodeInfo;
@@ -26,7 +26,7 @@ fn make_input(name: &str, payload: serde_json::Value) -> JobInput {
 
 #[tokio::test]
 async fn postgres_oracle_parity_flows_groups_locks_streams_dlq_and_relay() {
-    let Ok(pg_url) = std::env::var("BUNQUEUE_TEST_POSTGRES_URL") else {
+    let Ok(pg_url) = std::env::var("XQUEUE_TEST_POSTGRES_URL") else {
         return;
     };
 
@@ -54,10 +54,10 @@ async fn postgres_oracle_parity_flows_groups_locks_streams_dlq_and_relay() {
     // 3. Flow child with removeOnComplete: true still returns via GetChildrenValues
     let cid = generate_job_id();
     let pid = generate_job_id();
-    let mut c_inp = make_input("child", serde_json::json!({}));
+    let mut c_inp = make_input("child", serde_json::json!({ "__parentId": pid.to_string(), "__parentQueue": "q-flow" }));
     c_inp.parent_id = Some(pid.clone());
     c_inp.remove_on_complete = KeepJobsPolicy::Bool(true);
-    let mut p_inp = make_input("parent", serde_json::json!({}));
+    let mut p_inp = make_input("parent", serde_json::json!({ "__childrenIds": [cid.to_string()] }));
     p_inp.depends_on = vec![cid.clone()];
     p_inp.children_ids = vec![cid.clone()];
     eng.push_flow(vec![

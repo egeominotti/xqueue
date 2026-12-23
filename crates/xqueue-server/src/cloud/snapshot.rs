@@ -5,7 +5,7 @@ use super::snapshot_items::{
     map_snapshot_crons, map_snapshot_dlq_entry, map_snapshot_job, map_snapshot_workers,
     map_top_errors,
 };
-use crate::config::BUNQUEUE_COMPAT_VERSION;
+use crate::config::XQUEUE_VERSION;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use xqueue_core::{JobState, now_ms};
@@ -161,7 +161,7 @@ impl CloudAgent {
         let mut snap = serde_json::json!({
             "instanceId": self.config.instance_id,
             "instanceName": self.config.instance_name,
-            "version": BUNQUEUE_COMPAT_VERSION,
+            "version": XQUEUE_VERSION,
             "hostname": hostname_str(),
             "pid": std::process::id(),
             "startedAt": self.started_at_ms,

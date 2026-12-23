@@ -48,6 +48,9 @@ uuid.workspace = true
 x509-parser.workspace = true
 zstd.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+io-uring = "0.7"
+
 [dev-dependencies]
 tempfile.workspace = true
 rcgen.workspace = true

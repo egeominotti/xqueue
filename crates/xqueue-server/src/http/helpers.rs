@@ -252,6 +252,7 @@ pub(super) fn dispatch_ctx(state: &HttpState, client_id: Option<String>) -> Disp
         counters: Arc::clone(&state.counters),
         draining: Arc::clone(&state.draining),
         backup_metrics: Arc::clone(&state.backup_metrics),
+        conn_closed: None,
     }
 }
 

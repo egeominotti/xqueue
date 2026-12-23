@@ -195,7 +195,7 @@ impl ShardedMemoryEngine {
     }
 }
 
-/// 6-field compact job summary matching `bunqueue-ref/src/infrastructure/server/handlers/dashboard.ts:248-265`.
+/// 6-field compact job summary matching `src/infrastructure/server/handlers/dashboard.ts:248-265`.
 fn compact_job_summary(j: &xqueue_core::Job) -> serde_json::Value {
     serde_json::json!({
         "id": j.id.to_string_owned(),

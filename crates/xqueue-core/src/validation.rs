@@ -1,4 +1,4 @@
-//! Canonical option & argument validation matching bunqueue's `validateJobOptions` & bounds.
+//! Canonical option & argument validation matching xqueue's `validateJobOptions` & bounds.
 
 use crate::error::{XQueueError, XResult};
 use crate::types::{
@@ -172,7 +172,7 @@ pub fn validate_keep_jobs(policy: &KeepJobsPolicy, field: &str) -> XResult<()> {
     }
 }
 
-/// Validate `JobInput` options matching bunqueue's `validateJobOptions` and normalize bounds.
+/// Validate `JobInput` options matching xqueue's `validateJobOptions` and normalize bounds.
 pub fn validate_and_normalize_job_input(input: &mut JobInput) -> XResult<()> {
     if !input.priority.is_finite() {
         return Err(XQueueError::validation("priority must be a finite number"));

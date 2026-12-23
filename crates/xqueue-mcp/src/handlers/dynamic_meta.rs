@@ -1,5 +1,5 @@
-//! Dynamic toolset discovery meta-tools (`bunqueue_find_tools`, `bunqueue_enable_toolsets`,
-//! `bunqueue_call_tool`) matching `src/mcp/toolsets.ts`.
+//! Dynamic toolset discovery meta-tools (`xqueue_find_tools`, `xqueue_enable_toolsets`,
+//! `xqueue_call_tool`) matching `src/mcp/toolsets.ts`.
 
 use super::{McpContext, arg_str, tool_error, tool_ok};
 use crate::policy::{ALL_TOOLS, ALL_TOOLSETS, find_tool_spec, is_dynamic_meta_tool};
@@ -14,9 +14,9 @@ impl McpContext {
         session_toolsets: &mut HashSet<String>,
     ) -> Option<Value> {
         match name {
-            "bunqueue_find_tools" => Some(self.handle_find_tools(args, session_toolsets)),
-            "bunqueue_enable_toolsets" => Some(self.handle_enable_toolsets(args, session_toolsets)),
-            "bunqueue_call_tool" => Some(self.handle_call_tool_meta(args, session_toolsets).await),
+            "xqueue_find_tools" => Some(self.handle_find_tools(args, session_toolsets)),
+            "xqueue_enable_toolsets" => Some(self.handle_enable_toolsets(args, session_toolsets)),
+            "xqueue_call_tool" => Some(self.handle_call_tool_meta(args, session_toolsets).await),
             _ => None,
         }
     }
@@ -99,7 +99,7 @@ impl McpContext {
         session_toolsets: &mut HashSet<String>,
     ) -> Value {
         let Some(arr) = args.get("toolsets").and_then(Value::as_array) else {
-            return tool_error("bunqueue_enable_toolsets requires non-empty 'toolsets' array");
+            return tool_error("xqueue_enable_toolsets requires non-empty 'toolsets' array");
         };
         let list: Vec<String> = arr
             .iter()
@@ -107,7 +107,7 @@ impl McpContext {
             .filter(|s| !s.is_empty())
             .collect();
         if list.is_empty() {
-            return tool_error("bunqueue_enable_toolsets requires at least one toolset");
+            return tool_error("xqueue_enable_toolsets requires at least one toolset");
         }
         let valid: HashSet<&str> = ALL_TOOLSETS.iter().map(|(k, _)| *k).collect();
         let has_wf = self.workflow_store.is_some();
@@ -118,7 +118,7 @@ impl McpContext {
             }
             if ts == "workflows" && !has_wf {
                 return tool_error(
-                    "Toolset 'workflows' requires BUNQUEUE_MCP_WORKFLOW_DB to be configured",
+                    "Toolset 'workflows' requires XQUEUE_MCP_WORKFLOW_DB to be configured",
                 );
             }
             session_toolsets.insert(ts.clone());
@@ -134,7 +134,7 @@ impl McpContext {
             "enabled": added,
             "activeToolsets": session_toolsets.iter().cloned().collect::<Vec<_>>(),
             "tools": loaded,
-            "note": "These tools are now listed. If your client does not refresh its tool list, call them through bunqueue_call_tool.",
+            "note": "These tools are now listed. If your client does not refresh its tool list, call them through xqueue_call_tool.",
         }))
     }
 
@@ -144,17 +144,17 @@ impl McpContext {
         session_toolsets: &mut HashSet<String>,
     ) -> Value {
         let Some(inner_name) = arg_str(args, "name").or_else(|| arg_str(args, "tool")) else {
-            return tool_error("bunqueue_call_tool requires 'name'");
+            return tool_error("xqueue_call_tool requires 'name'");
         };
-        if inner_name == "bunqueue_call_tool" {
-            return tool_error("Recursive bunqueue_call_tool invocation is not allowed");
+        if inner_name == "xqueue_call_tool" {
+            return tool_error("Recursive xqueue_call_tool invocation is not allowed");
         }
         let Some(spec) = find_tool_spec(inner_name) else {
             return tool_error(format!("Unknown tool {inner_name}"));
         };
         if !is_dynamic_meta_tool(inner_name) && !session_toolsets.contains(spec.toolset) {
             return tool_error(format!(
-                "{inner_name} is not loaded; call bunqueue_enable_toolsets with [\"{}\"] first",
+                "{inner_name} is not loaded; call xqueue_enable_toolsets with [\"{}\"] first",
                 spec.toolset
             ));
         }

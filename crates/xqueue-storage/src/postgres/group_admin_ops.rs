@@ -19,10 +19,10 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT DISTINCT g FROM (
-                    SELECT group_id AS g FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL
+                "SELECT g FROM (
+                    SELECT group_id AS g FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL
                     UNION
-                    SELECT group_id AS g FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2
+                    SELECT group_id AS g FROM xqueue_group_state WHERE namespace = $1 AND queue = $2
                  ) s ORDER BY g COLLATE \"C\" ASC",
                 &[&self.config.namespace, &queue],
             )
@@ -119,7 +119,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT payload, state FROM bunqueue_jobs
+                "SELECT payload, state FROM xqueue_jobs
                  WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state IN ('waiting','prioritized','delayed')
                  ORDER BY priority ASC, run_at ASC, group_order ASC, id ASC",
                 &[&self.config.namespace, &queue, &group_id],
@@ -163,14 +163,14 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state IN ('waiting','prioritized','delayed')",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state IN ('waiting','prioritized','delayed')",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let _ = client
             .execute(
-                "DELETE FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
+                "DELETE FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await;
@@ -181,14 +181,14 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL AND state IN ('waiting','prioritized','delayed')",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL AND state IN ('waiting','prioritized','delayed')",
                 &[&self.config.namespace, &queue],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let _ = client
             .execute(
-                "DELETE FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2",
+                "DELETE FROM xqueue_group_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await;

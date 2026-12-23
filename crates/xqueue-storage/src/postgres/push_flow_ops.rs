@@ -40,9 +40,9 @@ impl PostgresEngine {
                  )
                  SELECT req.dep_id FROM req
                  WHERE NOT EXISTS (
-                     SELECT 1 FROM bunqueue_jobs j WHERE j.namespace = $1 AND j.id = req.dep_id
+                     SELECT 1 FROM xqueue_jobs j WHERE j.namespace = $1 AND j.id = req.dep_id
                  ) AND NOT EXISTS (
-                     SELECT 1 FROM bunqueue_completions c WHERE c.namespace = $1 AND c.job_id = req.dep_id
+                     SELECT 1 FROM xqueue_completions c WHERE c.namespace = $1 AND c.job_id = req.dep_id
                  )
                  ORDER BY req.ord LIMIT 1",
                 &[&self.config.namespace, &to_check],
@@ -75,10 +75,10 @@ impl PostgresEngine {
         let satisfied: i64 = tx
             .query_one(
                 "SELECT COUNT(DISTINCT dep_id) FROM (
-                    SELECT job_id AS dep_id FROM bunqueue_completions
+                    SELECT job_id AS dep_id FROM xqueue_completions
                     WHERE namespace = $1 AND job_id = ANY($2)
                     UNION
-                    SELECT id AS dep_id FROM bunqueue_jobs
+                    SELECT id AS dep_id FROM xqueue_jobs
                     WHERE namespace = $1 AND state = 'completed' AND id = ANY($2)
                  ) s",
                 &[&self.config.namespace, &uniq],
@@ -99,7 +99,7 @@ impl PostgresEngine {
     ) -> XResult<()> {
         let count: i64 = tx
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_jobs
+                "SELECT COUNT(*) FROM xqueue_jobs
                  WHERE namespace = $1 AND queue = $2 AND group_id = $3
                    AND state IN ('waiting','prioritized','delayed')",
                 &[&self.config.namespace, &queue, &group_id],
@@ -151,7 +151,7 @@ impl PostgresEngine {
             };
             let existing = tx
                 .query_opt(
-                    "SELECT id, payload, state, unique_expires_at FROM bunqueue_jobs
+                    "SELECT id, payload, state, unique_expires_at FROM xqueue_jobs
                      WHERE namespace = $1 AND queue = $2 AND unique_key = $3
                        AND state IN ('waiting','prioritized','delayed','waiting-children','active')
                      ORDER BY created_at, id LIMIT 1 FOR UPDATE",
@@ -170,7 +170,7 @@ impl PostgresEngine {
                         let eid: String = row.get(0);
                         let _ = tx
                             .execute(
-                                "UPDATE bunqueue_jobs SET unique_expires_at = $1 WHERE namespace = $2 AND id = $3",
+                                "UPDATE xqueue_jobs SET unique_expires_at = $1 WHERE namespace = $2 AND id = $3",
                                 &[&new_exp, &self.config.namespace, &eid],
                             )
                             .await;
@@ -230,8 +230,8 @@ impl PostgresEngine {
             let id_s = node.id.to_string_owned();
             let exists: bool = tx
                 .query_one(
-                    "SELECT EXISTS(SELECT 1 FROM bunqueue_jobs WHERE namespace = $1 AND id = $2)
-                         OR EXISTS(SELECT 1 FROM bunqueue_completions WHERE namespace = $1 AND job_id = $2)",
+                    "SELECT EXISTS(SELECT 1 FROM xqueue_jobs WHERE namespace = $1 AND id = $2)
+                         OR EXISTS(SELECT 1 FROM xqueue_completions WHERE namespace = $1 AND job_id = $2)",
                     &[&self.config.namespace, &id_s],
                 )
                 .await
@@ -265,7 +265,7 @@ impl PostgresEngine {
         }
         for q in &queues {
             let _ = tx
-                .execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[q])
+                .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[q])
                 .await;
         }
         tx.commit()

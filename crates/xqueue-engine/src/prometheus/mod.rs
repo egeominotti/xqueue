@@ -1,5 +1,5 @@
 //! Exact Prometheus text exposition format (`text/plain; version=0.0.4; charset=utf-8`)
-//! matching every bunqueue v2.10.2 metric name, label, and 15-bucket latency histogram.
+//! matching every xqueue metric name, label, and 15-bucket latency histogram.
 
 pub mod format;
 mod sections;

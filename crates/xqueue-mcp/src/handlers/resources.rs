@@ -50,31 +50,31 @@ impl McpContext {
     pub fn list_resources(&self) -> Vec<Value> {
         vec![
             json!({
-                "uri": "bunqueue://stats",
+                "uri": "xqueue://stats",
                 "name": "stats",
                 "description": "Overall queue server statistics",
                 "mimeType": "application/json"
             }),
             json!({
-                "uri": "bunqueue://queues",
+                "uri": "xqueue://queues",
                 "name": "queues",
                 "description": "All queues with job counts per state",
                 "mimeType": "application/json"
             }),
             json!({
-                "uri": "bunqueue://crons",
+                "uri": "xqueue://crons",
                 "name": "crons",
                 "description": "All scheduled cron jobs",
                 "mimeType": "application/json"
             }),
             json!({
-                "uri": "bunqueue://workers",
+                "uri": "xqueue://workers",
                 "name": "workers",
                 "description": "Active workers and their status",
                 "mimeType": "application/json"
             }),
             json!({
-                "uri": "bunqueue://webhooks",
+                "uri": "xqueue://webhooks",
                 "name": "webhooks",
                 "description": "Registered webhooks",
                 "mimeType": "application/json"
@@ -86,13 +86,13 @@ impl McpContext {
     pub fn list_resource_templates(&self) -> Vec<Value> {
         vec![
             json!({
-                "uriTemplate": "bunqueue://queue/{queue}",
+                "uriTemplate": "xqueue://queue/{queue}",
                 "name": "queue-diagnosis",
                 "description": "Scoped read-only queue diagnosis with bounded safe samples",
                 "mimeType": "application/json"
             }),
             json!({
-                "uriTemplate": "bunqueue://queue/{queue}/jobs/{state}/{offset}/{limit}",
+                "uriTemplate": "xqueue://queue/{queue}/jobs/{state}/{offset}/{limit}",
                 "name": "queue-jobs-page",
                 "description": "Scoped safe job page; state all or a supported job state; limit 1..100",
                 "mimeType": "application/json"
@@ -112,14 +112,14 @@ impl McpContext {
             .unwrap_or_default())
     }
 
-    /// Read a static or templated `bunqueue://` resource URI.
+    /// Read a static or templated `xqueue://` resource URI.
     pub async fn read_resource(&self, uri: &str) -> XResult<Value> {
         let data = match uri {
-            "bunqueue://stats" => self.send_broker_cmd(json!({ "cmd": "Stats" })).await?,
-            "bunqueue://queues" => self.read_queues_with_counts().await?,
-            "bunqueue://crons" => self.send_broker_cmd(json!({ "cmd": "CronList" })).await?,
-            "bunqueue://workers" => self.send_broker_cmd(json!({ "cmd": "ListWorkers" })).await?,
-            "bunqueue://webhooks" => self.send_broker_cmd(json!({ "cmd": "ListWebhooks" })).await?,
+            "xqueue://stats" => self.send_broker_cmd(json!({ "cmd": "Stats" })).await?,
+            "xqueue://queues" => self.read_queues_with_counts().await?,
+            "xqueue://crons" => self.send_broker_cmd(json!({ "cmd": "CronList" })).await?,
+            "xqueue://workers" => self.send_broker_cmd(json!({ "cmd": "ListWorkers" })).await?,
+            "xqueue://webhooks" => self.send_broker_cmd(json!({ "cmd": "ListWebhooks" })).await?,
             other => self.read_templated_resource(other).await?,
         };
         Ok(json!({
@@ -163,7 +163,7 @@ impl McpContext {
     }
 
     async fn read_templated_resource(&self, uri: &str) -> XResult<Value> {
-        let Some(rest) = uri.strip_prefix("bunqueue://queue/") else {
+        let Some(rest) = uri.strip_prefix("xqueue://queue/") else {
             return Err(XQueueError::NotFound(format!("Unknown resource URI: {uri}")));
         };
         let parts: Vec<&str> = rest.split('/').collect();
@@ -176,7 +176,7 @@ impl McpContext {
                 let dlq = qh.get_dlq_stats().await?;
                 let mut lim_args = Map::new();
                 lim_args.insert("queue".into(), json!(&queue));
-                let limits = match self.dispatch_dlq_limits("bunqueue_get_queue_limits", &lim_args).await {
+                let limits = match self.dispatch_dlq_limits("xqueue_get_queue_limits", &lim_args).await {
                     Some(Ok(v)) => v,
                     _ => Value::Null,
                 };
@@ -220,7 +220,7 @@ impl McpContext {
                 if let Some(st) = state_opt {
                     args.insert("state".into(), json!(st.as_str()));
                 }
-                self.dispatch_queues("bunqueue_list_jobs_page", &args)
+                self.dispatch_queues("xqueue_list_jobs_page", &args)
                     .await
                     .unwrap_or_else(|| Err(XQueueError::Internal("list_jobs_page missing".into())))
             }

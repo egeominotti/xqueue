@@ -71,7 +71,7 @@ impl HttpTokenGuard {
                 StatusCode::UNAUTHORIZED,
                 -32001,
                 "Unauthorized: bearer token required",
-                &[("WWW-Authenticate", "Bearer realm=\"bunqueue-mcp\"")],
+                &[("WWW-Authenticate", "Bearer realm=\"xqueue-mcp\"")],
             ));
         };
         let presented = sha256_digest(tok);
@@ -88,7 +88,7 @@ impl HttpTokenGuard {
                 "Unauthorized: invalid bearer token",
                 &[(
                     "WWW-Authenticate",
-                    "Bearer realm=\"bunqueue-mcp\", error=\"invalid_token\"",
+                    "Bearer realm=\"xqueue-mcp\", error=\"invalid_token\"",
                 )],
             ))
         }

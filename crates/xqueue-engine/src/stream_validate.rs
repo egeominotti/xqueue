@@ -1,4 +1,4 @@
-//! Job stream constants and input validation matching `bunqueue-ref/src/domain/types/jobStream.ts`.
+//! Job stream constants and input validation matching `src/domain/types/jobStream.ts`.
 
 use std::collections::VecDeque;
 use tokio::sync::broadcast;
@@ -27,7 +27,7 @@ pub const MAX_STREAM_BYTES_PER_JOB: usize = 2 * 1024 * 1024;
 pub const MAX_TRACKED_STREAMS: usize = 10_000;
 pub const STREAM_CLOSED_TTL_MS: i64 = 5 * 60 * 1_000;
 
-/// Validate and normalize a stream event name (`bunqueue-ref/src/domain/types/jobStream.ts:61-76`).
+/// Validate and normalize a stream event name (`src/domain/types/jobStream.ts:61-76`).
 pub fn normalize_stream_event(raw: &str) -> XResult<String> {
     if raw.contains('\r') || raw.contains('\n') || raw.contains('\0') {
         return Err(XQueueError::validation(

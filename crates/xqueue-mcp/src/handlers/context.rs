@@ -65,7 +65,7 @@ impl McpContext {
             return tool_error(format!("Unknown MCP tool: '{name}'"));
         };
         if spec.optional && self.workflow_store.is_none() {
-            return tool_error("Workflow tools require BUNQUEUE_MCP_WORKFLOW_DB to be configured");
+            return tool_error("Workflow tools require XQUEUE_MCP_WORKFLOW_DB to be configured");
         }
 
         if let Some(meta_res) = self.call_dynamic_meta_tool(name, args, session_toolsets).await {
@@ -75,7 +75,7 @@ impl McpContext {
         // Enforce `session_toolsets` allowlist (`toolsets.ts:212-222`)
         if !is_dynamic_meta_tool(name) && !session_toolsets.contains(spec.toolset) {
             return tool_error(format!(
-                "{name} is not loaded; call bunqueue_enable_toolsets with [\"{}\"] first",
+                "{name} is not loaded; call xqueue_enable_toolsets with [\"{}\"] first",
                 spec.toolset
             ));
         }

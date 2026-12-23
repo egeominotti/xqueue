@@ -1,5 +1,5 @@
 //! Multi-level iterative flow-failure outbox propagation for PostgreSQL
-//! matching `bunqueue-ref/src/infrastructure/persistence/postgres/flowFailurePropagation.ts`.
+//! matching `src/infrastructure/persistence/postgres/flowFailurePropagation.ts`.
 
 use super::PostgresEngine;
 use super::codec::decode_pg_job;
@@ -30,7 +30,7 @@ impl PostgresEngine {
             let ns = &self.config.namespace;
             let rec = tx
                 .query_opt(
-                    "SELECT mode, error FROM bunqueue_flow_failures
+                    "SELECT mode, error FROM xqueue_flow_failures
                      WHERE namespace = $1 AND parent_id = $2 AND child_id = $3",
                     &[ns, &key.0, &key.1],
                 )
@@ -45,7 +45,7 @@ impl PostgresEngine {
             let edge_exists: bool = tx
                 .query_one(
                     "SELECT EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies
+                       SELECT 1 FROM xqueue_dependencies
                        WHERE namespace = $1 AND job_id = $2 AND dependency_id = $3
                      )",
                     &[ns, &key.0, &key.1],
@@ -59,14 +59,14 @@ impl PostgresEngine {
             }
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_flow_failures
+                    "DELETE FROM xqueue_flow_failures
                      WHERE namespace = $1 AND parent_id = $2 AND child_id = $3",
                     &[ns, &key.0, &key.1],
                 )
                 .await;
             let child_row = tx
                 .query_opt(
-                    "SELECT payload, state FROM bunqueue_jobs
+                    "SELECT payload, state FROM xqueue_jobs
                      WHERE namespace = $1 AND id = $2 FOR UPDATE",
                     &[ns, &key.1],
                 )

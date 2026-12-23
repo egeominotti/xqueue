@@ -1,5 +1,5 @@
 //! PostgreSQL flow child-failure policies (`Fail`, `Continue`, `Ignore`, `Remove`)
-//! matching `bunqueue-ref/src/infrastructure/persistence/postgres/flowFailures.ts:103-273`.
+//! matching `src/infrastructure/persistence/postgres/flowFailures.ts:103-273`.
 
 use super::PostgresEngine;
 use super::codec::{decode_pg_job, encode_dlq_entry, encode_pg_job};
@@ -58,7 +58,7 @@ impl PostgresEngine {
         let parent_id_s = parent_id.to_string_owned();
         let row = tx
             .query_opt(
-                "SELECT payload, state FROM bunqueue_jobs
+                "SELECT payload, state FROM xqueue_jobs
                  WHERE namespace = $1 AND id = $2 FOR UPDATE",
                 &[&self.config.namespace, &parent_id_s],
             )
@@ -112,14 +112,14 @@ impl PostgresEngine {
         let dlq = xqueue_core::dlq::build_dlq_entry(parent.clone(), FailureReason::Unknown, Some(msg.clone()), now, vec![]);
         let dlq_bytes = encode_dlq_entry(&dlq);
         let parent_payload = encode_pg_job(&parent);
-        tx.execute("DELETE FROM bunqueue_dependencies WHERE namespace = $1 AND job_id = $2", &[ns, &parent_id_s])
+        tx.execute("DELETE FROM xqueue_dependencies WHERE namespace = $1 AND job_id = $2", &[ns, &parent_id_s])
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        tx.execute("DELETE FROM bunqueue_flow_failures WHERE namespace = $1 AND parent_id = $2", &[ns, &parent_id_s])
+        tx.execute("DELETE FROM xqueue_flow_failures WHERE namespace = $1 AND parent_id = $2", &[ns, &parent_id_s])
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         tx.execute(
-            "UPDATE bunqueue_jobs
+            "UPDATE xqueue_jobs
              SET payload = $1, last_heartbeat = NULL, state_meta = NULL,
                  state = 'failed', completed_at = $2, error = $3,
                  failure_reason = 'unknown', dlq_entry = $4, dlq_retry_state = NULL,
@@ -143,11 +143,11 @@ impl PostgresEngine {
             let gp_s = gp_id.to_string_owned();
             let inserted = tx
                 .query_opt(
-                    "INSERT INTO bunqueue_flow_failures
+                    "INSERT INTO xqueue_flow_failures
                        (namespace, parent_id, child_id, child_queue, mode, error, created_at)
                      SELECT $1, $2, $3, $4, $5, $6, $7
                      WHERE EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies
+                       SELECT 1 FROM xqueue_dependencies
                        WHERE namespace = $1 AND job_id = $2 AND dependency_id = $3
                      )
                      ON CONFLICT (namespace, parent_id, child_id) DO UPDATE SET
@@ -191,7 +191,7 @@ impl PostgresEngine {
 
         if matches!(mode, FlowFailureMode::Ignore | FlowFailureMode::Continue) {
             tx.execute(
-                "INSERT INTO bunqueue_flow_failures
+                "INSERT INTO xqueue_flow_failures
                    (namespace, parent_id, child_id, child_queue, mode, error, created_at)
                  VALUES ($1, $2, $3, $4, $5, $6, $7)
                  ON CONFLICT (namespace, parent_id, child_id) DO UPDATE SET
@@ -214,7 +214,7 @@ impl PostgresEngine {
         };
 
         tx.execute(
-            "DELETE FROM bunqueue_dependencies
+            "DELETE FROM xqueue_dependencies
              WHERE namespace = $1 AND job_id = $2 AND dependency_id = ANY($3)",
             &[ns, &parent_id_s, &released],
         )
@@ -229,7 +229,7 @@ impl PostgresEngine {
         if parent_state == "active" {
             let new_payload = encode_pg_job(&parent);
             tx.execute(
-                "UPDATE bunqueue_jobs SET payload = $1, version = version + 1
+                "UPDATE xqueue_jobs SET payload = $1, version = version + 1
                  WHERE namespace = $2 AND id = $3",
                 &[&new_payload, ns, &parent_id_s],
             )
@@ -240,10 +240,10 @@ impl PostgresEngine {
 
         let unresolved: i64 = tx
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_dependencies AS d
+                "SELECT COUNT(*) FROM xqueue_dependencies AS d
                  WHERE d.namespace = $1 AND d.job_id = $2
                    AND NOT EXISTS (
-                     SELECT 1 FROM bunqueue_completions AS c
+                     SELECT 1 FROM xqueue_completions AS c
                      WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id
                    )",
                 &[ns, &parent_id_s],
@@ -261,7 +261,7 @@ impl PostgresEngine {
         parent.state = JobState::from_str_opt(next_state);
         let new_payload = encode_pg_job(&parent);
         tx.execute(
-            "UPDATE bunqueue_jobs SET payload = $1, state = $2, version = version + 1
+            "UPDATE xqueue_jobs SET payload = $1, state = $2, version = version + 1
              WHERE namespace = $3 AND id = $4",
             &[&new_payload, &next_state, ns, &parent_id_s],
         )
@@ -269,7 +269,7 @@ impl PostgresEngine {
         .map_err(|e| XQueueError::Storage(e.to_string()))?;
         if promoted {
             let _ = tx
-                .execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[&parent.queue])
+                .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&parent.queue])
                 .await;
         }
         Ok(FlowFailureOutcome {

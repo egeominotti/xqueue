@@ -132,7 +132,7 @@ impl GroupScheduler {
         count
     }
 
-    /// Compute GroupStatus (`paused | limited | maxed | waiting`) matching bunqueue's `groupLimiterStatus.ts`.
+    /// Compute GroupStatus (`paused | limited | maxed | waiting`) matching xqueue's `groupLimiterStatus.ts`.
     pub fn group_status(
         &self,
         group: GroupSym,

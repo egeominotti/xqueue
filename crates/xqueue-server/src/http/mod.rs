@@ -1,4 +1,4 @@
-//! Complete `axum 0.8` HTTP / REST / SSE / WebSocket Server with 100% bunqueue v2.10.2 parity.
+//! Complete `axum 0.8` HTTP / REST / SSE / WebSocket Server with 100% xqueue parity.
 //!
 //! Covers:
 //! - Health/Readiness/Liveness (`GET|HEAD /health`, `/healthz`, `/live`, `/ready`)

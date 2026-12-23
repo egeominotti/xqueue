@@ -7,7 +7,7 @@ use std::time::Instant;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{
     CompactJobId, EventType, Job, JobEvent, JobInput, JobLocation, JobRecord, JobState,
-    generate_job_id, now_ms,
+    generate_job_id_for_shard, now_ms,
 };
 
 impl ShardedMemoryEngine {
@@ -42,7 +42,11 @@ impl ShardedMemoryEngine {
         Ok(())
     }
 
-    pub(crate) async fn push_impl(&self, queue: &str, mut input: JobInput) -> XResult<Job> {
+    pub(crate) async fn push_impl(&self, queue: &str, input: JobInput) -> XResult<Job> {
+        self.push_sync(queue, input)
+    }
+
+    pub(crate) fn push_sync(&self, queue: &str, mut input: JobInput) -> XResult<Job> {
         let t0 = Instant::now();
         xqueue_core::validation::validate_queue_name(queue)?;
         xqueue_core::validation::validate_and_normalize_job_input(&mut input)?;
@@ -144,7 +148,7 @@ impl ShardedMemoryEngine {
             .custom_id
             .as_deref()
             .map(CompactJobId::from_str_smart)
-            .unwrap_or_else(generate_job_id);
+            .unwrap_or_else(|| generate_job_id_for_shard(sidx));
         let durable = input.durable;
         let unique_key = input.unique_key.clone();
         let dedup_ttl = input.dedup.as_ref().and_then(|d| d.ttl);
@@ -170,6 +174,10 @@ impl ShardedMemoryEngine {
                 (Vec::new(), Vec::new())
             };
 
+        if input.deferred_failure.is_some() {
+            self.has_deferred_failure
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let mut rec = JobRecord::from_input(id.clone(), qid, input, now, &self.interner);
         if unmet_deps.is_empty() && rec.state == JobState::WaitingChildren {
             rec.state = if rec.run_at > now {

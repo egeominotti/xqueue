@@ -1,4 +1,4 @@
-//! Recursive sub-workflow compensation tests matching bunqueue `compensationChild.ts`:
+//! Recursive sub-workflow compensation tests matching xqueue `compensationChild.ts`:
 //! normal recursive unwind, committed child pivot error, stuck child resume, and abandoned child.
 
 use parking_lot::Mutex;

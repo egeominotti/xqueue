@@ -44,13 +44,13 @@ impl PostgresEngine {
     ) -> XResult<QueueClaimState> {
         let _ = tx
             .query_opt(
-                "SELECT 1 FROM bunqueue_brokers WHERE namespace = $1 AND broker_id = $2 FOR KEY SHARE",
+                "SELECT 1 FROM xqueue_brokers WHERE namespace = $1 AND broker_id = $2 FOR KEY SHARE",
                 &[&self.config.namespace, &self.config.broker_id],
             )
             .await;
         let _ = tx
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                "INSERT INTO xqueue_queue_state(namespace, queue) VALUES ($1, $2) ON CONFLICT DO NOTHING",
                 &[&self.config.namespace, &queue],
             )
             .await;
@@ -59,7 +59,7 @@ impl PostgresEngine {
                 "SELECT paused, rate_limit, rate_count, rate_duration_ms, rate_window_started_at,
                         concurrency_limit, concurrency_expires_at, group_sequence,
                         floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-                 FROM bunqueue_queue_state WHERE namespace = $1 AND queue = $2 FOR UPDATE",
+                 FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2 FOR UPDATE",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -93,7 +93,7 @@ impl PostgresEngine {
         let has_expired: bool = client
             .query_one(
                 "SELECT EXISTS (
-                    SELECT 1 FROM bunqueue_jobs
+                    SELECT 1 FROM xqueue_jobs
                     WHERE namespace = $1 AND queue = $2
                       AND state IN ('waiting','prioritized','delayed')
                       AND ttl IS NOT NULL
@@ -121,13 +121,13 @@ impl PostgresEngine {
             .unwrap_or_else(|_| now_ms());
         let rows = tx
             .query(
-                "SELECT j.id FROM bunqueue_jobs AS j
+                "SELECT j.id FROM xqueue_jobs AS j
                  WHERE j.namespace = $1 AND j.queue = $2
                    AND j.state IN ('waiting','prioritized','delayed')
                    AND j.ttl IS NOT NULL AND j.created_at + j.ttl < $3
                    AND NOT EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies AS d
-                       JOIN bunqueue_jobs AS c
+                       SELECT 1 FROM xqueue_dependencies AS d
+                       JOIN xqueue_jobs AS c
                          ON c.namespace = d.namespace AND c.id = d.job_id
                        WHERE d.namespace = $1 AND d.dependency_id = j.id
                          AND c.state IN ('waiting','prioritized','delayed','waiting-children','active')
@@ -146,16 +146,16 @@ impl PostgresEngine {
         }
         let ns = &self.config.namespace;
         let _ = tx
-            .execute("DELETE FROM bunqueue_job_logs WHERE namespace = $1 AND job_id = ANY($2)", &[ns, &ids])
+            .execute("DELETE FROM xqueue_job_logs WHERE namespace = $1 AND job_id = ANY($2)", &[ns, &ids])
             .await;
         let _ = tx
-            .execute("DELETE FROM bunqueue_flow_failures WHERE namespace = $1 AND parent_id = ANY($2)", &[ns, &ids])
+            .execute("DELETE FROM xqueue_flow_failures WHERE namespace = $1 AND parent_id = ANY($2)", &[ns, &ids])
             .await;
         let _ = tx
-            .execute("DELETE FROM bunqueue_dependencies WHERE namespace = $1 AND job_id = ANY($2)", &[ns, &ids])
+            .execute("DELETE FROM xqueue_dependencies WHERE namespace = $1 AND job_id = ANY($2)", &[ns, &ids])
             .await;
         let deleted = tx
-            .execute("DELETE FROM bunqueue_jobs WHERE namespace = $1 AND id = ANY($2)", &[ns, &ids])
+            .execute("DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = ANY($2)", &[ns, &ids])
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
@@ -174,17 +174,17 @@ impl PostgresEngine {
         let ready_cnt: i64 = tx
             .query_one(
                 "SELECT COUNT(*) FROM (
-                    SELECT 1 FROM bunqueue_jobs AS j
+                    SELECT 1 FROM xqueue_jobs AS j
                     WHERE j.namespace = $1 AND j.queue = $2
                       AND j.state IN ('waiting','prioritized','delayed')
                       AND j.run_at <= $3
                       AND (j.ttl IS NULL OR j.created_at + j.ttl >= $3)
                       AND ($4::TEXT[] = '{}' OR j.tags @> $4)
                       AND NOT EXISTS (
-                          SELECT 1 FROM bunqueue_dependencies AS d
+                          SELECT 1 FROM xqueue_dependencies AS d
                           WHERE d.namespace = j.namespace AND d.job_id = j.id
                             AND NOT EXISTS (
-                                SELECT 1 FROM bunqueue_completions AS c
+                                SELECT 1 FROM xqueue_completions AS c
                                 WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id
                             )
                       )

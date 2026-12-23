@@ -20,7 +20,7 @@ impl PostgresEngine {
         if job.custom_id.is_some()
             && let Some(row) = tx
                 .query_opt(
-                    "SELECT payload, state FROM bunqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
+                    "SELECT payload, state FROM xqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
                     &[&self.config.namespace, &id_str],
                 )
                 .await
@@ -36,7 +36,7 @@ impl PostgresEngine {
                 return Ok(existing);
             }
             tx.execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id_str],
             )
             .await
@@ -46,7 +46,7 @@ impl PostgresEngine {
         if let Some(ref uk) = job.unique_key
             && let Some(row) = tx
                 .query_opt(
-                    "SELECT id, payload, state, unique_expires_at FROM bunqueue_jobs
+                    "SELECT id, payload, state, unique_expires_at FROM xqueue_jobs
                      WHERE namespace = $1 AND queue = $2 AND unique_key = $3
                        AND state IN ('waiting','prioritized','delayed','waiting-children','active')
                      FOR UPDATE",
@@ -97,7 +97,7 @@ impl PostgresEngine {
         let parent_str = job_to_save.parent_id.as_ref().map(|p| p.to_string_owned());
 
         tx.execute(
-            "INSERT INTO bunqueue_jobs (
+            "INSERT INTO xqueue_jobs (
                 namespace, id, queue, payload, state, run_at, created_at,
                 attempts, max_attempts, ttl, timeout, priority, lifo, group_id,
                 weight, tags, unique_key, unique_expires_at, custom_id, parent_id
@@ -134,7 +134,7 @@ impl PostgresEngine {
 
         for dep in &job_to_save.depends_on {
             tx.execute(
-                "INSERT INTO bunqueue_dependencies(namespace, job_id, dependency_id)
+                "INSERT INTO xqueue_dependencies(namespace, job_id, dependency_id)
                  VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
                 &[&self.config.namespace, &id_str, &dep.to_string_owned()],
             )
@@ -161,7 +161,7 @@ impl PostgresEngine {
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let saved = self.insert_job_tx(&tx, &job, now, group_max, None).await?;
-        tx.execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[&queue])
+        tx.execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&queue])
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         tx.commit()
@@ -209,7 +209,7 @@ impl PostgresEngine {
                 .await?;
             ids.push(saved.id);
         }
-        tx.execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[&queue])
+        tx.execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&queue])
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         tx.commit()

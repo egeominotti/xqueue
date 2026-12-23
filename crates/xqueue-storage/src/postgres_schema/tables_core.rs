@@ -1,17 +1,17 @@
 //! Core PostgreSQL schema v31 sequences, jobs, dependencies, flow, queue, and group tables.
 
 pub const TABLES_CORE_DDL: &str = r#"
-CREATE SEQUENCE IF NOT EXISTS bunqueue_event_commit_seq AS BIGINT CACHE 1;
-CREATE SEQUENCE IF NOT EXISTS bunqueue_group_order_seq AS BIGINT CACHE 1;
-CREATE SEQUENCE IF NOT EXISTS bunqueue_relay_mid_seq AS BIGINT CACHE 1;
+CREATE SEQUENCE IF NOT EXISTS xqueue_event_commit_seq AS BIGINT CACHE 1;
+CREATE SEQUENCE IF NOT EXISTS xqueue_group_order_seq AS BIGINT CACHE 1;
+CREATE SEQUENCE IF NOT EXISTS xqueue_relay_mid_seq AS BIGINT CACHE 1;
 
-CREATE TABLE IF NOT EXISTS bunqueue_schema_migrations (
+CREATE TABLE IF NOT EXISTS xqueue_schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at BIGINT NOT NULL,
     min_compatible_version INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_jobs (
+CREATE TABLE IF NOT EXISTS xqueue_jobs (
     namespace TEXT NOT NULL,
     id TEXT NOT NULL,
     queue TEXT NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_jobs (
     priority DOUBLE PRECISION NOT NULL DEFAULT 0,
     lifo BOOLEAN NOT NULL DEFAULT FALSE,
     group_id TEXT,
-    group_order BIGINT NOT NULL DEFAULT nextval('bunqueue_group_order_seq'),
+    group_order BIGINT NOT NULL DEFAULT nextval('xqueue_group_order_seq'),
     weight BIGINT NOT NULL DEFAULT 1,
     tags TEXT[] NOT NULL DEFAULT '{}',
     unique_key TEXT,
@@ -53,49 +53,49 @@ CREATE TABLE IF NOT EXISTS bunqueue_jobs (
     PRIMARY KEY (namespace, id)
 );
 
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_ready_idx
-    ON bunqueue_jobs (namespace, queue, priority DESC, run_at, id)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_ready_idx
+    ON xqueue_jobs (namespace, queue, priority DESC, run_at, id)
     WHERE state IN ('waiting','prioritized','delayed');
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_state_idx
-    ON bunqueue_jobs (namespace, queue, state, created_at, id);
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_lease_idx
-    ON bunqueue_jobs (namespace, lease_until)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_state_idx
+    ON xqueue_jobs (namespace, queue, state, created_at, id);
+CREATE INDEX IF NOT EXISTS xqueue_jobs_lease_idx
+    ON xqueue_jobs (namespace, lease_until)
     WHERE state = 'active';
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_broker_session_lease_idx
-    ON bunqueue_jobs (namespace, lease_broker_id, lease_broker_session_id, id)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_broker_session_lease_idx
+    ON xqueue_jobs (namespace, lease_broker_id, lease_broker_session_id, id)
     WHERE state = 'active';
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_parent_idx
-    ON bunqueue_jobs (namespace, parent_id)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_parent_idx
+    ON xqueue_jobs (namespace, parent_id)
     WHERE parent_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_group_ready_idx
-    ON bunqueue_jobs (namespace, queue, group_id, priority ASC, run_at ASC, group_order ASC, id ASC)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_group_ready_idx
+    ON xqueue_jobs (namespace, queue, group_id, priority ASC, run_at ASC, group_order ASC, id ASC)
     WHERE group_id IS NOT NULL AND state IN ('waiting','prioritized','delayed');
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_group_active_idx
-    ON bunqueue_jobs (namespace, queue, group_id)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_group_active_idx
+    ON xqueue_jobs (namespace, queue, group_id)
     WHERE group_id IS NOT NULL AND state = 'active';
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_fifo_ready_idx
-    ON bunqueue_jobs (namespace, queue, priority DESC, run_at ASC, id ASC)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_fifo_ready_idx
+    ON xqueue_jobs (namespace, queue, priority DESC, run_at ASC, id ASC)
     WHERE group_id IS NULL AND NOT lifo AND state IN ('waiting','prioritized','delayed');
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_lifo_ready_idx
-    ON bunqueue_jobs (namespace, queue, priority DESC, id DESC)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_lifo_ready_idx
+    ON xqueue_jobs (namespace, queue, priority DESC, id DESC)
     WHERE group_id IS NULL AND lifo AND state IN ('waiting','prioritized','delayed');
-CREATE INDEX IF NOT EXISTS bunqueue_jobs_tags_gin_idx
-    ON bunqueue_jobs USING GIN (tags)
+CREATE INDEX IF NOT EXISTS xqueue_jobs_tags_gin_idx
+    ON xqueue_jobs USING GIN (tags)
     WHERE state IN ('waiting','prioritized','delayed');
-CREATE UNIQUE INDEX IF NOT EXISTS bunqueue_jobs_live_unique_key_idx
-    ON bunqueue_jobs (namespace, queue, unique_key)
+CREATE UNIQUE INDEX IF NOT EXISTS xqueue_jobs_live_unique_key_idx
+    ON xqueue_jobs (namespace, queue, unique_key)
     WHERE unique_key IS NOT NULL AND state IN ('waiting','prioritized','delayed','waiting-children','active');
 
-CREATE TABLE IF NOT EXISTS bunqueue_dependencies (
+CREATE TABLE IF NOT EXISTS xqueue_dependencies (
     namespace TEXT NOT NULL,
     job_id TEXT NOT NULL,
     dependency_id TEXT NOT NULL,
     PRIMARY KEY (namespace, job_id, dependency_id)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_dependencies_reverse_idx
-    ON bunqueue_dependencies (namespace, dependency_id, job_id);
+CREATE INDEX IF NOT EXISTS xqueue_dependencies_reverse_idx
+    ON xqueue_dependencies (namespace, dependency_id, job_id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_completions (
+CREATE TABLE IF NOT EXISTS xqueue_completions (
     namespace TEXT NOT NULL,
     job_id TEXT NOT NULL,
     queue TEXT NOT NULL,
@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_completions (
     PRIMARY KEY (namespace, job_id)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_flow_failures (
+CREATE TABLE IF NOT EXISTS xqueue_flow_failures (
     namespace TEXT NOT NULL,
     parent_id TEXT NOT NULL,
     child_id TEXT NOT NULL,
@@ -115,14 +115,14 @@ CREATE TABLE IF NOT EXISTS bunqueue_flow_failures (
     PRIMARY KEY (namespace, parent_id, child_id)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_repeat_links (
+CREATE TABLE IF NOT EXISTS xqueue_repeat_links (
     namespace TEXT NOT NULL,
     original_id TEXT NOT NULL,
     successor_id TEXT NOT NULL,
     PRIMARY KEY (namespace, original_id)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_queue_state (
+CREATE TABLE IF NOT EXISTS xqueue_queue_state (
     namespace TEXT NOT NULL,
     queue TEXT NOT NULL,
     paused BOOLEAN NOT NULL DEFAULT FALSE,
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_queue_state (
     PRIMARY KEY (namespace, queue)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_group_state (
+CREATE TABLE IF NOT EXISTS xqueue_group_state (
     namespace TEXT NOT NULL,
     queue TEXT NOT NULL,
     group_id TEXT NOT NULL,

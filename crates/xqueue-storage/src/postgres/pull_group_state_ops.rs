@@ -1,5 +1,5 @@
 //! PostgreSQL group state sequencing, rate-window refresh, and post-claim turn commits
-//! matching `bunqueue-ref/src/infrastructure/persistence/postgres/groupClaims.ts`.
+//! matching `src/infrastructure/persistence/postgres/groupClaims.ts`.
 
 use super::PostgresEngine;
 use std::collections::BTreeMap;
@@ -7,7 +7,7 @@ use xqueue_core::GroupPullOptions;
 use xqueue_core::error::{XQueueError, XResult};
 
 impl PostgresEngine {
-    /// Assign initial durable `last_served` positions in `bunqueue_group_state` for pending groups.
+    /// Assign initial durable `last_served` positions in `xqueue_group_state` for pending groups.
     pub(crate) async fn ensure_group_states_tx(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
@@ -18,8 +18,8 @@ impl PostgresEngine {
             .query(
                 "WITH unsequenced AS (
                     SELECT j.group_id, MIN(j.group_order) AS first_order
-                    FROM bunqueue_jobs AS j
-                    LEFT JOIN bunqueue_group_state AS g
+                    FROM xqueue_jobs AS j
+                    LEFT JOIN xqueue_group_state AS g
                       ON g.namespace = j.namespace AND g.queue = j.queue AND g.group_id = j.group_id
                     WHERE j.namespace = $1 AND j.queue = $2
                       AND j.group_id IS NOT NULL
@@ -30,11 +30,11 @@ impl PostgresEngine {
                     SELECT group_id, row_number() OVER (ORDER BY first_order, group_id) AS pos
                     FROM unsequenced
                  )
-                 INSERT INTO bunqueue_group_state (namespace, queue, group_id, last_served)
+                 INSERT INTO xqueue_group_state (namespace, queue, group_id, last_served)
                  SELECT $1, $2, group_id, $3 + pos FROM ordered
                  ON CONFLICT (namespace, queue, group_id) DO UPDATE
                    SET last_served = EXCLUDED.last_served
-                   WHERE bunqueue_group_state.last_served = 0
+                   WHERE xqueue_group_state.last_served = 0
                  RETURNING group_id",
                 &[&self.config.namespace, &queue, &sequence],
             )
@@ -46,7 +46,7 @@ impl PostgresEngine {
         let next = sequence + rows.len() as i64;
         let _ = tx
             .execute(
-                "UPDATE bunqueue_queue_state SET group_sequence = $1 WHERE namespace = $2 AND queue = $3",
+                "UPDATE xqueue_queue_state SET group_sequence = $1 WHERE namespace = $2 AND queue = $3",
                 &[&next, &self.config.namespace, &queue],
             )
             .await;
@@ -66,7 +66,7 @@ impl PostgresEngine {
             .map(|l| l.duration.max(1));
         let _ = tx
             .execute(
-                "UPDATE bunqueue_group_state AS g
+                "UPDATE xqueue_group_state AS g
                  SET rate_window_started_at = $3, rate_count = 0
                  WHERE g.namespace = $1 AND g.queue = $2
                    AND COALESCE(g.rate_duration_ms, $4) IS NOT NULL
@@ -79,7 +79,7 @@ impl PostgresEngine {
         Ok(())
     }
 
-    /// Update `bunqueue_group_state.last_served`, `rate_count`, and `bunqueue_queue_state.group_sequence`.
+    /// Update `xqueue_group_state.last_served`, `rate_count`, and `xqueue_queue_state.group_sequence`.
     pub(crate) async fn commit_group_claims_tx(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
@@ -103,7 +103,7 @@ impl PostgresEngine {
         for (gid, (last_served, weight_sum)) in turns {
             let _ = tx
                 .execute(
-                    "UPDATE bunqueue_group_state
+                    "UPDATE xqueue_group_state
                      SET last_served = $1,
                          rate_count = rate_count + CASE WHEN ($2 OR rate_limit IS NOT NULL) THEN $3 ELSE 0 END,
                          last_worker_concurrency = COALESCE($4, last_worker_concurrency)
@@ -122,7 +122,7 @@ impl PostgresEngine {
         }
         let _ = tx
             .execute(
-                "UPDATE bunqueue_queue_state SET group_sequence = $1 WHERE namespace = $2 AND queue = $3",
+                "UPDATE xqueue_queue_state SET group_sequence = $1 WHERE namespace = $2 AND queue = $3",
                 &[&next_seq, &self.config.namespace, &queue],
             )
             .await;

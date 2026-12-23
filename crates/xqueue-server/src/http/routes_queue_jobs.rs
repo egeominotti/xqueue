@@ -33,23 +33,21 @@ pub(super) async fn handle_queue_jobs_route(
                 Err(e) => return err_resp(StatusCode::BAD_REQUEST, e, &state.cors, req_origin),
             };
             if *method == Method::POST {
-                let body = match read_json_body(req, false).await {
+                let mut body = match read_json_body(req, false).await {
                     Ok(b) => b,
                     Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
                 };
-                // Fixed 19-field allowlist matching `http-routes/queueJobs.ts:44-72`
-                let mut cmd = serde_json::Map::new();
-                cmd.insert("cmd".into(), serde_json::json!("PUSH"));
-                cmd.insert("queue".into(), serde_json::json!(queue));
-                cmd.insert(
-                    "name".into(),
-                    body.get("name")
-                        .and_then(|v| v.as_str())
-                        .map(|s| serde_json::json!(s))
-                        .unwrap_or_else(|| serde_json::json!("default")),
-                );
-                if let Some(v) = body.get("maxAttempts").or_else(|| body.get("attempts")) {
-                    cmd.insert("maxAttempts".into(), v.clone());
+                // Fixed 19-field allowlist matching `http-routes/queueJobs.ts:44-72` (zero-clone moves)
+                let mut cmd = serde_json::Map::with_capacity(body.len() + 3);
+                cmd.insert("cmd".into(), serde_json::Value::String("PUSH".into()));
+                cmd.insert("queue".into(), serde_json::Value::String(queue));
+                let name_val = match body.remove("name") {
+                    Some(v @ serde_json::Value::String(_)) => v,
+                    _ => serde_json::Value::String("default".into()),
+                };
+                cmd.insert("name".into(), name_val);
+                if let Some(v) = body.remove("maxAttempts").or_else(|| body.remove("attempts")) {
+                    cmd.insert("maxAttempts".into(), v);
                 }
                 for key in [
                     "data",
@@ -70,8 +68,8 @@ pub(super) async fn handle_queue_jobs_route(
                     "lifo",
                     "repeat",
                 ] {
-                    if let Some(v) = body.get(key) {
-                        cmd.insert(key.into(), v.clone());
+                    if let Some(v) = body.remove(key) {
+                        cmd.insert(key.into(), v);
                     }
                 }
                 let r = run_cmd(state, serde_json::Value::Object(cmd)).await;

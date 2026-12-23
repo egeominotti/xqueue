@@ -15,23 +15,36 @@ pub fn validate_msgpack_frame(buf: &[u8]) -> XResult<()> {
 }
 
 /// Scan a single MessagePack value starting at `start`, returning the byte index immediately
-/// after the value. Completely iterative (zero recursion) and O(n) time, O(depth) stack.
+/// after the value. Completely iterative (zero recursion, zero heap allocation).
 pub fn scan_msgpack_value(buf: &[u8], start: usize, max_depth: usize) -> XResult<usize> {
+    scan_msgpack_value_flags(buf, start, max_depth).map(|(end, _)| end)
+}
+
+/// Same as `scan_msgpack_value`, also returning `needs_normalize = true` if any `Ext(0)`
+/// (`undefined`) or 64-bit integer (`0xcf`/`0xd3`) appears inside the scanned value.
+pub fn scan_msgpack_value_flags(
+    buf: &[u8],
+    start: usize,
+    max_depth: usize,
+) -> XResult<(usize, bool)> {
     if start >= buf.len() {
         return Err(XQueueError::InvalidFrame("Unexpected EOF".into()));
     }
-    // Stack holds remaining element counts per open container level.
-    let mut stack: Vec<usize> = Vec::with_capacity(16);
-    stack.push(1);
+    let cap = max_depth.min(MAX_MSGPACK_DEPTH);
+    let mut stack = [0usize; MAX_MSGPACK_DEPTH + 1];
+    let mut sp = 1usize;
+    stack[0] = 1;
     let mut pending: usize = 1;
     let mut pos = start;
+    let mut needs_normalize = false;
 
-    while let Some(rem) = stack.last_mut() {
-        if *rem == 0 {
-            stack.pop();
+    while sp > 0 {
+        let top = sp - 1;
+        if stack[top] == 0 {
+            sp -= 1;
             continue;
         }
-        *rem -= 1;
+        stack[top] -= 1;
         pending -= 1;
 
         if pos >= buf.len() {
@@ -41,144 +54,150 @@ pub fn scan_msgpack_value(buf: &[u8], start: usize, max_depth: usize) -> XResult
         pos += 1;
 
         match tag {
-            // positive fixint 0x00..=0x7f, nil 0xc0, false 0xc2, true 0xc3, negative fixint 0xe0..=0xff
             0x00..=0x7f | 0xc0 | 0xc2 | 0xc3 | 0xe0..=0xff => {}
-            // Never used opcode
             0xc1 => {
                 return Err(XQueueError::InvalidFrame("Reserved opcode 0xc1".into()));
             }
-            // fixmap 0x80..=0x8f
             0x80..=0x8f => {
                 let count = (tag & 0x0f) as usize;
-                push_container(&mut stack, &mut pending, count * 2, buf.len() - pos, max_depth)?;
+                push_container(&mut stack, &mut sp, &mut pending, count * 2, buf.len() - pos, cap)?;
             }
-            // fixarray 0x90..=0x9f
             0x90..=0x9f => {
                 let count = (tag & 0x0f) as usize;
-                push_container(&mut stack, &mut pending, count, buf.len() - pos, max_depth)?;
+                push_container(&mut stack, &mut sp, &mut pending, count, buf.len() - pos, cap)?;
             }
-            // fixstr 0xa0..=0xbf
             0xa0..=0xbf => {
                 let len = (tag & 0x1f) as usize;
                 pos = check_utf8_slice(buf, pos, len)?;
             }
-            // bin8
             0xc4 => {
                 let len = read_u8(buf, &mut pos)? as usize;
                 pos = skip_bytes(buf, pos, len)?;
             }
-            // bin16
             0xc5 => {
                 let len = read_u16(buf, &mut pos)? as usize;
                 pos = skip_bytes(buf, pos, len)?;
             }
-            // bin32
             0xc6 => {
                 let len = read_u32(buf, &mut pos)? as usize;
                 pos = skip_bytes(buf, pos, len)?;
             }
-            // ext8
             0xc7 => {
                 let len = read_u8(buf, &mut pos)? as usize;
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, len)?;
             }
-            // ext16
             0xc8 => {
                 let len = read_u16(buf, &mut pos)? as usize;
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, len)?;
             }
-            // ext32
             0xc9 => {
                 let len = read_u32(buf, &mut pos)? as usize;
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, len)?;
             }
-            // float32 / uint32 / int32
             0xca | 0xce | 0xd2 => pos = skip_bytes(buf, pos, 4)?,
-            // float64 / uint64 / int64
-            0xcb | 0xcf | 0xd3 => pos = skip_bytes(buf, pos, 8)?,
-            // uint8 / int8
+            0xcb => pos = skip_bytes(buf, pos, 8)?,
+            0xcf | 0xd3 => {
+                needs_normalize = true;
+                pos = skip_bytes(buf, pos, 8)?;
+            }
             0xcc | 0xd0 => pos = skip_bytes(buf, pos, 1)?,
-            // uint16 / int16
             0xcd | 0xd1 => pos = skip_bytes(buf, pos, 2)?,
-            // fixext 1, 2, 4, 8, 16
             0xd4 => {
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, 1)?;
             }
             0xd5 => {
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, 2)?;
             }
             0xd6 => {
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, 4)?;
             }
             0xd7 => {
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, 8)?;
             }
             0xd8 => {
                 let ext_type = read_i8(buf, &mut pos)?;
                 check_ext_type(ext_type)?;
+                if ext_type == 0 {
+                    needs_normalize = true;
+                }
                 pos = skip_bytes(buf, pos, 16)?;
             }
-            // str8
             0xd9 => {
                 let len = read_u8(buf, &mut pos)? as usize;
                 pos = check_utf8_slice(buf, pos, len)?;
             }
-            // str16
             0xda => {
                 let len = read_u16(buf, &mut pos)? as usize;
                 pos = check_utf8_slice(buf, pos, len)?;
             }
-            // str32
             0xdb => {
                 let len = read_u32(buf, &mut pos)? as usize;
                 pos = check_utf8_slice(buf, pos, len)?;
             }
-            // array16
             0xdc => {
                 let count = read_u16(buf, &mut pos)? as usize;
-                push_container(&mut stack, &mut pending, count, buf.len() - pos, max_depth)?;
+                push_container(&mut stack, &mut sp, &mut pending, count, buf.len() - pos, cap)?;
             }
-            // array32
             0xdd => {
                 let count = read_u32(buf, &mut pos)? as usize;
-                push_container(&mut stack, &mut pending, count, buf.len() - pos, max_depth)?;
+                push_container(&mut stack, &mut sp, &mut pending, count, buf.len() - pos, cap)?;
             }
-            // map16
             0xde => {
                 let count = read_u16(buf, &mut pos)? as usize;
-                push_container(&mut stack, &mut pending, count * 2, buf.len() - pos, max_depth)?;
+                push_container(&mut stack, &mut sp, &mut pending, count * 2, buf.len() - pos, cap)?;
             }
-            // map32
             0xdf => {
                 let count = read_u32(buf, &mut pos)? as usize;
                 let needed = count
                     .checked_mul(2)
                     .ok_or_else(|| XQueueError::InvalidFrame("Map length overflow".into()))?;
-                push_container(&mut stack, &mut pending, needed, buf.len() - pos, max_depth)?;
+                push_container(&mut stack, &mut sp, &mut pending, needed, buf.len() - pos, cap)?;
             }
         }
     }
 
-    Ok(pos)
+    Ok((pos, needs_normalize))
 }
 
 #[inline]
 fn push_container(
-    stack: &mut Vec<usize>,
+    stack: &mut [usize; MAX_MSGPACK_DEPTH + 1],
+    sp: &mut usize,
     pending: &mut usize,
     needed: usize,
     remaining_bytes: usize,
@@ -187,7 +206,7 @@ fn push_container(
     if needed == 0 {
         return Ok(());
     }
-    if stack.len() >= max_depth {
+    if *sp >= max_depth {
         return Err(XQueueError::InvalidFrame(format!(
             "MessagePack nesting depth exceeds maximum {max_depth}"
         )));
@@ -201,7 +220,8 @@ fn push_container(
         ));
     }
     *pending = next_pending;
-    stack.push(needed);
+    stack[*sp] = needed;
+    *sp += 1;
     Ok(())
 }
 

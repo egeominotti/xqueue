@@ -6,7 +6,7 @@ use xqueue_engine::EngineConfig;
 use xqueue_storage::postgres::PostgresConfig;
 use xqueue_storage::s3_backup::S3BackupConfig;
 
-pub const BUNQUEUE_COMPAT_VERSION: &str = "2.10.2";
+pub const XQUEUE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROTOCOL_VERSION: u32 = 3;
 pub const PROTOCOL_CAPABILITIES: [&str; 2] = ["pipelining", "separate-job-name"];
 
@@ -17,6 +17,14 @@ pub enum StorageDriverChoice {
     Memory,
     Sqlite,
     Postgres,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TcpIoEngine {
+    Auto,
+    IoUring,
+    Tokio,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +94,8 @@ pub struct ServerConfig {
     pub rate_limit_window_ms: u64,
     pub tcp_max_connections: usize,
     pub tcp_auth_timeout_ms: u64,
+    pub tcp_io_engine: TcpIoEngine,
+    pub tcp_workers: Option<usize>,
     pub shutdown_timeout_ms: u64,
     pub storage_driver: StorageDriverChoice,
     pub data_path: Option<PathBuf>,
@@ -122,6 +132,8 @@ impl Default for ServerConfig {
             rate_limit_window_ms: 60_000,
             tcp_max_connections: 1_000,
             tcp_auth_timeout_ms: 10_000,
+            tcp_io_engine: TcpIoEngine::Auto,
+            tcp_workers: None,
             shutdown_timeout_ms: 30_000,
             storage_driver: StorageDriverChoice::Auto,
             data_path: None,

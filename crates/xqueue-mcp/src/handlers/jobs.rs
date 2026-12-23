@@ -13,15 +13,15 @@ impl McpContext {
         args: &serde_json::Map<String, serde_json::Value>,
     ) -> Option<XResult<serde_json::Value>> {
         let res = match name {
-            "bunqueue_add_job" => self.handle_add_job(args).await,
-            "bunqueue_add_jobs_bulk" => self.handle_add_jobs_bulk(args).await,
-            "bunqueue_get_job" => async {
+            "xqueue_add_job" => self.handle_add_job(args).await,
+            "xqueue_add_jobs_bulk" => self.handle_add_jobs_bulk(args).await,
+            "xqueue_get_job" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let job = Queue::new("_", self.transport.clone()).get_job(id).await?;
                 Ok(serde_json::json!({ "job": job }))
             }
             .await,
-            "bunqueue_get_job_state" => async {
+            "xqueue_get_job_state" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let state = Queue::new("_", self.transport.clone())
                     .get_job_state(id)
@@ -29,7 +29,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "jobId": id, "state": state.as_str() }))
             }
             .await,
-            "bunqueue_get_job_result" => async {
+            "xqueue_get_job_result" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let result = Queue::new("_", self.transport.clone())
                     .get_result(id)
@@ -37,7 +37,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "jobId": id, "result": result }))
             }
             .await,
-            "bunqueue_get_job_by_custom_id" => async {
+            "xqueue_get_job_by_custom_id" => async {
                 let cid = req_str(args, "customId")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => Ok(serde_json::json!({
@@ -52,7 +52,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_wait_for_job" => async {
+            "xqueue_wait_for_job" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let timeout = arg_u64(args, "timeoutMs")
                     .or_else(|| arg_u64(args, "timeout"))
@@ -63,7 +63,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "jobId": id, "completed": completed, "result": result }))
             }
             .await,
-            "bunqueue_observe_job" => async {
+            "xqueue_observe_job" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let q = Queue::new("_", self.transport.clone());
                 let job = q.get_job(id).await?;
@@ -74,11 +74,11 @@ impl McpContext {
                     "state": state.as_str(),
                     "job": job,
                     "result": result,
-                    "suggestedTools": ["bunqueue_get_job_logs", "bunqueue_get_dlq"],
+                    "suggestedTools": ["xqueue_get_job_logs", "xqueue_get_dlq"],
                 }))
             }
             .await,
-            "bunqueue_get_progress" => async {
+            "xqueue_get_progress" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -92,7 +92,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_update_progress" => async {
+            "xqueue_update_progress" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let progress = arg_u64(args, "progress").unwrap_or(0).min(100) as u8;
                 let msg = arg_str(args, "message").map(ToString::to_string);
@@ -109,7 +109,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "success": true, "updated": true, "jobId": id, "progress": progress }))
             }
             .await,
-            "bunqueue_get_job_logs" => async {
+            "xqueue_get_job_logs" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -127,7 +127,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_add_job_log" => async {
+            "xqueue_add_job_log" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let msg = req_str(args, "message")?;
                 let lvl = arg_str(args, "level").unwrap_or("info");
@@ -149,7 +149,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "success": true, "added": true, "jobId": id }))
             }
             .await,
-            "bunqueue_clear_job_logs" => async {
+            "xqueue_clear_job_logs" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let keep_logs = arg_u64(args, "keepLogs").map(|n| n as usize);
                 match &self.transport {

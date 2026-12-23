@@ -29,7 +29,7 @@ impl PostgresEngine {
         let rows = tx
             .query(
                 "SELECT j.id, j.payload, j.weight, j.timeout, j.group_id
-                 FROM bunqueue_jobs AS j
+                 FROM xqueue_jobs AS j
                  WHERE j.namespace = $1 AND j.queue = $2
                    AND j.group_id IS NULL
                    AND j.state IN ('waiting','prioritized','delayed')
@@ -37,10 +37,10 @@ impl PostgresEngine {
                    AND (j.ttl IS NULL OR j.created_at + j.ttl >= $4)
                    AND ($5::TEXT[] = '{}' OR j.tags @> $5)
                    AND NOT EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies AS d
+                       SELECT 1 FROM xqueue_dependencies AS d
                        WHERE d.namespace = j.namespace AND d.job_id = j.id
                          AND NOT EXISTS (
-                             SELECT 1 FROM bunqueue_completions AS c
+                             SELECT 1 FROM xqueue_completions AS c
                              WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id
                          )
                    )
@@ -92,7 +92,7 @@ impl PostgresEngine {
             .query(
                 "WITH active AS (
                     SELECT group_id, COUNT(*)::bigint AS cnt
-                    FROM bunqueue_jobs
+                    FROM xqueue_jobs
                     WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL AND state = 'active'
                     GROUP BY group_id
                  ), capacities AS MATERIALIZED (
@@ -115,7 +115,7 @@ impl PostgresEngine {
                             ) - COALESCE(a.cnt, 0))
                             END
                           ) AS slot_available
-                        FROM bunqueue_group_state AS g
+                        FROM xqueue_group_state AS g
                         LEFT JOIN active AS a ON a.group_id = g.group_id
                         WHERE g.namespace = $1 AND g.queue = $2
                           AND ($6::text IS NULL OR g.group_id = $6::text)
@@ -135,16 +135,16 @@ impl PostgresEngine {
                         SELECT j.id, j.priority, j.run_at, j.group_order,
                                GREATEST(1, COALESCE(j.weight, 1)) AS weight,
                                ($9::TEXT[] = '{}' OR j.tags @> $9) AS tags_match
-                        FROM bunqueue_jobs AS j
+                        FROM xqueue_jobs AS j
                         WHERE j.namespace = $1 AND j.queue = $2 AND j.group_id = cap.group_id
                           AND j.state IN ('waiting','prioritized','delayed')
                           AND j.run_at <= $4
                           AND (j.ttl IS NULL OR j.created_at + j.ttl >= $4)
                           AND NOT EXISTS (
-                              SELECT 1 FROM bunqueue_dependencies AS d
+                              SELECT 1 FROM xqueue_dependencies AS d
                               WHERE d.namespace = j.namespace AND d.job_id = j.id
                                 AND NOT EXISTS (
-                                    SELECT 1 FROM bunqueue_completions AS c
+                                    SELECT 1 FROM xqueue_completions AS c
                                     WHERE c.namespace = d.namespace AND c.job_id = d.dependency_id
                                 )
                           )
@@ -167,7 +167,7 @@ impl PostgresEngine {
                  SELECT locked.id, locked.payload, locked.weight, locked.timeout, locked.group_id
                  FROM selected
                  CROSS JOIN LATERAL (
-                    SELECT j.* FROM bunqueue_jobs AS j
+                    SELECT j.* FROM xqueue_jobs AS j
                     WHERE j.namespace = $1 AND j.id = selected.id
                       AND j.state IN ('waiting','prioritized','delayed') AND j.run_at <= $3
                     FOR UPDATE OF j SKIP LOCKED

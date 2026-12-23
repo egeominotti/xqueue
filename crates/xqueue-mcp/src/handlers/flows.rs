@@ -66,13 +66,13 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> Option<XResult<Value>> {
         let res = match name {
-            "bunqueue_add_flow" => async {
+            "xqueue_add_flow" => async {
                 let root = parse_flow_node(args)?;
                 let ids = FlowProducer::new(self.transport.clone()).add(root).await?;
                 Ok(json!({ "ids": ids, "jobIds": ids }))
             }
             .await,
-            "bunqueue_add_flow_chain" => async {
+            "xqueue_add_flow_chain" => async {
                 let steps = args
                     .get("steps")
                     .and_then(Value::as_array)
@@ -98,7 +98,7 @@ impl McpContext {
                 Ok(json!({ "ids": ids, "jobIds": ids }))
             }
             .await,
-            "bunqueue_add_flow_bulk_then" => async {
+            "xqueue_add_flow_bulk_then" => async {
                 let parallel = args
                     .get("parallel")
                     .and_then(Value::as_array)
@@ -123,7 +123,7 @@ impl McpContext {
                 Ok(json!({ "ids": ids, "jobIds": ids }))
             }
             .await,
-            "bunqueue_get_flow" => async {
+            "xqueue_get_flow" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let q = Queue::new("_", self.transport.clone());
                 let job = q.get_job(id).await?;
@@ -131,7 +131,7 @@ impl McpContext {
                 Ok(json!({ "job": job, "childrenValues": children }))
             }
             .await,
-            "bunqueue_get_children_values" => async {
+            "xqueue_get_children_values" => async {
                 let id = req_str(args, "parentJobId")
                     .or_else(|_| req_str(args, "jobId"))
                     .or_else(|_| req_str(args, "id"))?;

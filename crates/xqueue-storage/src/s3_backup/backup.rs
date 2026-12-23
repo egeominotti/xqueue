@@ -142,7 +142,7 @@ impl S3BackupManager {
 
         let ts_slug = Utc::now().format("%Y-%m-%dT%H-%M-%S%.3fZ");
         let key = format!(
-            "{}bunqueue-{}-{}.db",
+            "{}xqueue-{}-{}.db",
             self.config.prefix,
             ts_slug,
             generate_uuid_v7_string()

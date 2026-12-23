@@ -3,7 +3,7 @@ use ahash::{AHashMap, AHashSet};
 use std::collections::VecDeque;
 use std::hash::Hash;
 
-/// Bounded FIFO set (evicts oldest 10% batch when full, matching bunqueue's `BoundedSet`).
+/// Bounded FIFO set (evicts oldest 10% batch when full, matching xqueue's `BoundedSet`).
 pub struct BoundedFifoSet<K> {
     set: AHashSet<K>,
     order: VecDeque<K>,

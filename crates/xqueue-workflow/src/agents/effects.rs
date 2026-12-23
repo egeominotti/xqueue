@@ -1,5 +1,5 @@
 //! Idempotent agent side-effect CAS state machine, `{"value": ...}` envelope codec,
-//! and reconciliation runner matching bunqueue `src/agents/effects.ts` & `effect-result.ts`.
+//! and reconciliation runner matching xqueue `src/agents/effects.ts` & `effect-result.ts`.
 
 use super::journal_ops::AgentJournal;
 use super::types::{
@@ -9,7 +9,7 @@ use super::types::{
 use rusqlite::{OptionalExtension, params};
 use xqueue_core::generate_uuid_v7_string;
 
-/// Encode effect result in bunqueue's `{"value": <result>}` JSON envelope (`effect-result.ts:50`).
+/// Encode effect result in xqueue's `{"value": <result>}` JSON envelope (`effect-result.ts:50`).
 fn encode_effect_envelope(result: &serde_json::Value, max_bytes: usize) -> AgentResult<String> {
     let encoded = serde_json::to_string(&serde_json::json!({ "value": result }))
         .map_err(|e| AgentJournalError::Validation(e.to_string()))?;
@@ -21,7 +21,7 @@ fn encode_effect_envelope(result: &serde_json::Value, max_bytes: usize) -> Agent
     Ok(encoded)
 }
 
-/// Unwrap bunqueue's `{"value": <result>}` JSON envelope on read (`effects.ts:23-26`).
+/// Unwrap xqueue's `{"value": <result>}` JSON envelope on read (`effects.ts:23-26`).
 fn decode_effect_envelope(raw: &str) -> AgentResult<serde_json::Value> {
     let parsed: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| AgentJournalError::Storage(format!("Invalid effect result JSON: {e}")))?;

@@ -11,7 +11,7 @@ impl PostgresEngine {
         let id_s = id.to_string_owned();
         let row = client
             .query_opt(
-                "SELECT state FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "SELECT state FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id_s],
             )
             .await
@@ -30,7 +30,7 @@ impl PostgresEngine {
         }
         client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id_s],
             )
             .await
@@ -59,7 +59,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE bunqueue_jobs SET payload = $1, last_heartbeat = $2 WHERE namespace = $3 AND id = $4",
+                "UPDATE xqueue_jobs SET payload = $1, last_heartbeat = $2 WHERE namespace = $3 AND id = $4",
                 &[
                     &payload,
                     &now_ms(),
@@ -81,7 +81,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let updated = client
             .execute(
-                "UPDATE bunqueue_jobs SET result = $1
+                "UPDATE xqueue_jobs SET result = $1
                  WHERE namespace = $2 AND id = $3 AND state = 'active'
                    AND (lease_token IS NULL OR lease_token = $4)",
                 &[
@@ -109,7 +109,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE bunqueue_jobs SET payload = $1 WHERE namespace = $2 AND id = $3",
+                "UPDATE xqueue_jobs SET payload = $1 WHERE namespace = $2 AND id = $3",
                 &[&payload, &self.config.namespace, &id.to_string_owned()],
             )
             .await
@@ -125,7 +125,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE bunqueue_jobs SET parent_id = $1 WHERE namespace = $2 AND id = $3",
+                "UPDATE xqueue_jobs SET parent_id = $1 WHERE namespace = $2 AND id = $3",
                 &[
                     &parent_id.to_string_owned(),
                     &self.config.namespace,
@@ -146,7 +146,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE bunqueue_jobs SET priority = $1, lifo = COALESCE($2, lifo)
+                "UPDATE xqueue_jobs SET priority = $1, lifo = COALESCE($2, lifo)
                  WHERE namespace = $3 AND id = $4",
                 &[
                     &priority,
@@ -165,7 +165,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_jobs SET state = 'waiting', run_at = $1
+                "UPDATE xqueue_jobs SET state = 'waiting', run_at = $1
                  WHERE namespace = $2 AND id = $3 AND state = 'delayed'",
                 &[&now, &self.config.namespace, &id.to_string_owned()],
             )
@@ -188,10 +188,10 @@ impl PostgresEngine {
         let n = client
             .execute(
                 "WITH target AS (
-                    SELECT id FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'delayed'
+                    SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'delayed'
                     ORDER BY run_at ASC LIMIT $3 FOR UPDATE SKIP LOCKED
                  )
-                 UPDATE bunqueue_jobs j SET state = 'waiting', run_at = $4
+                 UPDATE xqueue_jobs j SET state = 'waiting', run_at = $4
                  FROM target t WHERE j.namespace = $1 AND j.id = t.id",
                 &[&self.config.namespace, &queue, &lim, &now],
             )
@@ -208,18 +208,35 @@ impl PostgresEngine {
         _fields: Option<FieldsToUpdate>,
         _skip_attempt: bool,
     ) -> XResult<()> {
-        let run_at = now_ms().saturating_add(delay_ms.max(0));
+        let now = now_ms();
+        let run_at = now.saturating_add(delay_ms.max(0));
         let client = self.get_conn().await?;
-        client
+        let n = client
             .execute(
-                "UPDATE bunqueue_jobs SET state = 'delayed', run_at = $1,
-                 lease_owner = NULL, lease_token = NULL, lease_until = NULL
+                "WITH clk AS (SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint AS now_ms)
+                 UPDATE xqueue_jobs SET state = 'delayed', run_at = $1,
+                 started_at = NULL, lease_owner = NULL, lease_token = NULL, lease_until = NULL,
+                 lease_duration_ms = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,
+                 version = version + 1
                  WHERE namespace = $2 AND id = $3
-                   AND (state != 'active' OR lease_token IS NULL OR lease_token = $4)",
+                   AND state IN ('waiting','prioritized','delayed','active')
+                   AND (
+                     state != 'active'
+                     OR (
+                       COALESCE(lease_until, 0) > (SELECT now_ms FROM clk)
+                       AND (lease_token IS NULL OR lease_token = $4)
+                     )
+                   )",
                 &[&run_at, &self.config.namespace, &id.to_string_owned(), &token],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        if n == 0 {
+            return Err(XQueueError::domain(
+                "Job is not active",
+                Some(ErrorCode::JobNotInState),
+            ));
+        }
         Ok(())
     }
 
@@ -236,7 +253,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE bunqueue_jobs SET state = 'waiting', run_at = $1,
+                "UPDATE xqueue_jobs SET state = 'waiting', run_at = $1,
                  attempts = CASE WHEN $2 THEN 0 ELSE attempts END,
                  started_at = NULL, lease_owner = NULL, lease_token = NULL, lease_until = NULL
                  WHERE namespace = $3 AND id = $4
@@ -263,7 +280,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_jobs SET state = 'waiting-children', started_at = NULL,
+                "UPDATE xqueue_jobs SET state = 'waiting-children', started_at = NULL,
                  lease_owner = NULL, lease_token = NULL, lease_until = NULL
                  WHERE namespace = $1 AND id = $2 AND state = 'active'
                    AND (lease_token IS NULL OR lease_token = $3)",

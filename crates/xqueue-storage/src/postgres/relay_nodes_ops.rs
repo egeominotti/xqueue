@@ -27,7 +27,7 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let row = tx
             .query_one(
-                "INSERT INTO bunqueue_relay_nodes
+                "INSERT INTO xqueue_relay_nodes
                  (namespace, relay_namespace, node_id, info, registered_at, lease_until, last_heartbeat, inbox_max_length, dropped, next_seq)
                  VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, 0, 1)
                  ON CONFLICT (namespace, relay_namespace, node_id) DO UPDATE SET
@@ -53,13 +53,13 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_relay_subscriptions WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                "DELETE FROM xqueue_relay_subscriptions WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                 &[&self.config.namespace, &rns, &nid],
             )
             .await;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                "DELETE FROM xqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                 &[&self.config.namespace, &rns, &nid],
             )
             .await;
@@ -91,7 +91,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "UPDATE bunqueue_relay_nodes SET lease_until = $4, last_heartbeat = $5
+                "UPDATE xqueue_relay_nodes SET lease_until = $4, last_heartbeat = $5
                  WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND lease_until > $5
                  RETURNING dropped, lease_until",
                 &[&self.config.namespace, &rns, &nid, &lease_until, &now],
@@ -107,7 +107,7 @@ impl PostgresEngine {
         };
         let backlog: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                "SELECT COUNT(*) FROM xqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                 &[&self.config.namespace, &rns, &nid],
             )
             .await
@@ -134,19 +134,19 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_relay_subscriptions WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                "DELETE FROM xqueue_relay_subscriptions WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                 &[&self.config.namespace, &rns, &nid],
             )
             .await;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                "DELETE FROM xqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                 &[&self.config.namespace, &rns, &nid],
             )
             .await;
         let deleted = tx
             .execute(
-                "DELETE FROM bunqueue_relay_nodes WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                "DELETE FROM xqueue_relay_nodes WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                 &[&self.config.namespace, &rns, &nid],
             )
             .await
@@ -167,7 +167,7 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let rows = tx
             .query(
-                "DELETE FROM bunqueue_relay_nodes
+                "DELETE FROM xqueue_relay_nodes
                  WHERE namespace = $1 AND relay_namespace = $2 AND lease_until <= $3
                  RETURNING node_id",
                 &[&self.config.namespace, &rns, &now],
@@ -179,13 +179,13 @@ impl PostgresEngine {
         for nid in &swept {
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_relay_subscriptions WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                    "DELETE FROM xqueue_relay_subscriptions WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                     &[&self.config.namespace, &rns, nid],
                 )
                 .await;
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                    "DELETE FROM xqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                     &[&self.config.namespace, &rns, nid],
                 )
                 .await;

@@ -2,7 +2,7 @@ use super::job::Job;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-/// Failure reason taxonomy matching `FailureReason` in bunqueue.
+/// Failure reason taxonomy matching `FailureReason` in xqueue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureReason {
@@ -117,7 +117,7 @@ pub struct DlqStats {
     pub newest_entry: Option<i64>,
 }
 
-/// All 18 queue lifecycle event types matching bunqueue's `EventType`.
+/// All 18 queue lifecycle event types matching xqueue's `EventType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EventType {
     #[serde(rename = "pushed")]

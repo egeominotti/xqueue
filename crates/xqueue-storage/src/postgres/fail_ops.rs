@@ -56,7 +56,7 @@ impl PostgresEngine {
             .query_opt(
                 "SELECT queue, payload, state, lease_token,
                         floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-                 FROM bunqueue_jobs
+                 FROM xqueue_jobs
                  WHERE namespace = $1 AND id = $2 FOR UPDATE",
                 &[&self.config.namespace, &id_s],
             )
@@ -126,7 +126,7 @@ impl PostgresEngine {
             job.state = JobState::from_str_opt(next_state);
             let new_payload = encode_pg_job(&job);
             tx.execute(
-                "UPDATE bunqueue_jobs
+                "UPDATE xqueue_jobs
                  SET state = $1, payload = $2, run_at = $3, attempts = $4,
                      started_at = NULL, last_heartbeat = NULL, state_meta = NULL,
                      lease_owner = NULL, lease_token = NULL, lease_until = NULL,
@@ -145,7 +145,7 @@ impl PostgresEngine {
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
             let _ = tx
-                .execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[&queue])
+                .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&queue])
                 .await;
             tx.commit()
                 .await
@@ -174,7 +174,7 @@ impl PostgresEngine {
         job.failed_reason = Some(err_msg.clone());
 
         tx.execute(
-            "DELETE FROM bunqueue_flow_failures WHERE namespace = $1 AND parent_id = $2",
+            "DELETE FROM xqueue_flow_failures WHERE namespace = $1 AND parent_id = $2",
             &[&self.config.namespace, &id_s],
         )
         .await
@@ -183,18 +183,18 @@ impl PostgresEngine {
         if removed {
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_job_logs WHERE namespace = $1 AND job_id = $2",
+                    "DELETE FROM xqueue_job_logs WHERE namespace = $1 AND job_id = $2",
                     &[&self.config.namespace, &id_s],
                 )
                 .await;
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_dependencies WHERE namespace = $1 AND job_id = $2",
+                    "DELETE FROM xqueue_dependencies WHERE namespace = $1 AND job_id = $2",
                     &[&self.config.namespace, &id_s],
                 )
                 .await;
             tx.execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id_s],
             )
             .await
@@ -210,7 +210,7 @@ impl PostgresEngine {
             );
             let dlq_bytes = encode_dlq_entry(&dlq);
             tx.execute(
-                "UPDATE bunqueue_jobs
+                "UPDATE xqueue_jobs
                  SET state = 'failed', payload = $1, completed_at = $2, attempts = $3,
                      last_heartbeat = NULL, state_meta = NULL,
                      error = $4, failure_reason = $5, dlq_entry = $6, dlq_retry_state = NULL,
@@ -248,7 +248,7 @@ impl PostgresEngine {
         .to_string();
         let _ = tx
             .execute(
-                "SELECT pg_notify('bunqueue_job_streams', $1)",
+                "SELECT pg_notify('xqueue_job_streams', $1)",
                 &[&close_payload],
             )
             .await;

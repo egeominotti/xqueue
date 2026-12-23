@@ -5,7 +5,7 @@ use xqueue_core::error::XResult;
 use xqueue_core::{CompactJobId, Job, JobLocation, JobRecord, JobState, now_ms};
 
 impl ShardedMemoryEngine {
-    /// 5-phase SQLite startup recovery matching bunqueue's `recovery/index.ts` & `flowFailureRecovery.ts`.
+    /// 5-phase SQLite startup recovery matching xqueue's `recovery/index.ts` & `flowFailureRecovery.ts`.
     pub fn recover_from_persistence(&self) -> XResult<()> {
         if !self.persistence.is_persistent() {
             return Ok(());

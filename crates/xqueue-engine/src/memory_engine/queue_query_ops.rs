@@ -137,7 +137,7 @@ impl ShardedMemoryEngine {
                 }
             }
         }
-        // Apply bunqueue's `pausedView` adjustment: when paused, waiting+prioritized report under `paused`!
+        // Apply xqueue's `pausedView` adjustment: when paused, waiting+prioritized report under `paused`!
         let paused = if paused_flag {
             let p = waiting + prioritized;
             waiting = 0;

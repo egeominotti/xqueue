@@ -1,5 +1,5 @@
 //! PostgreSQL `KeepJobs` retention (`age`, `count`, `limit`) for `completed` and `failed` jobs,
-//! protecting live dependency consumers (`bunqueue_dependencies`), matching `keepJobsRetention.ts:161-271`.
+//! protecting live dependency consumers (`xqueue_dependencies`), matching `keepJobsRetention.ts:161-271`.
 
 use super::PostgresEngine;
 use xqueue_core::error::{XQueueError, XResult};
@@ -36,7 +36,7 @@ pub(crate) fn parse_pg_keep_jobs_prune(
 }
 
 impl PostgresEngine {
-    /// Returns true if `job_id` has any live consumer in `bunqueue_dependencies`.
+    /// Returns true if `job_id` has any live consumer in `xqueue_dependencies`.
     pub(crate) async fn is_protected_dep_target_tx(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
@@ -45,8 +45,8 @@ impl PostgresEngine {
         let protected: bool = tx
             .query_one(
                 "SELECT EXISTS (
-                    SELECT 1 FROM bunqueue_dependencies AS d
-                    JOIN bunqueue_jobs AS c
+                    SELECT 1 FROM xqueue_dependencies AS d
+                    JOIN xqueue_jobs AS c
                       ON c.namespace = d.namespace AND c.id = d.job_id
                     WHERE d.namespace = $1 AND d.dependency_id = $2
                       AND c.state IN ('waiting','prioritized','delayed','waiting-children','active')
@@ -78,13 +78,13 @@ impl PostgresEngine {
                  )
                  SELECT (
                     ($4::boolean AND EXISTS (
-                        SELECT 1 FROM bunqueue_jobs, clock
+                        SELECT 1 FROM xqueue_jobs, clock
                         WHERE namespace = $1 AND queue = $2 AND state = $3
                           AND COALESCE(completed_at, created_at) <= clock.now_ms - $5::bigint
                     ))
                     OR
                     ($6::boolean AND EXISTS (
-                        SELECT 1 FROM bunqueue_jobs
+                        SELECT 1 FROM xqueue_jobs
                         WHERE namespace = $1 AND queue = $2 AND state = $3
                         ORDER BY COALESCE(completed_at, created_at) DESC, id DESC
                         OFFSET $7::bigint
@@ -116,13 +116,13 @@ impl PostgresEngine {
         if candidate_ids.is_empty() {
             return Ok(0);
         }
-        // Filter out any candidate with a live consumer in bunqueue_dependencies not in candidate_ids
+        // Filter out any candidate with a live consumer in xqueue_dependencies not in candidate_ids
         let rows = tx
             .query(
                 "SELECT c.id FROM unnest($2::TEXT[]) AS c(id)
                  WHERE NOT EXISTS (
-                    SELECT 1 FROM bunqueue_dependencies AS d
-                    JOIN bunqueue_jobs AS consumer
+                    SELECT 1 FROM xqueue_dependencies AS d
+                    JOIN xqueue_jobs AS consumer
                       ON consumer.namespace = d.namespace AND consumer.id = d.job_id
                     WHERE d.namespace = $1 AND d.dependency_id = c.id
                       AND consumer.state IN ('waiting','prioritized','delayed','waiting-children','active')
@@ -140,39 +140,39 @@ impl PostgresEngine {
         let ns = &self.config.namespace;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_job_logs WHERE namespace = $1 AND job_id = ANY($2)",
+                "DELETE FROM xqueue_job_logs WHERE namespace = $1 AND job_id = ANY($2)",
                 &[ns, &deletable],
             )
             .await;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_job_streams WHERE namespace = $1 AND job_id = ANY($2)",
+                "DELETE FROM xqueue_job_streams WHERE namespace = $1 AND job_id = ANY($2)",
                 &[ns, &deletable],
             )
             .await;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_flow_failures WHERE namespace = $1 AND parent_id = ANY($2)",
+                "DELETE FROM xqueue_flow_failures WHERE namespace = $1 AND parent_id = ANY($2)",
                 &[ns, &deletable],
             )
             .await;
         let _ = tx
             .execute(
-                "DELETE FROM bunqueue_dependencies WHERE namespace = $1 AND job_id = ANY($2)",
+                "DELETE FROM xqueue_dependencies WHERE namespace = $1 AND job_id = ANY($2)",
                 &[ns, &deletable],
             )
             .await;
         if delete_completions {
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_completions WHERE namespace = $1 AND job_id = ANY($2)",
+                    "DELETE FROM xqueue_completions WHERE namespace = $1 AND job_id = ANY($2)",
                     &[ns, &deletable],
                 )
                 .await;
         }
         let deleted = tx
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND id = ANY($2)",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = ANY($2)",
                 &[ns, &deletable],
             )
             .await
@@ -204,6 +204,10 @@ impl PostgresEngine {
             .transaction()
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let lock_key = format!("{}:{}:{}:keepjobs", self.config.namespace, queue, state);
+        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&lock_key])
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let now: i64 = tx
             .query_one(
                 "SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint",
@@ -219,12 +223,12 @@ impl PostgresEngine {
             let cutoff = now.saturating_sub(age_ms);
             let rows = tx
                 .query(
-                    "SELECT id FROM bunqueue_jobs
+                    "SELECT id FROM xqueue_jobs
                      WHERE namespace = $1 AND queue = $2 AND state = $3
                        AND COALESCE(completed_at, created_at) <= $4
                      ORDER BY COALESCE(completed_at, created_at) ASC, id ASC
                      LIMIT $5
-                     FOR UPDATE SKIP LOCKED",
+                     FOR UPDATE",
                     &[&self.config.namespace, &queue, &state, &cutoff, &age_limit],
                 )
                 .await
@@ -239,11 +243,11 @@ impl PostgresEngine {
         if let Some(keep) = max_count {
             let rows = tx
                 .query(
-                    "SELECT id FROM bunqueue_jobs
+                    "SELECT id FROM xqueue_jobs
                      WHERE namespace = $1 AND queue = $2 AND state = $3
                      ORDER BY COALESCE(completed_at, created_at) DESC, id DESC
                      OFFSET $4
-                     FOR UPDATE SKIP LOCKED",
+                     FOR UPDATE",
                     &[&self.config.namespace, &queue, &state, &keep],
                 )
                 .await

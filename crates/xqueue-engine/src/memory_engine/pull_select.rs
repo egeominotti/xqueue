@@ -32,6 +32,7 @@ impl ShardedMemoryEngine {
         let mut claimed_records: Vec<(JobRecord, Option<GroupSym>)> = Vec::with_capacity(count);
         let mut expired_records: Vec<JobRecord> = Vec::new();
         let mut next_wake: Option<i64>;
+        let out: Vec<ClaimedCandidate>;
 
         {
             let mut shard = self.shards[sidx].write();
@@ -155,17 +156,14 @@ impl ShardedMemoryEngine {
             }
 
             q.slab.compact_if_empty();
+            // Publish into processing_shards & job_index BEFORE dropping shard write lock
+            // (obeys shards -> processing_shards lock order; eliminates Queue->Processing Unknown window).
+            out = self.publish_claimed_under_shard_lock(queue, sidx, qid, opts, now, claimed_records);
         }
 
-        let out = self.finalize_claimed_batch(
-            queue,
-            sidx,
-            qid,
-            opts,
-            now,
-            expired_records,
-            claimed_records,
-        );
+        if !expired_records.is_empty() {
+            self.finalize_expired_records(queue, sidx, qid, now, expired_records);
+        }
         (out, next_wake)
     }
 }

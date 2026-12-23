@@ -34,7 +34,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let _ = client
             .execute(
-                "INSERT INTO bunqueue_workers(namespace, id, broker_id, broker_session_id, client_id, queues, payload, last_seen)
+                "INSERT INTO xqueue_workers(namespace, id, broker_id, broker_session_id, client_id, queues, payload, last_seen)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                  ON CONFLICT(namespace, id) DO UPDATE SET last_seen = excluded.last_seen, payload = excluded.payload",
                 &[
@@ -57,7 +57,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "DELETE FROM bunqueue_workers WHERE namespace = $1 AND id = $2",
+                "DELETE FROM xqueue_workers WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &worker_id],
             )
             .await
@@ -78,7 +78,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let _ = client
             .execute(
-                "UPDATE bunqueue_workers SET last_seen = $1 WHERE namespace = $2 AND id = $3",
+                "UPDATE xqueue_workers SET last_seen = $1 WHERE namespace = $2 AND id = $3",
                 &[&now_ms(), &self.config.namespace, &worker_id],
             )
             .await;
@@ -90,7 +90,7 @@ impl PostgresEngine {
         let now = now_ms();
         let rows = client
             .query(
-                "SELECT payload, last_seen FROM bunqueue_workers WHERE namespace = $1",
+                "SELECT payload, last_seen FROM xqueue_workers WHERE namespace = $1",
                 &[&self.config.namespace],
             )
             .await

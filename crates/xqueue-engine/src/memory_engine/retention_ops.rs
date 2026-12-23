@@ -8,7 +8,7 @@ use xqueue_core::{
 };
 
 impl ShardedMemoryEngine {
-    pub(crate) async fn schedule_repeat_successor(
+    pub(crate) fn schedule_repeat_successor_sync(
         &self,
         job: &Job,
         mut rep: xqueue_core::RepeatConfig,
@@ -62,7 +62,7 @@ impl ShardedMemoryEngine {
             repeat: Some(rep),
             ..Default::default()
         };
-        let _ = self.push_impl(&job.queue, inp).await;
+        let _ = self.push_sync(&job.queue, inp);
     }
 
     fn parse_prune_params(policy: &KeepJobsPolicy) -> Option<(Option<usize>, Option<i64>, usize)> {
@@ -121,7 +121,7 @@ impl ShardedMemoryEngine {
     }
 
     /// Enforce `KeepJobsPolicy` count/age retention over completed jobs in a queue (`C25`).
-    /// Matches `bunqueue-ref/src/application/operations/completedCleanup.ts:146-163`:
+    /// Matches `src/application/operations/completedCleanup.ts:146-163`:
     /// - Age pass is capped by `limit` (default `1000`).
     /// - Count excess pass is independent of `age_deleted` and NOT capped by `limit`.
     /// - Jobs with live dependency consumers are protected from pruning.
@@ -199,7 +199,7 @@ impl ShardedMemoryEngine {
         }
     }
 
-    /// Prune DLQ entries by `KeepJobsPolicy` (`bunqueue-ref/src/domain/queue/dlqRetention.ts:19-39`),
+    /// Prune DLQ entries by `KeepJobsPolicy` (`src/domain/queue/dlqRetention.ts:19-39`),
     /// returning all evicted job IDs so the caller can persist `delete_dlq_entry`.
     pub(crate) fn apply_keep_jobs_dlq(
         q: &mut crate::shard::QueueData,

@@ -31,11 +31,11 @@ impl PostgresWorkflowStore {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         client
             .batch_execute(
-                "CREATE TABLE IF NOT EXISTS bunqueue_wf_schema (
+                "CREATE TABLE IF NOT EXISTS xqueue_wf_schema (
                     version INTEGER PRIMARY KEY,
                     applied_at BIGINT NOT NULL
                  );
-                 CREATE TABLE IF NOT EXISTS bunqueue_wf_executions (
+                 CREATE TABLE IF NOT EXISTS xqueue_wf_executions (
                     namespace TEXT NOT NULL,
                     id TEXT NOT NULL,
                     workflow_name TEXT NOT NULL,
@@ -58,13 +58,13 @@ impl PostgresWorkflowStore {
                     archived BOOLEAN NOT NULL DEFAULT FALSE,
                     PRIMARY KEY (namespace, id)
                  );
-                 ALTER TABLE bunqueue_wf_executions ADD COLUMN IF NOT EXISTS rollback_status TEXT;
-                 ALTER TABLE bunqueue_wf_executions ADD COLUMN IF NOT EXISTS cancelled BOOLEAN NOT NULL DEFAULT FALSE;
-                 ALTER TABLE bunqueue_wf_executions ADD COLUMN IF NOT EXISTS committed_at BIGINT;
-                 ALTER TABLE bunqueue_wf_executions ADD COLUMN IF NOT EXISTS decisions_json TEXT NOT NULL DEFAULT '{}';
-                 ALTER TABLE bunqueue_wf_executions ADD COLUMN IF NOT EXISTS waiting_since BIGINT;
-                 ALTER TABLE bunqueue_wf_executions ADD COLUMN IF NOT EXISTS parent_execution_id TEXT;
-                 CREATE TABLE IF NOT EXISTS bunqueue_wf_steps (
+                 ALTER TABLE xqueue_wf_executions ADD COLUMN IF NOT EXISTS rollback_status TEXT;
+                 ALTER TABLE xqueue_wf_executions ADD COLUMN IF NOT EXISTS cancelled BOOLEAN NOT NULL DEFAULT FALSE;
+                 ALTER TABLE xqueue_wf_executions ADD COLUMN IF NOT EXISTS committed_at BIGINT;
+                 ALTER TABLE xqueue_wf_executions ADD COLUMN IF NOT EXISTS decisions_json TEXT NOT NULL DEFAULT '{}';
+                 ALTER TABLE xqueue_wf_executions ADD COLUMN IF NOT EXISTS waiting_since BIGINT;
+                 ALTER TABLE xqueue_wf_executions ADD COLUMN IF NOT EXISTS parent_execution_id TEXT;
+                 CREATE TABLE IF NOT EXISTS xqueue_wf_steps (
                     seq BIGSERIAL,
                     namespace TEXT NOT NULL,
                     execution_id TEXT NOT NULL,
@@ -79,9 +79,9 @@ impl PostgresWorkflowStore {
                     meta_json TEXT NOT NULL DEFAULT '{}',
                     PRIMARY KEY (namespace, execution_id, idempotency_key)
                  );
-                 ALTER TABLE bunqueue_wf_steps ADD COLUMN IF NOT EXISTS seq BIGSERIAL;
-                 ALTER TABLE bunqueue_wf_steps ADD COLUMN IF NOT EXISTS meta_json TEXT NOT NULL DEFAULT '{}';
-                 CREATE TABLE IF NOT EXISTS bunqueue_wf_signals (
+                 ALTER TABLE xqueue_wf_steps ADD COLUMN IF NOT EXISTS seq BIGSERIAL;
+                 ALTER TABLE xqueue_wf_steps ADD COLUMN IF NOT EXISTS meta_json TEXT NOT NULL DEFAULT '{}';
+                 CREATE TABLE IF NOT EXISTS xqueue_wf_signals (
                     namespace TEXT NOT NULL,
                     execution_id TEXT NOT NULL,
                     event_name TEXT NOT NULL,
@@ -89,7 +89,7 @@ impl PostgresWorkflowStore {
                     received_at BIGINT NOT NULL,
                     PRIMARY KEY (namespace, execution_id, event_name)
                  );
-                 CREATE TABLE IF NOT EXISTS bunqueue_wf_leases (
+                 CREATE TABLE IF NOT EXISTS xqueue_wf_leases (
                     namespace TEXT NOT NULL,
                     execution_id TEXT NOT NULL,
                     owner TEXT NOT NULL,
@@ -101,7 +101,7 @@ impl PostgresWorkflowStore {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let _ = client
             .execute(
-                "INSERT INTO bunqueue_wf_schema (version, applied_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                "INSERT INTO xqueue_wf_schema (version, applied_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
                 &[&POSTGRES_WORKFLOW_SCHEMA_VERSION, &now_ms()],
             )
             .await;

@@ -4,8 +4,8 @@
 //! - Schema v31 + advisory-locked DDL init & `BOOL_AND` expand-and-contract compatibility check
 //! - Authoritative `FOR UPDATE SKIP LOCKED` claims (FIFO/LIFO, grouped, weighted TPM, `tags`, `minWaitMs`, `minWaiting`)
 //! - DB `clock_timestamp()` fenced leases (`lease_broker_id`, `lease_broker_session_id`, `lease_token`, `lease_until`)
-//! - Broker session heartbeat (`bunqueue_brokers`) & active lease recovery sweeper
-//! - Atomic single-tx `PUSHF` DAGs, `ACK`/`ACKB`/`FAIL`, `Relay` (`bunqueue_relay_*`),
+//! - Broker session heartbeat (`xqueue_brokers`) & active lease recovery sweeper
+//! - Atomic single-tx `PUSHF` DAGs, `ACK`/`ACKB`/`FAIL`, `Relay` (`xqueue_relay_*`),
 //!   `DashboardOverview.cluster` multi-broker metadata, and `LISTEN/NOTIFY` cross-broker wakeup.
 
 mod ack_ops;
@@ -53,7 +53,7 @@ pub use config::PostgresConfig;
 use crate::postgres_schema::{
     POSTGRES_MIN_COMPATIBLE_SCHEMA_VERSION, POSTGRES_SCHEMA_VERSION, apply_schema,
 };
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use deadpool_postgres::{Config as PoolConfig, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;
@@ -71,6 +71,8 @@ use xqueue_engine::waiters::WaiterManager;
 use xqueue_engine::webhooks::WebhookManager;
 use xqueue_engine::workers::WorkerManager;
 
+type ClientJobsMap = AHashMap<String, AHashSet<(String, Option<String>)>>;
+
 pub struct PostgresEngine {
     pub(crate) config: PostgresConfig,
     pub(crate) session_id: String,
@@ -80,6 +82,7 @@ pub struct PostgresEngine {
     pub(crate) streams: Arc<JobStreamManager>,
     pub(crate) pg_stream_hub: RwLock<AHashMap<String, (AtomicU64, broadcast::Sender<JobStreamMessage>)>>,
     pub(crate) waiters: Arc<WaiterManager>,
+    pub(crate) client_jobs: RwLock<ClientJobsMap>,
     pub(crate) workers: Arc<WorkerManager>,
     pub(crate) webhooks: Arc<WebhookManager>,
     pub(crate) relay: Arc<RelayManager>,
@@ -118,7 +121,7 @@ impl PostgresEngine {
                 .await
                 .map_err(|e| XQueueError::Storage(format!("PG init tx failed: {e}")))?;
             tx.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended('bunqueue:schema:6:init', 0))",
+                "SELECT pg_advisory_xact_lock(hashtextextended('xqueue:schema:6:init', 0))",
                 &[],
             )
             .await
@@ -127,7 +130,7 @@ impl PostgresEngine {
             // Check expand-and-contract compatibility if table already exists
             let exists: bool = tx
                 .query_one(
-                    "SELECT to_regclass('bunqueue_schema_migrations') IS NOT NULL",
+                    "SELECT to_regclass('xqueue_schema_migrations') IS NOT NULL",
                     &[],
                 )
                 .await
@@ -137,7 +140,7 @@ impl PostgresEngine {
                 let compat: Option<bool> = tx
                     .query_one(
                         "SELECT BOOL_AND(min_compatible_version IS NOT NULL AND min_compatible_version > 0 AND min_compatible_version <= $1)
-                         FROM bunqueue_schema_migrations WHERE version > $1",
+                         FROM xqueue_schema_migrations WHERE version > $1",
                         &[&POSTGRES_SCHEMA_VERSION],
                     )
                     .await
@@ -152,7 +155,7 @@ impl PostgresEngine {
 
             apply_schema(&tx).await?;
             tx.execute(
-                "INSERT INTO bunqueue_schema_migrations(version, applied_at, min_compatible_version)
+                "INSERT INTO xqueue_schema_migrations(version, applied_at, min_compatible_version)
                  VALUES ($1, $2, $3) ON CONFLICT(version) DO NOTHING",
                 &[
                     &POSTGRES_SCHEMA_VERSION,
@@ -163,9 +166,9 @@ impl PostgresEngine {
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
 
-            // Register this broker session in `bunqueue_brokers`
+            // Register this broker session in `xqueue_brokers`
             tx.execute(
-                "INSERT INTO bunqueue_brokers(namespace, broker_id, session_id, started_at, heartbeat_at)
+                "INSERT INTO xqueue_brokers(namespace, broker_id, session_id, started_at, heartbeat_at)
                  VALUES ($1, $2, $3, $4, $4)
                  ON CONFLICT(namespace, broker_id) DO UPDATE SET
                    session_id = excluded.session_id,
@@ -190,6 +193,7 @@ impl PostgresEngine {
             streams: Arc::new(JobStreamManager::new()),
             pg_stream_hub: RwLock::new(AHashMap::new()),
             waiters: Arc::new(WaiterManager::new()),
+            client_jobs: RwLock::new(AHashMap::new()),
             workers: Arc::new(WorkerManager::default()),
             webhooks: Arc::new(WebhookManager::default()),
             relay: Arc::new(RelayManager::new(Arc::new(NoopPersistence))),
@@ -215,11 +219,6 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(format!("PG pool error: {e}")))
     }
 
-    pub(crate) async fn release_client_jobs_impl(&self, client_id: &str) -> XResult<usize> {
-        self.workers.unregister_by_client(client_id);
-        Ok(0)
-    }
-
     pub(crate) async fn begin_drain_impl(&self) {
         self.draining.store(true, Ordering::Release);
         self.waiters.notify_all();
@@ -238,13 +237,13 @@ impl PostgresEngine {
         if let Ok(client) = self.pool.get().await {
             let _ = client
                 .execute(
-                    "DELETE FROM bunqueue_workers WHERE namespace = $1 AND broker_id = $2 AND broker_session_id = $3",
+                    "DELETE FROM xqueue_workers WHERE namespace = $1 AND broker_id = $2 AND broker_session_id = $3",
                     &[&self.config.namespace, &self.config.broker_id, &self.session_id],
                 )
                 .await;
             let _ = client
                 .execute(
-                    "DELETE FROM bunqueue_brokers WHERE namespace = $1 AND broker_id = $2 AND session_id = $3",
+                    "DELETE FROM xqueue_brokers WHERE namespace = $1 AND broker_id = $2 AND session_id = $3",
                     &[&self.config.namespace, &self.config.broker_id, &self.session_id],
                 )
                 .await;

@@ -6,8 +6,15 @@
 //!   `dlq`, `cron`, `worker`, `webhook`, `stats`, `metrics`, `health`, `ping`)
 //! - Local verbs (`version`, `healthcheck`, `backup`, `doctor [--deep]`, `top`, `mcp`)
 
+#[cfg(not(feature = "prof-alloc"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(feature = "prof-alloc")]
+mod prof_alloc;
+#[cfg(feature = "prof-alloc")]
+#[global_allocator]
+static GLOBAL: prof_alloc::CountingMiMalloc = prof_alloc::CountingMiMalloc;
 
 mod admin_cmds;
 mod args;
@@ -20,12 +27,31 @@ mod top;
 use args::{Cli, Commands, resolve_client_opts, resolve_http_port};
 use clap::Parser;
 use client_cmds::{PushParams, send_cli_cmd};
-use xqueue_server::config::{BUNQUEUE_COMPAT_VERSION, CliConfigOverrides};
+use xqueue_server::config::CliConfigOverrides;
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let workers = std::env::var("TOKIO_WORKER_THREADS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| cpus.clamp(2, 8));
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let code = rt.block_on(async_main());
+    #[cfg(feature = "prof-alloc")]
+    prof_alloc::maybe_dump_report();
+    std::process::exit(code);
+}
+
+async fn async_main() -> i32 {
     let cli = Cli::parse();
-    let code = match cli.command {
+    match cli.command {
         None => {
             server_cmd::run_broker_server(CliConfigOverrides {
                 host: cli.host.clone(),
@@ -69,15 +95,11 @@ async fn main() {
                     serde_json::json!({
                         "name": "xqueue",
                         "version": env!("CARGO_PKG_VERSION"),
-                        "bunqueueCompat": BUNQUEUE_COMPAT_VERSION,
                         "protocolVersion": 3
                     })
                 );
             } else {
-                println!(
-                    "xqueue {} (bunqueue v{BUNQUEUE_COMPAT_VERSION} protocol v3)",
-                    env!("CARGO_PKG_VERSION")
-                );
+                println!("xqueue {} (protocol v3)", env!("CARGO_PKG_VERSION"));
             }
             0
         }
@@ -219,6 +241,5 @@ async fn main() {
             ref key,
             force,
         }) => backup_cmd::run_backup(action, key.as_deref(), force).await,
-    };
-    std::process::exit(code);
+    }
 }

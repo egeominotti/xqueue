@@ -64,12 +64,22 @@ async fn pull_affinity_locks_ack_null_vs_undefined_and_children_values() {
         AtomicFlowJobInput {
             id: pid.clone(),
             queue: "cvq".into(),
-            input: JobInput { depends_on: vec![cid.clone()], children_ids: vec![cid.clone()], ..Default::default() },
+            input: JobInput {
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__childrenIds": [cid.to_string()] })).unwrap(),
+                depends_on: vec![cid.clone()],
+                children_ids: vec![cid.clone()],
+                ..Default::default()
+            },
         },
         AtomicFlowJobInput {
             id: cid.clone(),
             queue: "cvq".into(),
-            input: JobInput { parent_id: Some(pid.clone()), remove_on_complete: KeepJobsPolicy::Bool(true), ..Default::default() },
+            input: JobInput {
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__parentId": pid.to_string(), "__parentQueue": "cvq" })).unwrap(),
+                parent_id: Some(pid.clone()),
+                remove_on_complete: KeepJobsPolicy::Bool(true),
+                ..Default::default()
+            },
         },
     ])
     .await

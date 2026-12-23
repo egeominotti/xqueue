@@ -21,7 +21,7 @@ use axum::response::Response;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 
-/// Master HTTP dispatcher covering every bunqueue v2.10.2 REST, SSE & WebSocket endpoint.
+/// Master HTTP dispatcher covering every xqueue REST, SSE & WebSocket endpoint.
 pub(super) async fn http_master_handler(
     State(state): State<HttpState>,
     req: Request<Body>,

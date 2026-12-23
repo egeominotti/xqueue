@@ -6,3 +6,6 @@ Cargo.lock
 .DS_Store
 .conformance-tmp-*
 graphify-out/
+profiling-out/
+node_modules/
+sdk/typescript/dist/

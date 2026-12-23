@@ -14,13 +14,13 @@ jobs:
       postgres:
         image: postgres:19-alpine
         env:
-          POSTGRES_USER: bunqueue
-          POSTGRES_PASSWORD: bunqueue
-          POSTGRES_DB: bunqueue
+          POSTGRES_USER: xqueue
+          POSTGRES_PASSWORD: xqueue
+          POSTGRES_DB: xqueue
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U bunqueue -d bunqueue"
+          --health-cmd="pg_isready -U xqueue -d xqueue"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -48,5 +48,5 @@ jobs:
 
       - name: Workspace tests (including PostgreSQL 19)
         env:
-          BUNQUEUE_TEST_POSTGRES_URL: postgres://bunqueue:bunqueue@127.0.0.1:5432/bunqueue
+          XQUEUE_TEST_POSTGRES_URL: postgres://xqueue:xqueue@127.0.0.1:5432/xqueue
         run: cargo test --workspace

@@ -1,4 +1,4 @@
-//! Root-node deduplication for atomic `PUSHF` flows (`bunqueue-ref/src/application/operations/flowPush.ts:59-135`).
+//! Root-node deduplication for atomic `PUSHF` flows (`src/application/operations/flowPush.ts:59-135`).
 
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::QueueShard;

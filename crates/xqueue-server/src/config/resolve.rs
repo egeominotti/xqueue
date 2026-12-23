@@ -48,7 +48,7 @@ impl ServerConfig {
         // Cross-field validation
         if cfg.storage_driver == StorageDriverChoice::Postgres && cfg.postgres_url.is_none() {
             problems.push(
-                "BUNQUEUE_POSTGRES_URL is required when storage driver is 'postgres'".into(),
+                "XQUEUE_POSTGRES_URL is required when storage driver is 'postgres'".into(),
             );
         }
         if cfg.tcp_socket_path.is_none()

@@ -24,10 +24,42 @@ impl Default for WaiterManager {
     }
 }
 
+/// RAII waiter registration that always unregisters on drop (timeout or disconnect cancel).
+pub struct WaiterGuard<'a> {
+    manager: &'a WaiterManager,
+    queue: String,
+    notify: Arc<Notify>,
+    is_filtered: bool,
+}
+
+impl WaiterGuard<'_> {
+    pub async fn notified(&self) {
+        self.notify.notified().await;
+    }
+}
+
+impl Drop for WaiterGuard<'_> {
+    fn drop(&mut self) {
+        self.manager
+            .unregister(&self.queue, &self.notify, self.is_filtered);
+    }
+}
+
 impl WaiterManager {
     pub fn new() -> Self {
         Self {
             queues: Mutex::new(AHashMap::new()),
+        }
+    }
+
+    /// Register a waiter with an RAII drop guard so cancelled futures never leak.
+    pub fn register_guard(&self, queue: &str, is_filtered: bool) -> WaiterGuard<'_> {
+        let notify = self.register(queue, is_filtered);
+        WaiterGuard {
+            manager: self,
+            queue: queue.to_string(),
+            notify,
+            is_filtered,
         }
     }
 

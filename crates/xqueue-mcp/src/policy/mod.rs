@@ -1,5 +1,5 @@
 //! MCP Tool Policy Catalog (all 79 primary + 3 workflow + 3 dynamic meta-tools),
-//! toolset profiles (`agent`), confirmation guards (`BUNQUEUE_MCP_CONFIRM=destructive`),
+//! toolset profiles (`agent`), confirmation guards (`XQUEUE_MCP_CONFIRM=destructive`),
 //! real JSON Schemas for all 85 tools, and fail-closed HTTP binding configuration.
 
 mod catalog_a;
@@ -26,7 +26,7 @@ pub const ALL_TOOLSETS: [(&str, &str); 12] = [
     ("workers", "Register, list, heartbeat, unregister workers and HTTP auto-handlers."),
     ("webhooks", "Add, list, toggle, and remove outgoing event webhooks."),
     ("monitoring", "Broker stats, queue diagnostics, memory, storage status, and Prometheus metrics."),
-    ("workflows", "Inspect durable workflow runs and deliver signals (requires BUNQUEUE_MCP_WORKFLOW_DB)."),
+    ("workflows", "Inspect durable workflow runs and deliver signals (requires XQUEUE_MCP_WORKFLOW_DB)."),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,14 +170,14 @@ pub const ALL_TOOLS: &[ToolSpec] = &ALL_TOOLS_ARRAY;
 /// Dynamic toolset discovery meta-tools (3 tools) exposed when `dynamic_toolsets` / `agent` profile is active.
 pub const DYNAMIC_META_TOOLS: &[ToolSpec] = &[
     rd(
-        "bunqueue_enable_toolsets",
+        "xqueue_enable_toolsets",
         "monitoring",
-        "Load groups of bunqueue tools before using them.",
+        "Load groups of xqueue tools before using them.",
     ),
     ToolSpec {
-        name: "bunqueue_call_tool",
+        name: "xqueue_call_tool",
         toolset: "monitoring",
-        description: "Call a loaded bunqueue tool by name, for clients that do not refresh their tool list after bunqueue_enable_toolsets.",
+        description: "Call a loaded xqueue tool by name, for clients that do not refresh their tool list after xqueue_enable_toolsets.",
         read_only: false,
         destructive: true,
         idempotent: false,
@@ -186,9 +186,9 @@ pub const DYNAMIC_META_TOOLS: &[ToolSpec] = &[
         optional: false,
     },
     ToolSpec {
-        name: "bunqueue_find_tools",
+        name: "xqueue_find_tools",
         toolset: "monitoring",
-        description: "Describe what you need in plain language to find the matching bunqueue toolset and tools.",
+        description: "Describe what you need in plain language to find the matching xqueue toolset and tools.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -238,7 +238,7 @@ pub fn requires_confirmation(
     if mode == ConfirmMode::Off || spec.confirm_target.is_none() {
         return false;
     }
-    if spec.name == "bunqueue_retry_completed"
+    if spec.name == "xqueue_retry_completed"
         && (args.get("jobId").is_some() || args.get("id").is_some())
     {
         return false;

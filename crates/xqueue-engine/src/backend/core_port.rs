@@ -12,9 +12,11 @@ use std::sync::Arc;
 use xqueue_core::error::XResult;
 use xqueue_core::{
     AtomicFlowJobInput, BatchAckOutcome, CompactJobId, DlqConfig, DlqEntry, DlqFilter, DlqStats,
-    FieldsToUpdate, Job, JobCounts, JobInput, JobState, KeepJobsPolicy, PullOptions,
+    FieldsToUpdate, Job, JobCounts, JobInput, JobState, KeepJobsPolicy, PlainJobInput, PullOptions,
     QueueLimitsView, StallConfig, TransitionOutcome,
 };
+
+pub type PulledBatch = Vec<(Job, Option<String>)>;
 
 #[async_trait]
 pub trait CoreBackend: Send + Sync {
@@ -24,6 +26,60 @@ pub trait CoreBackend: Send + Sync {
     fn workers(&self) -> Arc<WorkerManager>;
     fn webhooks(&self) -> Arc<WebhookManager>;
     fn relay(&self) -> Arc<RelayManager>;
+
+    // --- Optional synchronous fast-path hooks (bypass async_trait Box::pin on in-memory/SQLite engines) ---
+    fn supports_sync_fast_path(&self) -> bool {
+        false
+    }
+    fn try_push_plain_sync(&self, _queue: &str, _input: PlainJobInput) -> Option<XResult<CompactJobId>> {
+        None
+    }
+    fn try_push_plain_batch_sync(
+        &self,
+        _queue: &str,
+        _inputs: Vec<PlainJobInput>,
+    ) -> Option<XResult<Vec<CompactJobId>>> {
+        None
+    }
+    fn try_pull_batch_sync(
+        &self,
+        _queue: &str,
+        _count: usize,
+        _opts: PullOptions,
+    ) -> Option<XResult<PulledBatch>> {
+        None
+    }
+    fn try_push_sync(&self, _queue: &str, _input: JobInput) -> Option<XResult<CompactJobId>> {
+        None
+    }
+    fn try_push_batch_sync(
+        &self,
+        _queue: &str,
+        _inputs: Vec<JobInput>,
+    ) -> Option<XResult<Vec<CompactJobId>>> {
+        None
+    }
+    fn try_ack_sync(
+        &self,
+        _id: &CompactJobId,
+        _result_msgpack: Option<Box<[u8]>>,
+        _token: Option<&str>,
+        _remove_on_complete: Option<KeepJobsPolicy>,
+    ) -> Option<XResult<TransitionOutcome>> {
+        None
+    }
+    fn try_ack_batch_sync(
+        &self,
+        _ids: Vec<CompactJobId>,
+        _results: Option<Vec<Option<Box<[u8]>>>>,
+        _tokens: Option<Vec<Option<String>>>,
+        _remove_on_completes: Option<Vec<Option<KeepJobsPolicy>>>,
+    ) -> Option<XResult<BatchAckOutcome>> {
+        None
+    }
+    fn try_get_state_sync(&self, _id: &CompactJobId) -> Option<JobState> {
+        None
+    }
 
     // --- Core ---
     async fn push(&self, queue: &str, input: JobInput) -> XResult<Job>;

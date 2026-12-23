@@ -107,9 +107,9 @@ impl PostgresEngine {
                 return Ok(Vec::new());
             }
             let wait_dur = rem.min(Duration::from_millis(self.config.poll_interval_ms.max(25)));
-            let notify = self.waiters.register(queue, !opts.tags.is_empty());
-            let _ = tokio::time::timeout(wait_dur, notify.notified()).await;
-            self.waiters.unregister(queue, &notify, !opts.tags.is_empty());
+            let waiter = self.waiters.register_guard(queue, !opts.tags.is_empty());
+            let _ = tokio::time::timeout(wait_dur, waiter.notified()).await;
+            drop(waiter);
         }
 
         if !collected.is_empty() {
@@ -142,7 +142,7 @@ impl PostgresEngine {
         if let Some(cl) = qs.conc_limit {
             let active_cnt: i64 = tx
                 .query_one(
-                    "SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'active'",
+                    "SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'active'",
                     &[&self.config.namespace, &queue],
                 )
                 .await
@@ -220,7 +220,7 @@ impl PostgresEngine {
             let lease_until = claim_lease_until(now, lock_ttl, job.stall_timeout, row.timeout);
 
             tx.execute(
-                "UPDATE bunqueue_jobs
+                "UPDATE xqueue_jobs
                  SET state = 'active', payload = $1, started_at = $2, last_heartbeat = $2,
                      lease_owner = $3, lease_broker_id = $4, lease_broker_session_id = $5,
                      lease_token = $6, lease_until = $7, lease_duration_ms = $8, lease_renewals = 0,
@@ -247,13 +247,23 @@ impl PostgresEngine {
         if qs.rate_limit.is_some() && !claimed.is_empty() {
             let _ = tx
                 .execute(
-                    "UPDATE bunqueue_queue_state SET rate_count = $1, rate_window_started_at = $2
+                    "UPDATE xqueue_queue_state SET rate_count = $1, rate_window_started_at = $2
                      WHERE namespace = $3 AND queue = $4",
                     &[&qs.rate_count, &qs.rate_win_start, &self.config.namespace, &queue],
                 )
                 .await;
         }
         tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
+        if !opts.detach
+            && let Some(ref cid) = opts.client_id
+            && !claimed.is_empty()
+        {
+            let mut map = self.client_jobs.write();
+            let entry = map.entry(cid.clone()).or_default();
+            for (job, tok) in &claimed {
+                entry.insert((job.id.to_string_owned(), tok.clone()));
+            }
+        }
         Ok(claimed)
     }
 }

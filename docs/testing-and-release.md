@@ -21,12 +21,16 @@ Set `XQUEUE_TEST_POSTGRES_URL="postgres://xqueue:xqueue@127.0.0.1:5432/xqueue"` 
 
 Run [`scripts/proxmox-verify.sh`](../scripts/proxmox-verify.sh) to provision a disposable Debian 13 KVM VM with Rust and PostgreSQL 19, run all verification gates, and automatically destroy and purge the VM on exit:
 
-1. `<= 300` LOC/file gate & `cargo clippy --workspace --all-targets -- -D warnings`
-2. Full `cargo test --workspace` with real PostgreSQL 19
-3. Release build (`xqueue` and `xqueue-mcp` with `mimalloc` and thin LTO)
-4. CLI & MCP smoke checks (`version`, `doctor --deep`, `top --once`, `xqueue-mcp --doctor`)
-5. End-to-end Protocol v3 conformance suite (`C01-C26`) on SQLite WAL and PostgreSQL 19 using `xqueue-client`
-6. RAM, throughput, and latency benchmarks on Linux KVM
+1. `<= 300` LOC/file gate (Rust & TypeScript SDK) & `cargo clippy --workspace --all-targets -- -D warnings`
+2. Full `cargo test --workspace` with real PostgreSQL 19 (`XQUEUE_TEST_POSTGRES_URL`)
+3. Two-stage PGO + `x86-64-v3` release build ([`scripts/build-pgo.sh`](../scripts/build-pgo.sh))
+4. CLI & MCP smoke checks (`version`, `io_uring` `pbuf,spsc` active, `tokio` fallback, `doctor --deep`, `top --once`, `xqueue-mcp --doctor`)
+5. TypeScript SDK (`xqueue-client`) typecheck, build, and E2E test suite against the release binary
+6. Standalone RAM, throughput, and latency benchmarks on Linux KVM ([`benches/bench.ts`](../benches/bench.ts))
+
+## Linux Profiling Suite
+
+Run [`scripts/proxmox-profile.sh`](../scripts/proxmox-profile.sh) to profile 7 isolated workloads (`perf stat`, `perf record -F 999 -g`, and opt-in `--features prof-alloc` allocation tracking) on a disposable Debian 13 KVM VM and generate a local report in `profiling-out/profiling-report.md`.
 
 ## Release Packaging & Installers
 

@@ -18,7 +18,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue, rate_limit, rate_duration_ms, rate_expires_at, rate_count, rate_window_started_at)
+                "INSERT INTO xqueue_queue_state(namespace, queue, rate_limit, rate_duration_ms, rate_expires_at, rate_count, rate_window_started_at)
                  VALUES ($1, $2, $3, $4, $5, 0, $6)
                  ON CONFLICT(namespace, queue) DO UPDATE SET
                    rate_limit = excluded.rate_limit,
@@ -44,7 +44,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let _ = client
             .execute(
-                "UPDATE bunqueue_queue_state SET rate_limit = NULL, rate_duration_ms = NULL, rate_expires_at = NULL
+                "UPDATE xqueue_queue_state SET rate_limit = NULL, rate_duration_ms = NULL, rate_expires_at = NULL
                  WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
@@ -64,7 +64,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue, concurrency_limit, concurrency_expires_at)
+                "INSERT INTO xqueue_queue_state(namespace, queue, concurrency_limit, concurrency_expires_at)
                  VALUES ($1, $2, $3, $4)
                  ON CONFLICT(namespace, queue) DO UPDATE SET concurrency_limit = excluded.concurrency_limit, concurrency_expires_at = excluded.concurrency_expires_at",
                 &[&self.config.namespace, &queue, &(limit as i32), &exp],
@@ -78,7 +78,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let _ = client
             .execute(
-                "UPDATE bunqueue_queue_state SET concurrency_limit = NULL, concurrency_expires_at = NULL
+                "UPDATE xqueue_queue_state SET concurrency_limit = NULL, concurrency_expires_at = NULL
                  WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
@@ -97,7 +97,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue, stall_config) VALUES ($1, $2, $3)
+                "INSERT INTO xqueue_queue_state(namespace, queue, stall_config) VALUES ($1, $2, $3)
                  ON CONFLICT(namespace, queue) DO UPDATE SET stall_config = excluded.stall_config",
                 &[&self.config.namespace, &queue, &bytes],
             )
@@ -110,7 +110,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT stall_config FROM bunqueue_queue_state WHERE namespace = $1 AND queue = $2",
+                "SELECT stall_config FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -128,7 +128,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue, dlq_config) VALUES ($1, $2, $3)
+                "INSERT INTO xqueue_queue_state(namespace, queue, dlq_config) VALUES ($1, $2, $3)
                  ON CONFLICT(namespace, queue) DO UPDATE SET dlq_config = excluded.dlq_config",
                 &[&self.config.namespace, &queue, &bytes],
             )
@@ -141,7 +141,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT dlq_config FROM bunqueue_queue_state WHERE namespace = $1 AND queue = $2",
+                "SELECT dlq_config FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await

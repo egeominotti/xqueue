@@ -77,6 +77,7 @@ async fn keep_jobs_precedence_count_vs_limit_dep_protection_and_dlq_evict() {
             queue: "depq".into(),
             input: JobInput {
                 name: "p".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__childrenIds": [c1.to_string(), c2.to_string()] })).unwrap(),
                 depends_on: vec![c1.clone(), c2.clone()],
                 children_ids: vec![c1.clone(), c2.clone()],
                 ..Default::default()
@@ -87,6 +88,7 @@ async fn keep_jobs_precedence_count_vs_limit_dep_protection_and_dlq_evict() {
             queue: "depq".into(),
             input: JobInput {
                 name: "c1".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__parentId": parent.to_string(), "__parentQueue": "depq" })).unwrap(),
                 parent_id: Some(parent.clone()),
                 remove_on_complete: KeepJobsPolicy::Count(1),
                 ..Default::default()
@@ -97,6 +99,7 @@ async fn keep_jobs_precedence_count_vs_limit_dep_protection_and_dlq_evict() {
             queue: "depq".into(),
             input: JobInput {
                 name: "c2".into(),
+                data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__parentId": parent.to_string(), "__parentQueue": "depq" })).unwrap(),
                 parent_id: Some(parent.clone()),
                 ..Default::default()
             },

@@ -14,7 +14,7 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// FNV-1a 32-bit hash matching bunqueue's `fnv1a()` over UTF-8 bytes.
+/// FNV-1a 32-bit hash matching xqueue's `fnv1a()` over UTF-8 bytes.
 #[inline]
 pub fn fnv1a_32(input: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
@@ -77,6 +77,15 @@ pub fn generate_uuid_v7_u128() -> u128 {
 #[inline]
 pub fn generate_job_id() -> CompactJobId {
     CompactJobId::UuidV7(generate_uuid_v7_u128().to_be_bytes())
+}
+
+/// Generate a monotonic RFC 9562 UUIDv7 job ID carrying 6-bit shard affinity in byte 15
+/// so `shards[sidx]` and `processing_shards[pidx]` co-locate on the exact same owner core.
+#[inline]
+pub fn generate_job_id_for_shard(shard: usize) -> CompactJobId {
+    let mut bytes = generate_uuid_v7_u128().to_be_bytes();
+    bytes[15] = (bytes[15] & 0xc0) | ((shard as u8) & 0x3f);
+    CompactJobId::UuidV7(bytes)
 }
 
 /// Generate a monotonic UUIDv7 string (used for tokens, client IDs, cron/webhook IDs).
@@ -145,7 +154,11 @@ impl CompactJobId {
 
     #[inline]
     pub fn shard_for(&self, count: usize) -> usize {
-        self.with_str(|s| shard_index(s, count))
+        debug_assert!(count.is_power_of_two());
+        match self {
+            Self::UuidV7(b) => (b[15] as usize) & (count - 1),
+            Self::Custom(s) => shard_index(s, count),
+        }
     }
 }
 
@@ -163,15 +176,17 @@ impl PartialEq for CompactJobId {
 impl std::hash::Hash for CompactJobId {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Fast consistent hash across variants
+        // Canonical lowercase UUID strings are always normalized to `UuidV7` by `from_str_smart`,
+        // so direct 16-byte hashing is collision-free and avoids 36-byte hex formatting on hot paths.
         match self {
             Self::UuidV7(bytes) => {
-                // Hash the canonical string bytes so lookups by &str or mixed forms agree if ever needed.
-                let mut buf = [0u8; 36];
-                let s = Uuid::from_bytes(*bytes).hyphenated().encode_lower(&mut buf);
-                s.hash(state);
+                state.write_u8(0);
+                state.write(bytes);
             }
-            Self::Custom(s) => s.as_ref().hash(state),
+            Self::Custom(s) => {
+                state.write_u8(1);
+                s.as_bytes().hash(state);
+            }
         }
     }
 }

@@ -23,7 +23,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let exists = client
             .query_opt(
-                "SELECT 1 FROM bunqueue_relay_nodes WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND lease_until > $4",
+                "SELECT 1 FROM xqueue_relay_nodes WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND lease_until > $4",
                 &[&self.config.namespace, &rns, &nid, &now],
             )
             .await
@@ -37,7 +37,7 @@ impl PostgresEngine {
         }
         client
             .execute(
-                "INSERT INTO bunqueue_relay_subscriptions (namespace, relay_namespace, node_id, endpoint_id, pattern)
+                "INSERT INTO xqueue_relay_subscriptions (namespace, relay_namespace, node_id, endpoint_id, pattern)
                  VALUES ($1, $2, $3, $4, $5)
                  ON CONFLICT DO NOTHING",
                 &[&self.config.namespace, &rns, &nid, &eid, &pattern],
@@ -48,7 +48,7 @@ impl PostgresEngine {
         if !pattern.contains('*') && !pattern.contains('>') {
             let ret = client
                 .query_opt(
-                    "SELECT mid, ts, data FROM bunqueue_relay_retained
+                    "SELECT mid, ts, data FROM xqueue_relay_retained
                      WHERE namespace = $1 AND relay_namespace = $2 AND topic = $3 AND expires_at > $4",
                     &[&self.config.namespace, &rns, &pattern, &now],
                 )
@@ -82,7 +82,7 @@ impl PostgresEngine {
         let deleted = if let Some(pat) = pattern {
             client
                 .execute(
-                    "DELETE FROM bunqueue_relay_subscriptions
+                    "DELETE FROM xqueue_relay_subscriptions
                      WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND endpoint_id = $4 AND pattern = $5",
                     &[&self.config.namespace, &rns, &nid, &eid, &pat],
                 )
@@ -90,7 +90,7 @@ impl PostgresEngine {
         } else {
             client
                 .execute(
-                    "DELETE FROM bunqueue_relay_subscriptions
+                    "DELETE FROM xqueue_relay_subscriptions
                      WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND endpoint_id = $4",
                     &[&self.config.namespace, &rns, &nid, &eid],
                 )
@@ -113,7 +113,7 @@ impl PostgresEngine {
         let lim = if limit == 0 { 10_000i64 } else { limit as i64 };
         let rows = client
             .query(
-                "SELECT seq, mid, topic, data, ts, endpoint_ids FROM bunqueue_relay_inbox
+                "SELECT seq, mid, topic, data, ts, endpoint_ids FROM xqueue_relay_inbox
                  WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND seq > $4
                  ORDER BY seq ASC LIMIT $5",
                 &[&self.config.namespace, &rns, &nid, &(after_seq as i64), &lim],
@@ -148,7 +148,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let deleted = client
             .execute(
-                "DELETE FROM bunqueue_relay_inbox
+                "DELETE FROM xqueue_relay_inbox
                  WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3 AND seq <= $4",
                 &[&self.config.namespace, &rns, &nid, &(up_to_seq as i64)],
             )

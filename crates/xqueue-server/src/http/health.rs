@@ -2,7 +2,7 @@
 
 use super::helpers::{apply_cors_headers, client_storage_status, err_resp, json_resp};
 use super::server::HttpState;
-use crate::config::BUNQUEUE_COMPAT_VERSION;
+use crate::config::XQUEUE_VERSION;
 use axum::body::Body;
 use axum::http::{StatusCode, header};
 use axum::response::Response;
@@ -37,7 +37,7 @@ pub(super) async fn handle_health(
         "ok": is_healthy,
         "status": if is_healthy { "healthy" } else { "degraded" },
         "uptime": uptime_s,
-        "version": BUNQUEUE_COMPAT_VERSION,
+        "version": XQUEUE_VERSION,
         "queues": {
             "waiting": stats.waiting,
             "active": stats.active,

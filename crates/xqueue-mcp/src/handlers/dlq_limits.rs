@@ -28,14 +28,14 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> Option<XResult<Value>> {
         let res = match name {
-            "bunqueue_get_dlq" => self.handle_get_dlq(args).await,
-            "bunqueue_get_dlq_stats" => async {
+            "xqueue_get_dlq" => self.handle_get_dlq(args).await,
+            "xqueue_get_dlq_stats" => async {
                 let q = req_str(args, "queue")?;
                 let stats = Queue::new(q, self.transport.clone()).get_dlq_stats().await?;
                 Ok(serde_json::to_value(stats).unwrap_or_default())
             }
             .await,
-            "bunqueue_retry_dlq" => async {
+            "xqueue_retry_dlq" => async {
                 let q = req_str(args, "queue")?;
                 let jid = arg_str(args, "jobId");
                 let count = arg_u64(args, "count").map(|n| n as usize);
@@ -45,13 +45,13 @@ impl McpContext {
                 Ok(json!({ "success": true, "queue": q, "retried": retried }))
             }
             .await,
-            "bunqueue_purge_dlq" => async {
+            "xqueue_purge_dlq" => async {
                 let q = req_str(args, "queue")?;
                 let purged = Queue::new(q, self.transport.clone()).purge_dlq().await?;
                 Ok(json!({ "success": true, "queue": q, "purged": purged }))
             }
             .await,
-            "bunqueue_retry_completed" => async {
+            "xqueue_retry_completed" => async {
                 let q = req_str(args, "queue")?;
                 let id = arg_str(args, "jobId").or_else(|| arg_str(args, "id"));
                 let count = arg_u64(args, "count").map(|n| n as usize);
@@ -75,7 +75,7 @@ impl McpContext {
                 Ok(json!({ "success": true, "queue": q, "retried": n }))
             }
             .await,
-            "bunqueue_set_rate_limit" => async {
+            "xqueue_set_rate_limit" => async {
                 let q = req_str(args, "queue")?;
                 let limit = arg_u64(args, "limit").unwrap_or(100);
                 let dur = arg_i64(args, "duration");
@@ -85,7 +85,7 @@ impl McpContext {
                 Ok(json!({ "success": true, "queue": q, "limit": limit, "durationMs": dur.unwrap_or(1000) }))
             }
             .await,
-            "bunqueue_clear_rate_limit" => async {
+            "xqueue_clear_rate_limit" => async {
                 let q = req_str(args, "queue")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => b.clear_rate_limit(q).await?,
@@ -96,7 +96,7 @@ impl McpContext {
                 Ok(json!({ "success": true, "cleared": true, "queue": q }))
             }
             .await,
-            "bunqueue_set_concurrency" => async {
+            "xqueue_set_concurrency" => async {
                 let q = req_str(args, "queue")?;
                 let limit = arg_u64(args, "limit")
                     .or_else(|| arg_u64(args, "concurrency"))
@@ -107,7 +107,7 @@ impl McpContext {
                 Ok(json!({ "success": true, "queue": q, "concurrency": limit }))
             }
             .await,
-            "bunqueue_clear_concurrency" => async {
+            "xqueue_clear_concurrency" => async {
                 let q = req_str(args, "queue")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => b.clear_concurrency(q).await?,
@@ -119,7 +119,7 @@ impl McpContext {
                 Ok(json!({ "success": true, "cleared": true, "queue": q }))
             }
             .await,
-            "bunqueue_get_queue_limits" => async {
+            "xqueue_get_queue_limits" => async {
                 let q = req_str(args, "queue")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => Ok(

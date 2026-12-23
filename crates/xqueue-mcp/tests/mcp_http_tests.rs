@@ -1,4 +1,4 @@
-//! Streamable HTTP security/session/SSE tests & exact `BUNQUEUE_MCP_*` env config tests.
+//! Streamable HTTP security/session/SSE tests & exact `XQUEUE_MCP_*` env config tests.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -10,40 +10,40 @@ use xqueue_mcp::{ConfirmMode, McpConfig, McpContext, McpTransport, start_http_mc
 
 #[test]
 fn env_config_agent_profile_and_http_vars_match_oracle() {
-    // 1. BUNQUEUE_MCP_PROFILE=agent -> dynamic_toolsets=true, 0 preloaded, confirm=Destructive
+    // 1. XQUEUE_MCP_PROFILE=agent -> dynamic_toolsets=true, 0 preloaded, confirm=Destructive
     let mut vars = HashMap::new();
-    vars.insert("BUNQUEUE_MCP_PROFILE".into(), "agent".into());
+    vars.insert("XQUEUE_MCP_PROFILE".into(), "agent".into());
     let cfg = McpConfig::from_env_map(&vars).unwrap();
     assert_eq!(cfg.profile.as_deref(), Some("agent"));
     assert!(cfg.dynamic_toolsets);
     assert!(cfg.enabled_toolsets.is_empty());
     assert_eq!(cfg.confirm_mode, ConfirmMode::Destructive);
 
-    // 2. Fail-closed non-loopback HTTP refusal without BUNQUEUE_MCP_HTTP_TOKEN
+    // 2. Fail-closed non-loopback HTTP refusal without XQUEUE_MCP_HTTP_TOKEN
     let mut bad = HashMap::new();
-    bad.insert("BUNQUEUE_MCP_TRANSPORT".into(), "http".into());
-    bad.insert("BUNQUEUE_MCP_HTTP_HOST".into(), "0.0.0.0".into());
+    bad.insert("XQUEUE_MCP_TRANSPORT".into(), "http".into());
+    bad.insert("XQUEUE_MCP_HTTP_HOST".into(), "0.0.0.0".into());
     assert!(McpConfig::from_env_map(&bad).is_err());
 
-    // 3. Exact BUNQUEUE_MCP_HTTP_* env vars
+    // 3. Exact XQUEUE_MCP_HTTP_* env vars
     let mut hvars = HashMap::new();
-    hvars.insert("BUNQUEUE_MCP_TRANSPORT".into(), "http".into());
-    hvars.insert("BUNQUEUE_MCP_HTTP_HOST".into(), "0.0.0.0".into());
-    hvars.insert("BUNQUEUE_MCP_HTTP_PORT".into(), "7788".into());
-    hvars.insert("BUNQUEUE_MCP_HTTP_PATH".into(), "/custom/mcp/".into());
-    hvars.insert("BUNQUEUE_MCP_HTTP_TOKEN".into(), "tok-a, tok-b".into());
-    hvars.insert("BUNQUEUE_MCP_HTTP_MAX_SESSIONS".into(), "42".into());
-    hvars.insert("BUNQUEUE_MCP_HTTP_SESSION_TTL_MS".into(), "90000".into());
+    hvars.insert("XQUEUE_MCP_TRANSPORT".into(), "http".into());
+    hvars.insert("XQUEUE_MCP_HTTP_HOST".into(), "0.0.0.0".into());
+    hvars.insert("XQUEUE_MCP_HTTP_PORT".into(), "7788".into());
+    hvars.insert("XQUEUE_MCP_HTTP_PATH".into(), "/custom/mcp/".into());
+    hvars.insert("XQUEUE_MCP_HTTP_TOKEN".into(), "tok-a, tok-b".into());
+    hvars.insert("XQUEUE_MCP_HTTP_MAX_SESSIONS".into(), "42".into());
+    hvars.insert("XQUEUE_MCP_HTTP_SESSION_TTL_MS".into(), "90000".into());
     hvars.insert(
-        "BUNQUEUE_MCP_HTTP_ALLOWED_HOSTS".into(),
+        "XQUEUE_MCP_HTTP_ALLOWED_HOSTS".into(),
         "api.example.com:7788,mcp.local".into(),
     );
     hvars.insert(
-        "BUNQUEUE_MCP_HTTP_ALLOWED_ORIGINS".into(),
+        "XQUEUE_MCP_HTTP_ALLOWED_ORIGINS".into(),
         "https://app.example.com".into(),
     );
-    hvars.insert("BUNQUEUE_MCP_TOOLSETS".into(), "dynamic".into());
-    hvars.insert("BUNQUEUE_MCP_CONFIRM".into(), "destructive".into());
+    hvars.insert("XQUEUE_MCP_TOOLSETS".into(), "dynamic".into());
+    hvars.insert("XQUEUE_MCP_CONFIRM".into(), "destructive".into());
     let hcfg = McpConfig::from_env_map(&hvars).unwrap();
     assert_eq!(hcfg.transport, McpTransport::Http);
     assert_eq!(hcfg.host, "0.0.0.0");

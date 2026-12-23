@@ -1,10 +1,10 @@
 use super::{BackoffConfig, DEFAULT_MAX_BACKOFF_MS, MAX_BACKOFF_DELAY_MS};
 
-/// Largest finite power of two exponent matching `bunqueue-ref/src/domain/job/state.ts`.
+/// Largest finite power of two exponent matching `src/domain/job/state.ts`.
 const MAX_BACKOFF_EXPONENT: u32 = 1023;
 
-/// Calculate retry backoff delay matching bunqueue's `calculateBackoff` & BullMQ jitter formula
-/// (`bunqueue-ref/src/domain/job/state.ts:65-93`).
+/// Calculate retry backoff delay matching xqueue's `calculateBackoff` & BullMQ jitter formula
+/// (`src/domain/job/state.ts:65-93`).
 pub fn calculate_backoff(
     base_backoff_ms: f64,
     config: Option<&BackoffConfig>,

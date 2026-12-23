@@ -193,7 +193,7 @@ impl AgentJournal {
     }
 }
 
-/// Consume a stream of normalized `AgentEvent`s (`bunqueue-ref/src/agents/turn.ts:14-87`).
+/// Consume a stream of normalized `AgentEvent`s (`src/agents/turn.ts:14-87`).
 ///
 /// - Checkpoints `session` events durably and strips `success.output` from journal storage.
 /// - Treats `failure | cancelled | needs_input` as terminal turn failures (never `"error"`).

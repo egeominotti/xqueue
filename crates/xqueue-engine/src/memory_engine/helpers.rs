@@ -32,7 +32,7 @@ impl ShardedMemoryEngine {
 
     pub(crate) fn emit_rich_event(&self, ev: JobEvent) {
         if self.webhooks.is_empty() {
-            self.events.emit(ev);
+            self.events.emit_discard(ev);
             return;
         }
         let event_type = ev.event_type.clone();
@@ -41,7 +41,7 @@ impl ShardedMemoryEngine {
         let data = ev.data.clone();
         let error = ev.error.clone();
         let progress = ev.progress;
-        self.events.emit(ev);
+        self.events.emit_discard(ev);
 
         let wh_ev = match event_type.as_str() {
             "pushed" => Some("job.pushed"),
@@ -58,6 +58,16 @@ impl ShardedMemoryEngine {
                 &jid_str,
                 data.unwrap_or_else(|| serde_json::json!({ "error": error, "progress": progress })),
             );
+        }
+    }
+
+    pub(crate) fn emit_batch_rich_events(&self, queue: &str, events: Vec<JobEvent>) {
+        if self.webhooks.is_empty() {
+            self.events.emit_batch_discard(queue, events);
+            return;
+        }
+        for ev in events {
+            self.emit_rich_event(ev);
         }
     }
 

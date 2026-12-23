@@ -3,7 +3,7 @@ use super::policy::{BackoffConfig, KeepJobsPolicy, RepeatConfig};
 use crate::id::CompactJobId;
 use serde::{Deserialize, Serialize};
 
-/// Job lifecycle states matching `JobState` in bunqueue.
+/// Job lifecycle states matching `JobState` in xqueue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum JobState {
@@ -73,7 +73,7 @@ impl JobState {
     }
 }
 
-/// Full Job view returned on wire/APIs (all 47 mandatory + 11 optional bunqueue fields).
+/// Full Job view returned on wire/APIs (all 47 mandatory + 11 optional xqueue fields).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {

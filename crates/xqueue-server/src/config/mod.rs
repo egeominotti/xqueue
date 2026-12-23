@@ -8,6 +8,6 @@ mod resolve;
 mod types;
 
 pub use types::{
-    BUNQUEUE_COMPAT_VERSION, CliConfigOverrides, CloudConfig, PROTOCOL_CAPABILITIES,
-    PROTOCOL_VERSION, ServerConfig, StorageDriverChoice, TlsConfig,
+    CliConfigOverrides, CloudConfig, PROTOCOL_CAPABILITIES, PROTOCOL_VERSION, ServerConfig,
+    StorageDriverChoice, TcpIoEngine, TlsConfig, XQUEUE_VERSION,
 };

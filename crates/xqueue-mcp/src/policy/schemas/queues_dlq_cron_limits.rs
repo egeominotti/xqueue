@@ -31,16 +31,16 @@ const DLQ_REASONS: [&str; 7] = [
 pub(super) fn schema_for(name: &str) -> Option<Value> {
     let s = match name {
         // ---- queues (12) ----
-        "bunqueue_list_queues" => empty_obj(),
-        "bunqueue_count_jobs"
-        | "bunqueue_get_job_counts"
-        | "bunqueue_get_counts_per_priority"
-        | "bunqueue_is_paused"
-        | "bunqueue_pause_queue"
-        | "bunqueue_resume_queue"
-        | "bunqueue_drain_queue"
-        | "bunqueue_obliterate_queue" => obj(&[("queue", queue_prop("Queue name"))], &["queue"]),
-        "bunqueue_get_jobs" => obj(
+        "xqueue_list_queues" => empty_obj(),
+        "xqueue_count_jobs"
+        | "xqueue_get_job_counts"
+        | "xqueue_get_counts_per_priority"
+        | "xqueue_is_paused"
+        | "xqueue_pause_queue"
+        | "xqueue_resume_queue"
+        | "xqueue_drain_queue"
+        | "xqueue_obliterate_queue" => obj(&[("queue", queue_prop("Queue name"))], &["queue"]),
+        "xqueue_get_jobs" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("state", json!({ "type": "string", "enum": LISTABLE_STATES, "description": "Filter by job state" })),
@@ -49,7 +49,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue"],
         ),
-        "bunqueue_list_jobs_page" => obj(
+        "xqueue_list_jobs_page" => obj(
             &[
                 ("queue", bounded_queue_prop("Queue name")),
                 ("state", json!({ "type": "string", "enum": LISTABLE_STATES, "description": "Filter by job state" })),
@@ -59,7 +59,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue"],
         ),
-        "bunqueue_clean_queue" => obj(
+        "xqueue_clean_queue" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("graceMs", json!({ "type": "number", "minimum": 0, "description": "Grace period in ms - only remove jobs older than this" })),
@@ -70,7 +70,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
         ),
 
         // ---- dlq (5) ----
-        "bunqueue_get_dlq" => obj(
+        "xqueue_get_dlq" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("limit", json!({ "type": "integer", "minimum": 1, "maximum": 100, "description": "Max entries to return (default: 20, max 100)" })),
@@ -79,17 +79,17 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue"],
         ),
-        "bunqueue_get_dlq_stats" | "bunqueue_purge_dlq" => {
+        "xqueue_get_dlq_stats" | "xqueue_purge_dlq" => {
             obj(&[("queue", queue_prop("Queue name"))], &["queue"])
         }
-        "bunqueue_retry_dlq" => obj(
+        "xqueue_retry_dlq" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("jobId", json!({ "type": "string", "minLength": 1, "description": "Specific job ID to retry (omit to retry all)" })),
             ],
             &["queue"],
         ),
-        "bunqueue_retry_completed" => obj(
+        "xqueue_retry_completed" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("jobId", json!({ "type": "string", "minLength": 1, "description": "Specific job ID to retry (omit to retry all completed)" })),
@@ -98,7 +98,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
         ),
 
         // ---- cron (4) ----
-        "bunqueue_add_cron" => obj(
+        "xqueue_add_cron" => obj(
             &[
                 ("name", json!({ "type": "string", "minLength": 1, "description": "Unique schedule name" })),
                 ("queue", queue_prop("Target queue name")),
@@ -124,18 +124,18 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["name", "queue", "data"],
         ),
-        "bunqueue_list_crons" => empty_obj(),
-        "bunqueue_get_cron" => obj(
+        "xqueue_list_crons" => empty_obj(),
+        "xqueue_get_cron" => obj(
             &[("name", json!({ "type": "string", "minLength": 1, "description": "Cron job name" }))],
             &["name"],
         ),
-        "bunqueue_delete_cron" => obj(
+        "xqueue_delete_cron" => obj(
             &[("name", json!({ "type": "string", "minLength": 1, "description": "Cron job name to delete" }))],
             &["name"],
         ),
 
         // ---- limits (5) ----
-        "bunqueue_set_rate_limit" => obj(
+        "xqueue_set_rate_limit" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("limit", json!({ "type": "integer", "minimum": 1, "description": "Max jobs started per window" })),
@@ -143,16 +143,16 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue", "limit"],
         ),
-        "bunqueue_set_concurrency" => obj(
+        "xqueue_set_concurrency" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("limit", json!({ "type": "integer", "minimum": 1, "description": "Max concurrent active jobs" })),
             ],
             &["queue", "limit"],
         ),
-        "bunqueue_clear_rate_limit"
-        | "bunqueue_clear_concurrency"
-        | "bunqueue_get_queue_limits" => obj(&[("queue", queue_prop("Queue name"))], &["queue"]),
+        "xqueue_clear_rate_limit"
+        | "xqueue_clear_concurrency"
+        | "xqueue_get_queue_limits" => obj(&[("queue", queue_prop("Queue name"))], &["queue"]),
         _ => return None,
     };
     Some(s)

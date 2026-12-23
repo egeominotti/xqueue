@@ -1,6 +1,6 @@
 //! Weighted TPM rate limiters, holder-set concurrency limiters, and per-group limiters.
 //!
-//! Implements bunqueue's exact oversize solo-admission semantics so prompts/jobs with
+//! Implements xqueue's exact oversize solo-admission semantics so prompts/jobs with
 //! `weight > limit` never deadlock the queue head.
 
 mod group_admission;

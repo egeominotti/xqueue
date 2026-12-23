@@ -1,5 +1,5 @@
-//! Independent `AgentJournal` 1:1 bunqueue wire/DB compatibility tests:
-//! `bq-agent-<sha256>` key, `{"value": ...}` SQLite result envelope, reconcile CAS conflicts,
+//! Independent `AgentJournal` integration tests:
+//! `xq-agent-<sha256>` key, `{"value": ...}` SQLite result envelope, reconcile CAS conflicts,
 //! strict event allowlist + `success.output` stripping, raw 4096B IDs, `checkpoint_session` max_bytes,
 //! and strict numeric option rejection.
 
@@ -23,11 +23,11 @@ async fn agent_journal_effect_key_and_sqlite_envelope_wire_compat() {
         step_id: "agent-turn".into(),
     };
 
-    // 1. Exact bunqueue SHA-256 effect idempotency key: 'bq-agent-' + hex(sha256(JSON.stringify([e,s,c])))
+    // 1. Deterministic SHA-256 effect idempotency key: 'xq-agent-' + hex(sha256(JSON.stringify([e,s,c])))
     let expected_json = r#"["run-1","agent-turn","refund:ORD-9:49"]"#;
     let mut h = Sha256::new();
     h.update(expected_json.as_bytes());
-    let expected_key = format!("bq-agent-{}", hex::encode(h.finalize()));
+    let expected_key = format!("xq-agent-{}", hex::encode(h.finalize()));
     assert_eq!(agent_effect_key(&run, "refund:ORD-9:49"), expected_key);
 
     // 2. Verify raw SQLite `effects.result` stores `{"value": ...}` JSON envelope

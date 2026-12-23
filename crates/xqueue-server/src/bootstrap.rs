@@ -3,7 +3,7 @@
 //! and graceful active-job shutdown drain.
 
 use crate::cloud::CloudAgent;
-use crate::config::{BUNQUEUE_COMPAT_VERSION, ServerConfig, StorageDriverChoice};
+use crate::config::{ServerConfig, StorageDriverChoice, XQUEUE_VERSION};
 use crate::http::{HttpServerConfig, HttpServerHandle, start_http_server};
 use crate::security::{AuthValidator, CorsPolicy, HotTlsAcceptor, ProtocolRateLimiter};
 use crate::tcp::{TcpServerConfig, TcpServerHandle, start_tcp_server};
@@ -73,7 +73,7 @@ impl ServerHandle {
             let _ = tx.send(true);
         }
         self.http.stop();
-        self.tcp.stop();
+        self.tcp.stop().await;
         if let Some(bg) = self.bg_tasks.take() {
             bg.stop().await;
         }
@@ -144,6 +144,8 @@ pub async fn boot_server(cfg: ServerConfig, print_banner: bool) -> XResult<Serve
             socket_path: cfg.tcp_socket_path.clone(),
             max_connections: cfg.tcp_max_connections,
             auth_timeout_ms: cfg.tcp_auth_timeout_ms,
+            tcp_io_engine: cfg.tcp_io_engine,
+            tcp_workers: cfg.tcp_workers,
             auth: Arc::clone(&auth),
             rate_limiter: Arc::clone(&rate_limiter),
             tls: tls.clone(),
@@ -238,7 +240,8 @@ pub async fn boot_server(cfg: ServerConfig, print_banner: bool) -> XResult<Serve
             .unwrap_or_else(|| format!("{}:{}", cfg.host, cfg.http_port));
         let proto_http = if tls.is_some() { "https" } else { "http" };
         eprintln!(
-            "xqueue v{BUNQUEUE_COMPAT_VERSION} (Rust) | driver={driver:?} | TCP={tcp_ep} | HTTP={proto_http}://{http_ep} | auth={}",
+            "xqueue v{XQUEUE_VERSION} (Rust) | driver={driver:?} | io={} | TCP={tcp_ep} | HTTP={proto_http}://{http_ep} | auth={}",
+            tcp.io_engine_label(),
             if auth.is_enabled() { "enabled" } else { "open" }
         );
     }

@@ -28,16 +28,21 @@ impl FlowProducer {
 
     /// Atomically commit a nested flow tree in topological order (children before parents).
     pub async fn add(&self, root: FlowNode) -> XResult<Vec<String>> {
-        let mut flat: Vec<(CompactJobId, String, String, serde_json::Value, AddJobOptions)> =
-            Vec::new();
-        flatten_flow_node(root, &mut flat);
+        let mut flat: Vec<FlattenedNode> = Vec::new();
+        flatten_flow_node(root, None, &mut flat);
 
         match &self.transport {
             ClientTransport::Embedded(b) => {
                 let mut inputs = Vec::with_capacity(flat.len());
-                for (id, queue, name, data, opts) in flat {
-                    let inp = opts.to_job_input(&name, &data)?;
-                    inputs.push(AtomicFlowJobInput { id, queue, input: inp });
+                for item in flat {
+                    let mut inp = item.opts.to_job_input(&item.name, &item.data)?;
+                    inp.parent_id = item.parent_id;
+                    inp.children_ids = item.children_ids;
+                    inputs.push(AtomicFlowJobInput {
+                        id: item.id,
+                        queue: item.queue,
+                        input: inp,
+                    });
                 }
                 let jobs = b.push_flow(inputs).await?;
                 Ok(jobs.into_iter().map(|j| j.id.to_string()).collect())
@@ -45,11 +50,19 @@ impl FlowProducer {
             ClientTransport::Tcp(c) => {
                 let wire_jobs: Vec<serde_json::Value> = flat
                     .into_iter()
-                    .map(|(id, queue, name, data, opts)| {
-                        let inp = opts.to_wire_map(&name, &data);
+                    .map(|item| {
+                        let mut inp = item.opts.to_wire_map(&item.name, &item.data);
+                        if let Some(ref pid) = item.parent_id {
+                            inp.insert("parentId".into(), serde_json::json!(pid.to_string()));
+                        }
+                        if !item.children_ids.is_empty() {
+                            let cids: Vec<String> =
+                                item.children_ids.iter().map(ToString::to_string).collect();
+                            inp.insert("childrenIds".into(), serde_json::json!(cids));
+                        }
                         serde_json::json!({
-                            "id": id.to_string(),
-                            "queue": queue,
+                            "id": item.id.to_string(),
+                            "queue": item.queue,
                             "input": serde_json::Value::Object(inp),
                         })
                     })
@@ -61,7 +74,11 @@ impl FlowProducer {
                     .and_then(|v| v.as_array())
                     .map(|a| {
                         a.iter()
-                            .filter_map(|j| j.get("id").and_then(|s| s.as_str()).map(ToString::to_string))
+                            .filter_map(|j| {
+                                j.get("id")
+                                    .and_then(|s| s.as_str())
+                                    .map(ToString::to_string)
+                            })
                             .collect()
                     })
                     .unwrap_or_default())
@@ -70,25 +87,56 @@ impl FlowProducer {
     }
 }
 
+struct FlattenedNode {
+    id: CompactJobId,
+    queue: String,
+    name: String,
+    data: serde_json::Value,
+    opts: AddJobOptions,
+    parent_id: Option<CompactJobId>,
+    children_ids: Vec<CompactJobId>,
+}
+
 fn flatten_flow_node(
     mut node: FlowNode,
-    out: &mut Vec<(CompactJobId, String, String, serde_json::Value, AddJobOptions)>,
+    parent: Option<(&CompactJobId, &str)>,
+    out: &mut Vec<FlattenedNode>,
 ) -> CompactJobId {
-    let mut child_ids = Vec::with_capacity(node.children.len());
-    for child in std::mem::take(&mut node.children) {
-        child_ids.push(flatten_flow_node(child, out).to_string());
-    }
     let id = node
         .opts
         .job_id
         .as_deref()
         .map(CompactJobId::from_str_smart)
         .unwrap_or_else(generate_job_id);
-    for cid in child_ids {
-        if !node.opts.depends_on.contains(&cid) {
-            node.opts.depends_on.push(cid);
+    let mut child_ids = Vec::with_capacity(node.children.len());
+    for child in std::mem::take(&mut node.children) {
+        let cid = flatten_flow_node(child, Some((&id, node.queue_name.as_str())), out);
+        let cid_s = cid.to_string();
+        if !node.opts.depends_on.contains(&cid_s) {
+            node.opts.depends_on.push(cid_s);
         }
+        child_ids.push(cid);
     }
-    out.push((id.clone(), node.queue_name, node.name, node.data, node.opts));
+    let mut obj = match node.data {
+        serde_json::Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    if let Some((pid, pq)) = parent {
+        obj.insert("__parentId".into(), serde_json::json!(pid.to_string()));
+        obj.insert("__parentQueue".into(), serde_json::json!(pq));
+    }
+    if !child_ids.is_empty() {
+        let cids: Vec<String> = child_ids.iter().map(ToString::to_string).collect();
+        obj.insert("__childrenIds".into(), serde_json::json!(cids));
+    }
+    out.push(FlattenedNode {
+        id: id.clone(),
+        queue: node.queue_name,
+        name: node.name,
+        data: serde_json::Value::Object(obj),
+        opts: node.opts,
+        parent_id: parent.map(|(pid, _)| pid.clone()),
+        children_ids: child_ids,
+    });
     id
 }

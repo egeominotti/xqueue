@@ -10,7 +10,7 @@ use xqueue_engine::prometheus::process_rss_bytes;
 
 const DASHBOARD_LIST_CAP: usize = 100;
 
-/// 6-field compact job summary matching `bunqueue-ref/src/infrastructure/server/handlers/dashboard.ts:248-265`.
+/// 6-field compact job summary matching `src/infrastructure/server/handlers/dashboard.ts:248-265`.
 fn compact_job_summary(j: &Job) -> serde_json::Value {
     serde_json::json!({
         "id": j.id.to_string_owned(),
@@ -40,18 +40,18 @@ impl PostgresEngine {
                     SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms
                  ), lease_counts AS (
                     SELECT lease_broker_id AS broker_id, COUNT(*)::int AS active_leases
-                    FROM bunqueue_jobs
+                    FROM xqueue_jobs
                     WHERE namespace = $1 AND state = 'active' AND lease_broker_id IS NOT NULL
                     GROUP BY lease_broker_id
                  ), worker_counts AS (
                     SELECT broker_id, COUNT(*)::int AS workers
-                    FROM bunqueue_workers
+                    FROM xqueue_workers
                     WHERE namespace = $1 AND last_seen >= (SELECT now_ms FROM db_now) - 30000
                     GROUP BY broker_id
                  )
                  SELECT b.broker_id, b.started_at, b.heartbeat_at, (SELECT now_ms FROM db_now),
                         COALESCE(l.active_leases, 0)::int, COALESCE(w.workers, 0)::int
-                 FROM bunqueue_brokers b
+                 FROM xqueue_brokers b
                  LEFT JOIN lease_counts l ON l.broker_id = b.broker_id
                  LEFT JOIN worker_counts w ON w.broker_id = b.broker_id
                  WHERE b.namespace = $1

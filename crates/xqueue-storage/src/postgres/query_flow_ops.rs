@@ -9,8 +9,8 @@ use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, QueueLimitsView};
 
 impl PostgresEngine {
-    /// Read parent's `children_ids` / `depends_on` from `bunqueue_jobs.payload` and query
-    /// `bunqueue_completions` DIRECTLY (no INNER JOIN on `bunqueue_jobs`) so `removeOnComplete: true`
+    /// Read parent's `children_ids` / `depends_on` from `xqueue_jobs.payload` and query
+    /// `xqueue_completions` DIRECTLY (no INNER JOIN on `xqueue_jobs`) so `removeOnComplete: true`
     /// children's results are always returned (`completionQueries.ts:99-129`).
     pub(crate) async fn get_children_values_impl(
         &self,
@@ -19,7 +19,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let parent_row = client
             .query_opt(
-                "SELECT payload FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "SELECT payload FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
             .await
@@ -38,7 +38,7 @@ impl PostgresEngine {
         let child_ids: Vec<String> = child_set.into_iter().collect();
         let rows = client
             .query(
-                "SELECT job_id, queue, result FROM bunqueue_completions
+                "SELECT job_id, queue, result FROM xqueue_completions
                  WHERE namespace = $1 AND job_id = ANY($2) AND result IS NOT NULL
                  ORDER BY job_id",
                 &[&self.config.namespace, &child_ids],
@@ -64,10 +64,10 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT f.child_queue, f.child_id, f.error FROM bunqueue_flow_failures AS f
+                "SELECT f.child_queue, f.child_id, f.error FROM xqueue_flow_failures AS f
                  WHERE f.namespace = $1 AND f.parent_id = $2 AND f.mode = 'continue'
                    AND NOT EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies AS d
+                       SELECT 1 FROM xqueue_dependencies AS d
                        WHERE d.namespace = f.namespace AND d.job_id = f.parent_id AND d.dependency_id = f.child_id
                    )
                  ORDER BY f.created_at, f.child_id",
@@ -93,10 +93,10 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT f.child_queue, f.child_id, f.error FROM bunqueue_flow_failures AS f
+                "SELECT f.child_queue, f.child_id, f.error FROM xqueue_flow_failures AS f
                  WHERE f.namespace = $1 AND f.parent_id = $2 AND f.mode = 'ignore'
                    AND NOT EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies AS d
+                       SELECT 1 FROM xqueue_dependencies AS d
                        WHERE d.namespace = f.namespace AND d.job_id = f.parent_id AND d.dependency_id = f.child_id
                    )
                  ORDER BY f.created_at, f.child_id",
@@ -123,7 +123,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT rate_limit, concurrency_limit FROM bunqueue_queue_state WHERE namespace = $1 AND queue = $2",
+                "SELECT rate_limit, concurrency_limit FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -147,7 +147,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT id FROM bunqueue_jobs
+                "SELECT id FROM xqueue_jobs
                  WHERE namespace = $1 AND queue = $2 AND unique_key = $3
                    AND state IN ('waiting','prioritized','delayed','waiting-children','active')",
                 &[&self.config.namespace, &queue, &dedup_id],

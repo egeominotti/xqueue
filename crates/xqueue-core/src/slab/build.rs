@@ -1,8 +1,68 @@
 use super::record::{JobExtras, JobFlags, JobRecord, UNLINKED};
 use crate::id::{CompactJobId, QueueId, SymbolInterner};
-use crate::types::{JobInput, JobState, KeepJobsPolicy};
+use crate::types::{JobInput, JobState, KeepJobsPolicy, PlainJobInput};
 
 impl JobRecord {
+    /// Construct a compact `JobRecord` directly from a 64-byte validated `PlainJobInput`
+    /// without touching the 928-byte `JobInput` or allocating `JobExtras` in the common case.
+    #[inline]
+    pub fn from_plain(
+        id: CompactJobId,
+        queue: QueueId,
+        input: PlainJobInput,
+        now: i64,
+        interner: &SymbolInterner,
+    ) -> Self {
+        let run_at = now.saturating_add(input.delay);
+        let name = interner.intern_name(&input.name);
+        let mut flags = JobFlags::default();
+        if input.lifo {
+            flags.set(JobFlags::LIFO, true);
+        }
+        let state = if run_at > now {
+            JobState::Delayed
+        } else if input.priority > 0.0 {
+            JobState::Prioritized
+        } else {
+            JobState::Waiting
+        };
+        let needs_extras =
+            input.max_attempts > u16::MAX as u32 || input.timeout.is_some() || input.weight > 1;
+        let extras = if needs_extras {
+            let mut ex = JobExtras::new(now);
+            if input.max_attempts > u16::MAX as u32 {
+                ex.max_attempts_overflow = Some(input.max_attempts);
+            }
+            ex.timeout = input.timeout;
+            ex.weight = input.weight;
+            Some(Box::new(ex))
+        } else {
+            None
+        };
+        Self {
+            id,
+            data_msgpack: input.data_msgpack,
+            priority: input.priority,
+            created_at: now,
+            run_at,
+            queue,
+            name,
+            group_sym: UNLINKED,
+            flags,
+            backoff_ms: 1000,
+            heap_pos: UNLINKED,
+            delayed_pos: UNLINKED,
+            prev_temporal: UNLINKED,
+            next_temporal: UNLINKED,
+            attempts: 0,
+            max_attempts: input.max_attempts.min(u16::MAX as u32) as u16,
+            stall_count: 0,
+            progress: 0,
+            state,
+            extras,
+        }
+    }
+
     /// Construct a compact `JobRecord` from a validated `JobInput` without allocating `JobExtras`
     /// unless cold/optional fields are actually used!
     pub fn from_input(

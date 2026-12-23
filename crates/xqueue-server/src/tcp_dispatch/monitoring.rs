@@ -3,7 +3,7 @@
 use super::DispatchContext;
 use super::parse::{get_str, map_get, parse_safe_int, parse_strict_number};
 use super::reply::{DispatchReply, error_reply, json_data, json_error, with_req_id};
-use crate::config::{BUNQUEUE_COMPAT_VERSION, PROTOCOL_CAPABILITIES, PROTOCOL_VERSION};
+use crate::config::{PROTOCOL_CAPABILITIES, PROTOCOL_VERSION, XQUEUE_VERSION};
 use rmpv::Value;
 use std::sync::atomic::Ordering;
 use xqueue_core::codec::rmpv_to_json;
@@ -189,8 +189,8 @@ pub(super) async fn handle(
                 "ok": true,
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": PROTOCOL_CAPABILITIES,
-                "server": "bunqueue",
-                "version": BUNQUEUE_COMPAT_VERSION,
+                "server": "xqueue",
+                "version": XQUEUE_VERSION,
             }),
             req_id,
         )),

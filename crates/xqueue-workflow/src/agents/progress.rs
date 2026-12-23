@@ -1,10 +1,10 @@
-//! Strict `AgentEvent` allowlist & payload sanitization matching bunqueue `progress.ts:18-51`.
+//! Strict `AgentEvent` allowlist & payload sanitization matching xqueue `progress.ts:18-51`.
 
 use super::types::{AgentJournalError, AgentResult, validate_id};
 use serde_json::{Map, Value};
 
 /// Validate, allowlist, strip non-progress fields (including `success.output`), and enforce
-/// `max_bytes` UTF-8 byte budget (`bunqueue-ref/src/agents/progress.ts:18-51`).
+/// `max_bytes` UTF-8 byte budget (`src/agents/progress.ts:18-51`).
 pub fn progress_payload(event: &Value, max_bytes: usize) -> AgentResult<String> {
     let obj = event
         .as_object()

@@ -18,7 +18,7 @@ pub(super) async fn handle(
         "DashboardOverview" => match b.dashboard_overview().await {
             Ok(ov) => {
                 // TCP `DashboardOverview` returns `crons` as a flat array matching
-                // `bunqueue-ref/src/infrastructure/server/handlers/dashboard.ts:116-123`
+                // `src/infrastructure/server/handlers/dashboard.ts:116-123`
                 // (HTTP `/dashboard` wraps it into `{ total, list, truncated }`).
                 let crons = if let Some(list) = ov.crons.get("list").and_then(|v| v.as_array()) {
                     serde_json::Value::Array(list.clone())

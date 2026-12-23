@@ -1,4 +1,4 @@
-//! Domain, protocol, Relay, and configuration errors matching bunqueue semantics.
+//! Domain, protocol, Relay, and configuration errors matching xqueue semantics.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -57,7 +57,7 @@ impl RelayErrorCode {
     }
 }
 
-/// Relay domain error formatted identically to bunqueue's `RelayError`.
+/// Relay domain error formatted identically to xqueue's `RelayError`.
 #[derive(Debug, Clone, Error)]
 #[error("{} ({}): {detail}", code.label(), *code as i32)]
 pub struct RelayError {

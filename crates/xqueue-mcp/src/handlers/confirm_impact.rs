@@ -70,7 +70,7 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> String {
         match tool {
-            "bunqueue_obliterate_queue" => {
+            "xqueue_obliterate_queue" => {
                 let q = Queue::new(target, self.transport.clone());
                 match q.get_job_counts().await {
                     Ok(c) => format!(
@@ -80,7 +80,7 @@ impl McpContext {
                     Err(_) => format!("Permanently delete queue \"{target}\" and every job in it."),
                 }
             }
-            "bunqueue_drain_queue" => {
+            "xqueue_drain_queue" => {
                 let q = Queue::new(target, self.transport.clone());
                 match q.get_job_counts().await {
                     Ok(c) => format!(
@@ -90,7 +90,7 @@ impl McpContext {
                     Err(_) => format!("Remove every job still waiting to run in queue \"{target}\"."),
                 }
             }
-            "bunqueue_clean_queue" => {
+            "xqueue_clean_queue" => {
                 let state = arg_str(args, "state").unwrap_or("completed and failed");
                 let grace = arg_i64(args, "graceMs")
                     .or_else(|| arg_i64(args, "grace"))
@@ -102,34 +102,34 @@ impl McpContext {
                     "Permanently remove {state} jobs older than {grace} ms from queue \"{target}\"{lim}."
                 )
             }
-            "bunqueue_purge_dlq" => {
+            "xqueue_purge_dlq" => {
                 let q = Queue::new(target, self.transport.clone());
                 let total = q.get_dlq_stats().await.map(|s| s.total).unwrap_or(0);
                 format!(
                     "Permanently delete {total} dead letter entries of queue \"{target}\"; they can no longer be inspected or retried."
                 )
             }
-            "bunqueue_retry_completed" => {
+            "xqueue_retry_completed" => {
                 let q = Queue::new(target, self.transport.clone());
                 let completed = q.get_job_counts().await.map(|c| c.completed).unwrap_or(0);
                 format!(
                     "Re-run all {completed} completed jobs of queue \"{target}\"; whatever they do happens again."
                 )
             }
-            "bunqueue_cancel_job" => format!("Permanently remove job {target}."),
-            "bunqueue_clear_job_logs" => {
+            "xqueue_cancel_job" => format!("Permanently remove job {target}."),
+            "xqueue_clear_job_logs" => {
                 let keep = arg_u64(args, "keepLogs")
                     .map(|n| format!(", keeping the last {n}"))
                     .unwrap_or_default();
                 format!("Delete the log entries of job {target}{keep}.")
             }
-            "bunqueue_delete_cron" => {
+            "xqueue_delete_cron" => {
                 format!("Delete the recurring schedule \"{target}\"; it will not fire again.")
             }
-            "bunqueue_remove_webhook" => {
+            "xqueue_remove_webhook" => {
                 format!("Remove webhook {target}; it will stop receiving job events.")
             }
-            "bunqueue_signal_workflow" => {
+            "xqueue_signal_workflow" => {
                 let ev = arg_str(args, "event").unwrap_or("<event>");
                 format!("Deliver irreversible signal \"{ev}\" to workflow execution \"{target}\".")
             }

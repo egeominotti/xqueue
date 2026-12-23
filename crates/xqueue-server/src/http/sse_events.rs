@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
 use xqueue_engine::backend::BrokerBackend;
@@ -34,24 +34,42 @@ pub(super) struct BufferedSseEvent {
 
 /// Shared SSE event ring buffer & live fanout enabling `Last-Event-ID` replay
 /// for BOTH global `/events` and `/events/queues/:queue`.
+/// Background event ingestion starts lazily on the first SSE client connection so
+/// non-SSE workloads incur zero JSON serialization or broadcast channel overhead.
 pub(super) struct SseHub {
     event_seq: AtomicU64,
     buffer: Mutex<VecDeque<BufferedSseEvent>>,
     tx: broadcast::Sender<BufferedSseEvent>,
+    started: AtomicBool,
+    backend: Arc<dyn BrokerBackend>,
+    stop_rx: Mutex<Option<watch::Receiver<bool>>>,
 }
 
 impl SseHub {
     pub(super) fn start(
         backend: Arc<dyn BrokerBackend>,
-        mut stop_rx: watch::Receiver<bool>,
+        stop_rx: watch::Receiver<bool>,
     ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(4_096);
-        let hub = Arc::new(Self {
+        Arc::new(Self {
             event_seq: AtomicU64::new(0),
             buffer: Mutex::new(VecDeque::with_capacity(SSE_EVENT_BUFFER_SIZE)),
             tx,
-        });
-        let hub_bg = Arc::clone(&hub);
+            started: AtomicBool::new(false),
+            backend,
+            stop_rx: Mutex::new(Some(stop_rx)),
+        })
+    }
+
+    fn ensure_started(self: &Arc<Self>) {
+        if self.started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let Some(mut stop_rx) = self.stop_rx.lock().take() else {
+            return;
+        };
+        let hub_bg = Arc::clone(self);
+        let backend = Arc::clone(&self.backend);
         tokio::spawn(async move {
             let mut ev_rx = backend.events().subscribe();
             loop {
@@ -83,10 +101,10 @@ impl SseHub {
                 }
             }
         });
-        hub
     }
 
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<BufferedSseEvent> {
+    pub(super) fn subscribe(self: &Arc<Self>) -> broadcast::Receiver<BufferedSseEvent> {
+        self.ensure_started();
         self.tx.subscribe()
     }
 

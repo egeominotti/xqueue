@@ -81,14 +81,14 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> Option<XResult<Value>> {
         let res = match name {
-            "bunqueue_pull_job" => self.handle_pull_job(args).await,
-            "bunqueue_pull_job_batch" => self.handle_pull_job_batch(args).await,
-            "bunqueue_ack_job" => self.handle_ack_job(args).await,
-            "bunqueue_ack_job_batch" => self.handle_ack_job_batch(args).await,
-            "bunqueue_fail_job" => self.handle_fail_job(args).await,
-            "bunqueue_job_heartbeat" => self.handle_job_heartbeat(args).await,
-            "bunqueue_job_heartbeat_batch" => self.handle_job_heartbeat_batch(args).await,
-            "bunqueue_extend_lock" => self.handle_extend_lock(args).await,
+            "xqueue_pull_job" => self.handle_pull_job(args).await,
+            "xqueue_pull_job_batch" => self.handle_pull_job_batch(args).await,
+            "xqueue_ack_job" => self.handle_ack_job(args).await,
+            "xqueue_ack_job_batch" => self.handle_ack_job_batch(args).await,
+            "xqueue_fail_job" => self.handle_fail_job(args).await,
+            "xqueue_job_heartbeat" => self.handle_job_heartbeat(args).await,
+            "xqueue_job_heartbeat_batch" => self.handle_job_heartbeat_batch(args).await,
+            "xqueue_extend_lock" => self.handle_extend_lock(args).await,
             _ => return None,
         };
         Some(res)

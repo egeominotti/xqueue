@@ -13,7 +13,7 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> Option<XResult<Value>> {
         let res = match name {
-            "bunqueue_register_worker" => async {
+            "xqueue_register_worker" => async {
                 let wname = req_str(args, "name")?;
                 let queues: Vec<String> = args
                     .get("queues")
@@ -39,7 +39,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_unregister_worker" => async {
+            "xqueue_unregister_worker" => async {
                 let wid = req_str(args, "workerId")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -53,7 +53,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_worker_heartbeat" => async {
+            "xqueue_worker_heartbeat" => async {
                 let wid = req_str(args, "workerId").or_else(|_| req_str(args, "id"))?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -66,20 +66,20 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_list_workers" => self.send_broker_cmd(json!({ "cmd": "ListWorkers" })).await,
-            "bunqueue_register_handler" => self.handle_register_handler(args),
-            "bunqueue_unregister_handler" => {
+            "xqueue_list_workers" => self.send_broker_cmd(json!({ "cmd": "ListWorkers" })).await,
+            "xqueue_register_handler" => self.handle_register_handler(args),
+            "xqueue_unregister_handler" => {
                 let key = req_str(args, "queue").or_else(|_| req_str(args, "id"));
                 key.map(|k| {
                     let removed = self.http_handlers.unregister(k);
                     json!({ "success": removed, "removed": removed, "queue": k })
                 })
             }
-            "bunqueue_list_handlers" => {
+            "xqueue_list_handlers" => {
                 let handlers = self.http_handlers.list();
                 Ok(json!({ "count": handlers.len(), "handlers": handlers }))
             }
-            "bunqueue_add_webhook" => async {
+            "xqueue_add_webhook" => async {
                 let url = req_str(args, "url")?;
                 let events: Vec<String> = args
                     .get("events")
@@ -104,7 +104,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_remove_webhook" => async {
+            "xqueue_remove_webhook" => async {
                 let id = req_str(args, "id").or_else(|_| req_str(args, "webhookId"))?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -118,8 +118,8 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_list_webhooks" => self.send_broker_cmd(json!({ "cmd": "ListWebhooks" })).await,
-            "bunqueue_set_webhook_enabled" => async {
+            "xqueue_list_webhooks" => self.send_broker_cmd(json!({ "cmd": "ListWebhooks" })).await,
+            "xqueue_set_webhook_enabled" => async {
                 let id = req_str(args, "id")?;
                 let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(true);
                 match &self.transport {

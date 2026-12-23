@@ -8,7 +8,7 @@ use xqueue_core::error::XResult;
 pub const SQLITE_WORKFLOW_SCHEMA_VERSION: i32 = 3;
 pub const POSTGRES_WORKFLOW_SCHEMA_VERSION: i32 = 2;
 
-/// Exact workflow execution states matching bunqueue v2.10.2 (`executionTypes.ts:4-14`).
+/// Exact workflow execution states matching xqueue (`executionTypes.ts:4-14`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExecutionState {
@@ -52,7 +52,7 @@ impl ExecutionState {
     }
 }
 
-/// Orthogonal rollback outcome matching bunqueue v2.10.2 (`executionTypes.ts:17-24`).
+/// Orthogonal rollback outcome matching xqueue (`executionTypes.ts:17-24`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RollbackStatus {

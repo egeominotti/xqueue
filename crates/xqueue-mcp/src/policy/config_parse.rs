@@ -50,13 +50,13 @@ pub(super) fn parse_toolsets_env(raw: &str, cfg: &mut McpConfig) -> XResult<()> 
     }
     if !unknown.is_empty() {
         return Err(XQueueError::Validation(format!(
-            "Unknown BUNQUEUE_MCP_TOOLSETS value(s): {}",
+            "Unknown XQUEUE_MCP_TOOLSETS value(s): {}",
             unknown.join(", ")
         )));
     }
     if !dynamic && selected.is_empty() {
         return Err(XQueueError::Validation(
-            "BUNQUEUE_MCP_TOOLSETS lists no toolset".into(),
+            "XQUEUE_MCP_TOOLSETS lists no toolset".into(),
         ));
     }
     cfg.dynamic_toolsets = dynamic;
@@ -72,7 +72,7 @@ pub(super) fn normalize_bind_host(raw: &str) -> XResult<String> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'-'));
     if !valid_chars || host.split(':').count() == 2 {
         return Err(XQueueError::Validation(format!(
-            "BUNQUEUE_MCP_HTTP_HOST must be a hostname or IP address (got \"{raw}\")"
+            "XQUEUE_MCP_HTTP_HOST must be a hostname or IP address (got \"{raw}\")"
         )));
     }
     Ok(host.to_string())
@@ -82,7 +82,7 @@ pub(super) fn normalize_path(raw: &str) -> XResult<String> {
     let p = raw.trim();
     if !p.starts_with('/') || p.chars().any(|c| c.is_whitespace() || c == '?' || c == '#') {
         return Err(XQueueError::Validation(format!(
-            "BUNQUEUE_MCP_HTTP_PATH must start with \"/\" and contain no query or fragment (got \"{raw}\")"
+            "XQUEUE_MCP_HTTP_PATH must start with \"/\" and contain no query or fragment (got \"{raw}\")"
         )));
     }
     if p.len() > 1 {
@@ -101,7 +101,7 @@ pub fn normalize_host_entry(raw: &str) -> XResult<String> {
     let entry = raw.trim().to_ascii_lowercase();
     if entry.is_empty() || entry.contains("://") || entry.contains('/') {
         return Err(XQueueError::Validation(format!(
-            "BUNQUEUE_MCP_HTTP_ALLOWED_HOSTS entries must be host or host:port, not URLs (got \"{raw}\")"
+            "XQUEUE_MCP_HTTP_ALLOWED_HOSTS entries must be host or host:port, not URLs (got \"{raw}\")"
         )));
     }
     let (host_part, port_part) = if let Some(rest) = entry.strip_prefix('[') {
@@ -138,13 +138,13 @@ pub fn normalize_host_entry(raw: &str) -> XResult<String> {
 pub fn normalize_origin(raw: &str) -> XResult<String> {
     let url = url::Url::parse(raw.trim()).map_err(|_| {
         XQueueError::Validation(format!(
-            "BUNQUEUE_MCP_HTTP_ALLOWED_ORIGINS entries must be origins such as https://app.example.com (got \"{raw}\")"
+            "XQUEUE_MCP_HTTP_ALLOWED_ORIGINS entries must be origins such as https://app.example.com (got \"{raw}\")"
         ))
     })?;
     let bare = url.path() == "/" && url.query().is_none() && url.fragment().is_none();
     if !bare || !matches!(url.scheme(), "http" | "https") {
         return Err(XQueueError::Validation(format!(
-            "BUNQUEUE_MCP_HTTP_ALLOWED_ORIGINS entries must be bare http(s) origins (got \"{raw}\")"
+            "XQUEUE_MCP_HTTP_ALLOWED_ORIGINS entries must be bare http(s) origins (got \"{raw}\")"
         )));
     }
     Ok(url.origin().ascii_serialization().to_ascii_lowercase())

@@ -16,7 +16,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT state, COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 GROUP BY state",
+                "SELECT state, COUNT(*) FROM xqueue_jobs WHERE namespace = $1 GROUP BY state",
                 &[&self.config.namespace],
             )
             .await
@@ -25,7 +25,7 @@ impl PostgresEngine {
             .query_one(
                 "SELECT COUNT(*)::bigint,
                         COUNT(*) FILTER (WHERE next_run > 0 AND (max_limit IS NULL OR executions < max_limit))::bigint
-                 FROM bunqueue_crons WHERE namespace = $1",
+                 FROM xqueue_crons WHERE namespace = $1",
                 &[&self.config.namespace],
             )
             .await
@@ -37,7 +37,7 @@ impl PostgresEngine {
         let (tp, tu, tc, tf) = self.throughput.totals();
         let rates = self.throughput.sample_rates(now);
         let mut snap = BrokerStatsSnapshot {
-            // Uptime in milliseconds matching `bunqueue` (`monitoring_ops.rs:47`)
+            // Uptime in milliseconds matching `xqueue` (`monitoring_ops.rs:47`)
             uptime: now.saturating_sub(self.started_at_ms),
             cron_jobs,
             cron_pending,
@@ -96,7 +96,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let meta_row = client
             .query_opt(
-                "SELECT total_count, prev_ts, prev_count FROM bunqueue_metric_totals
+                "SELECT total_count, prev_ts, prev_count FROM xqueue_metric_totals
                  WHERE namespace = $1 AND queue = $2 AND metric_type = $3",
                 &[&self.config.namespace, &queue, &metric_type],
             )
@@ -202,18 +202,18 @@ impl PostgresEngine {
         let row = client
             .query_one(
                 "SELECT
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1)::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND state = 'completed')::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_completions WHERE namespace = $1 AND result IS NOT NULL)::bigint,
-                    (SELECT COUNT(DISTINCT job_id) FROM bunqueue_job_logs WHERE namespace = $1)::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND custom_id IS NOT NULL)::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND state = 'active' AND lease_token IS NOT NULL)::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_completions WHERE namespace = $1)::bigint,
-                    (SELECT COUNT(DISTINCT job_id) FROM bunqueue_job_streams WHERE namespace = $1)::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND state = 'active')::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND state IN ('waiting','prioritized','delayed'))::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND state = 'waiting-children')::bigint,
-                    (SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND state = 'delayed')::bigint",
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1)::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND state = 'completed')::bigint,
+                    (SELECT COUNT(*) FROM xqueue_completions WHERE namespace = $1 AND result IS NOT NULL)::bigint,
+                    (SELECT COUNT(DISTINCT job_id) FROM xqueue_job_logs WHERE namespace = $1)::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND custom_id IS NOT NULL)::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND state = 'active' AND lease_token IS NOT NULL)::bigint,
+                    (SELECT COUNT(*) FROM xqueue_completions WHERE namespace = $1)::bigint,
+                    (SELECT COUNT(DISTINCT job_id) FROM xqueue_job_streams WHERE namespace = $1)::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND state = 'active')::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND state IN ('waiting','prioritized','delayed'))::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND state = 'waiting-children')::bigint,
+                    (SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND state = 'delayed')::bigint",
                 &[ns],
             )
             .await

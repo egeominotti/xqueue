@@ -1,4 +1,4 @@
-//! MCP handlers for the opt-in `workflows` toolset (3 tools, requires `BUNQUEUE_MCP_WORKFLOW_DB`).
+//! MCP handlers for the opt-in `workflows` toolset (3 tools, requires `XQUEUE_MCP_WORKFLOW_DB`).
 
 use super::{McpContext, arg_str, arg_u64, req_str};
 use xqueue_core::error::{XQueueError, XResult};
@@ -11,7 +11,7 @@ impl McpContext {
         args: &serde_json::Map<String, serde_json::Value>,
     ) -> Option<XResult<serde_json::Value>> {
         let res = match name {
-            "bunqueue_list_workflow_executions" => async {
+            "xqueue_list_workflow_executions" => async {
                 let store = self
                     .workflow_store
                     .as_ref()
@@ -23,7 +23,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "executions": list, "count": list.len() }))
             }
             .await,
-            "bunqueue_get_workflow_execution" => async {
+            "xqueue_get_workflow_execution" => async {
                 let store = self
                     .workflow_store
                     .as_ref()
@@ -34,7 +34,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "execution": exec, "steps": steps }))
             }
             .await,
-            "bunqueue_signal_workflow" => async {
+            "xqueue_signal_workflow" => async {
                 let store = self
                     .workflow_store
                     .as_ref()

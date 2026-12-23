@@ -13,13 +13,13 @@ impl McpContext {
         args: &serde_json::Map<String, serde_json::Value>,
     ) -> Option<XResult<serde_json::Value>> {
         let res = match name {
-            "bunqueue_cancel_job" => async {
+            "xqueue_cancel_job" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 Queue::new("_", self.transport.clone()).cancel(id).await?;
                 Ok(serde_json::json!({ "cancelled": true, "jobId": id }))
             }
             .await,
-            "bunqueue_discard_job" => async {
+            "xqueue_discard_job" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -34,13 +34,13 @@ impl McpContext {
                 Ok(serde_json::json!({ "discarded": true }))
             }
             .await,
-            "bunqueue_promote_job" => async {
+            "xqueue_promote_job" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 Queue::new("_", self.transport.clone()).promote(id).await?;
                 Ok(serde_json::json!({ "promoted": true }))
             }
             .await,
-            "bunqueue_update_job_data" => async {
+            "xqueue_update_job_data" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let data = args.get("data").cloned().unwrap_or(serde_json::Value::Null);
                 match &self.transport {
@@ -57,7 +57,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "updated": true }))
             }
             .await,
-            "bunqueue_change_job_priority" => async {
+            "xqueue_change_job_priority" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let prio = args.get("priority").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 match &self.transport {
@@ -73,7 +73,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "updated": true }))
             }
             .await,
-            "bunqueue_move_to_delayed" => async {
+            "xqueue_move_to_delayed" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let delay = args.get("delay").and_then(|v| v.as_i64()).unwrap_or(1_000);
                 let tok = arg_str(args, "token");
@@ -96,7 +96,7 @@ impl McpContext {
                 Ok(serde_json::json!({ "moved": true }))
             }
             .await,
-            "bunqueue_change_delay" => async {
+            "xqueue_change_delay" => async {
                 let id = req_str(args, "jobId").or_else(|_| req_str(args, "id"))?;
                 let delay = args.get("delay").and_then(|v| v.as_i64()).unwrap_or(0);
                 let tok = arg_str(args, "token");

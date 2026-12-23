@@ -106,7 +106,7 @@ impl PostgresEngine {
         let cutoff = now.saturating_sub(30_000);
         tx.query_one(
             "SELECT EXISTS (
-                SELECT 1 FROM bunqueue_workers
+                SELECT 1 FROM xqueue_workers
                 WHERE namespace = $1 AND $2 = ANY(queues) AND last_seen > $3
              )",
             &[&self.config.namespace, &queue, &cutoff],
@@ -125,7 +125,7 @@ impl PostgresEngine {
     ) -> bool {
         tx.query_one(
             "SELECT EXISTS (
-                SELECT 1 FROM bunqueue_jobs
+                SELECT 1 FROM xqueue_jobs
                 WHERE namespace = $1 AND queue = $2 AND unique_key = $3
                   AND state IN ('waiting','prioritized','delayed','waiting-children','active')
                   AND (unique_expires_at IS NULL OR unique_expires_at > $4)
@@ -150,7 +150,7 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let existing = tx
             .query_opt(
-                "SELECT executions FROM bunqueue_crons WHERE namespace = $1 AND name = $2 FOR UPDATE",
+                "SELECT executions FROM xqueue_crons WHERE namespace = $1 AND name = $2 FOR UPDATE",
                 &[&self.config.namespace, &cron.name],
             )
             .await
@@ -193,7 +193,7 @@ impl PostgresEngine {
                 cron.executions += 1;
                 fired_queue = Some(cron.queue.clone());
                 let _ = tx
-                    .execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[&cron.queue])
+                    .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&cron.queue])
                     .await;
             }
             cron.next_run = if cron.max_limit.is_some_and(|m| cron.executions >= m) {
@@ -205,7 +205,7 @@ impl PostgresEngine {
 
         let bytes = encode_pg_cron(&cron)?;
         tx.execute(
-            "INSERT INTO bunqueue_crons(namespace, name, payload, next_run, executions, max_limit)
+            "INSERT INTO xqueue_crons(namespace, name, payload, next_run, executions, max_limit)
              VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT(namespace, name) DO UPDATE SET
                payload = excluded.payload, next_run = excluded.next_run,
@@ -233,7 +233,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT payload, next_run, executions FROM bunqueue_crons WHERE namespace = $1 AND name = $2",
+                "SELECT payload, next_run, executions FROM xqueue_crons WHERE namespace = $1 AND name = $2",
                 &[&self.config.namespace, &name],
             )
             .await
@@ -250,7 +250,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "DELETE FROM bunqueue_crons WHERE namespace = $1 AND name = $2",
+                "DELETE FROM xqueue_crons WHERE namespace = $1 AND name = $2",
                 &[&self.config.namespace, &name],
             )
             .await
@@ -262,7 +262,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT payload, next_run, executions FROM bunqueue_crons WHERE namespace = $1 ORDER BY name ASC",
+                "SELECT payload, next_run, executions FROM xqueue_crons WHERE namespace = $1 ORDER BY name ASC",
                 &[&self.config.namespace],
             )
             .await

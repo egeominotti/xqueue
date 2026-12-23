@@ -2,7 +2,7 @@
 //! metrics, and multi-broker native Relay tables.
 
 pub const TABLES_AUX_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS bunqueue_crons (
+CREATE TABLE IF NOT EXISTS xqueue_crons (
     namespace TEXT NOT NULL,
     name TEXT NOT NULL,
     payload BYTEA NOT NULL,
@@ -11,10 +11,10 @@ CREATE TABLE IF NOT EXISTS bunqueue_crons (
     max_limit BIGINT,
     PRIMARY KEY (namespace, name)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_crons_due_idx
-    ON bunqueue_crons (namespace, next_run, name);
+CREATE INDEX IF NOT EXISTS xqueue_crons_due_idx
+    ON xqueue_crons (namespace, next_run, name);
 
-CREATE TABLE IF NOT EXISTS bunqueue_workers (
+CREATE TABLE IF NOT EXISTS xqueue_workers (
     namespace TEXT NOT NULL,
     id TEXT NOT NULL,
     broker_id TEXT NOT NULL,
@@ -25,10 +25,10 @@ CREATE TABLE IF NOT EXISTS bunqueue_workers (
     last_seen BIGINT NOT NULL,
     PRIMARY KEY (namespace, id)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_workers_session_idx
-    ON bunqueue_workers (namespace, broker_id, broker_session_id);
+CREATE INDEX IF NOT EXISTS xqueue_workers_session_idx
+    ON xqueue_workers (namespace, broker_id, broker_session_id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_brokers (
+CREATE TABLE IF NOT EXISTS xqueue_brokers (
     namespace TEXT NOT NULL,
     broker_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_brokers (
     PRIMARY KEY (namespace, broker_id)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_events (
+CREATE TABLE IF NOT EXISTS xqueue_events (
     id BIGSERIAL PRIMARY KEY,
     namespace TEXT NOT NULL,
     queue TEXT NOT NULL,
@@ -47,19 +47,19 @@ CREATE TABLE IF NOT EXISTS bunqueue_events (
     created_at BIGINT NOT NULL,
     transaction_id BIGINT NOT NULL DEFAULT pg_current_xact_id()::text::bigint
 );
-CREATE INDEX IF NOT EXISTS bunqueue_events_ns_tx_idx
-    ON bunqueue_events (namespace, transaction_id, id);
+CREATE INDEX IF NOT EXISTS xqueue_events_ns_tx_idx
+    ON xqueue_events (namespace, transaction_id, id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_event_commits (
+CREATE TABLE IF NOT EXISTS xqueue_event_commits (
     namespace TEXT NOT NULL,
     transaction_id BIGINT NOT NULL,
     commit_seq BIGINT,
     PRIMARY KEY (namespace, transaction_id)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_event_commits_replay_idx
-    ON bunqueue_event_commits (namespace, commit_seq, transaction_id);
+CREATE INDEX IF NOT EXISTS xqueue_event_commits_replay_idx
+    ON xqueue_event_commits (namespace, commit_seq, transaction_id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_event_prune_watermarks (
+CREATE TABLE IF NOT EXISTS xqueue_event_prune_watermarks (
     namespace TEXT NOT NULL,
     queue TEXT NOT NULL,
     source_event_id BIGINT NOT NULL DEFAULT 0,
@@ -71,12 +71,12 @@ CREATE TABLE IF NOT EXISTS bunqueue_event_prune_watermarks (
     prunes_current_transaction BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (namespace, queue, source_event_id)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_event_prune_watermarks_commit_idx
-    ON bunqueue_event_prune_watermarks (namespace, queue, commit_seq DESC);
-CREATE INDEX IF NOT EXISTS bunqueue_event_prune_watermarks_transaction_idx
-    ON bunqueue_event_prune_watermarks (namespace, transaction_id);
+CREATE INDEX IF NOT EXISTS xqueue_event_prune_watermarks_commit_idx
+    ON xqueue_event_prune_watermarks (namespace, queue, commit_seq DESC);
+CREATE INDEX IF NOT EXISTS xqueue_event_prune_watermarks_transaction_idx
+    ON xqueue_event_prune_watermarks (namespace, transaction_id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_job_logs (
+CREATE TABLE IF NOT EXISTS xqueue_job_logs (
     id BIGSERIAL PRIMARY KEY,
     namespace TEXT NOT NULL,
     job_id TEXT NOT NULL,
@@ -84,10 +84,10 @@ CREATE TABLE IF NOT EXISTS bunqueue_job_logs (
     message TEXT NOT NULL,
     created_at BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS bunqueue_job_logs_job_idx
-    ON bunqueue_job_logs (namespace, job_id, id);
+CREATE INDEX IF NOT EXISTS xqueue_job_logs_job_idx
+    ON xqueue_job_logs (namespace, job_id, id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_job_streams (
+CREATE TABLE IF NOT EXISTS xqueue_job_streams (
     namespace TEXT NOT NULL,
     job_id TEXT NOT NULL,
     seq BIGINT NOT NULL,
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_job_streams (
     PRIMARY KEY (namespace, job_id, seq)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_metric_buckets (
+CREATE TABLE IF NOT EXISTS xqueue_metric_buckets (
     namespace TEXT NOT NULL,
     queue TEXT NOT NULL,
     metric_type TEXT NOT NULL,
@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_metric_buckets (
     PRIMARY KEY (namespace, queue, metric_type, minute)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_metric_totals (
+CREATE TABLE IF NOT EXISTS xqueue_metric_totals (
     namespace TEXT NOT NULL,
     queue TEXT NOT NULL,
     metric_type TEXT NOT NULL,
@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS bunqueue_metric_totals (
     PRIMARY KEY (namespace, queue, metric_type)
 );
 
-CREATE TABLE IF NOT EXISTS bunqueue_relay_nodes (
+CREATE TABLE IF NOT EXISTS xqueue_relay_nodes (
     namespace TEXT NOT NULL,
     relay_namespace TEXT NOT NULL,
     node_id TEXT NOT NULL,
@@ -129,12 +129,12 @@ CREATE TABLE IF NOT EXISTS bunqueue_relay_nodes (
     next_seq BIGINT NOT NULL DEFAULT 1,
     PRIMARY KEY (namespace, relay_namespace, node_id)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_relay_nodes_lease_idx
-    ON bunqueue_relay_nodes (namespace, relay_namespace, lease_until);
-CREATE INDEX IF NOT EXISTS bunqueue_relay_nodes_registered_idx
-    ON bunqueue_relay_nodes (namespace, relay_namespace, registered_at, node_id);
+CREATE INDEX IF NOT EXISTS xqueue_relay_nodes_lease_idx
+    ON xqueue_relay_nodes (namespace, relay_namespace, lease_until);
+CREATE INDEX IF NOT EXISTS xqueue_relay_nodes_registered_idx
+    ON xqueue_relay_nodes (namespace, relay_namespace, registered_at, node_id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_relay_subscriptions (
+CREATE TABLE IF NOT EXISTS xqueue_relay_subscriptions (
     namespace TEXT NOT NULL,
     relay_namespace TEXT NOT NULL,
     node_id TEXT NOT NULL,
@@ -142,10 +142,10 @@ CREATE TABLE IF NOT EXISTS bunqueue_relay_subscriptions (
     pattern TEXT NOT NULL,
     PRIMARY KEY (namespace, relay_namespace, node_id, endpoint_id, pattern)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_relay_subscriptions_pattern_idx
-    ON bunqueue_relay_subscriptions (namespace, relay_namespace, pattern, node_id, endpoint_id);
+CREATE INDEX IF NOT EXISTS xqueue_relay_subscriptions_pattern_idx
+    ON xqueue_relay_subscriptions (namespace, relay_namespace, pattern, node_id, endpoint_id);
 
-CREATE TABLE IF NOT EXISTS bunqueue_relay_retained (
+CREATE TABLE IF NOT EXISTS xqueue_relay_retained (
     namespace TEXT NOT NULL,
     relay_namespace TEXT NOT NULL,
     topic TEXT NOT NULL,
@@ -155,10 +155,10 @@ CREATE TABLE IF NOT EXISTS bunqueue_relay_retained (
     data TEXT NOT NULL,
     PRIMARY KEY (namespace, relay_namespace, topic)
 );
-CREATE INDEX IF NOT EXISTS bunqueue_relay_retained_expires_idx
-    ON bunqueue_relay_retained (namespace, relay_namespace, expires_at, topic);
+CREATE INDEX IF NOT EXISTS xqueue_relay_retained_expires_idx
+    ON xqueue_relay_retained (namespace, relay_namespace, expires_at, topic);
 
-CREATE TABLE IF NOT EXISTS bunqueue_relay_inbox (
+CREATE TABLE IF NOT EXISTS xqueue_relay_inbox (
     namespace TEXT NOT NULL,
     relay_namespace TEXT NOT NULL,
     node_id TEXT NOT NULL,

@@ -1,5 +1,5 @@
 //! Integration tests for PostgreSQL 17-19 multi-broker HA (`SKIP LOCKED`, token fencing,
-//! cluster dashboard metadata, and cross-broker PG Relay — enabled when `BUNQUEUE_TEST_POSTGRES_URL` is set).
+//! cluster dashboard metadata, and cross-broker PG Relay — enabled when `XQUEUE_TEST_POSTGRES_URL` is set).
 
 use xqueue_core::codec::{encode_js_safe_value, json_to_rmpv};
 use xqueue_core::relay::RelayNodeInfo;
@@ -21,7 +21,7 @@ fn make_input(name: &str, payload: serde_json::Value) -> JobInput {
 
 #[tokio::test]
 async fn postgres_multi_broker_skip_locked_fencing_and_relay() {
-    let Ok(pg_url) = std::env::var("BUNQUEUE_TEST_POSTGRES_URL") else {
+    let Ok(pg_url) = std::env::var("XQUEUE_TEST_POSTGRES_URL") else {
         // Skipped locally when no PostgreSQL instance is configured; always exercised on Proxmox VM!
         return;
     };

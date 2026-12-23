@@ -5,6 +5,7 @@
 //! `N` `parking_lot::RwLock<ProcessingShard>`s with strict lock hierarchy:
 //! `job_index -> completed_jobs -> shards[N] (sorted asc) -> processing_shards[N]`.
 
+mod ack_batch_fast;
 mod ack_batch_ops;
 mod ack_ops;
 mod background_reclaim;
@@ -38,6 +39,7 @@ mod push_dedup;
 mod push_flow;
 mod push_flow_dedup;
 mod push_flow_validate;
+mod push_plain;
 mod push_single;
 mod query_ops;
 mod queue_ctrl_ops;

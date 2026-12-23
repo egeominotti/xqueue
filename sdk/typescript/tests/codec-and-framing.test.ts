@@ -1,0 +1,175 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  ConnectionClosedError,
+  decodeFrame,
+  decodeMessagePackFrame,
+  encodeMessagePack,
+  frame,
+  FrameParser,
+  SerializationError,
+  validateMessagePackFrame,
+} from '../src/index.js';
+import { serializeCommand } from '../src/serialization.js';
+
+describe('MessagePack codec', () => {
+  test('round-trips primitives, nested objects, arrays, dates, and binary values', () => {
+    const dt = new Date('2026-05-01T12:34:56.789Z');
+    const bytes = new Uint8Array([1, 2, 3, 255, 0, 42]);
+    const input = {
+      ok: true,
+      no: false,
+      nil: null,
+      zero: 0,
+      neg: -42,
+      i16: -30000,
+      u16: 65000,
+      i32: -1_000_000,
+      u32: 3_000_000_000,
+      flt: 3.141592653589793,
+      str: 'hello world',
+      longStr: 'x'.repeat(300),
+      arr: [1, 'two', { nested: [true, false, null] }],
+      dt,
+      bin: bytes,
+    };
+    const encoded = encodeMessagePack(input);
+    validateMessagePackFrame(encoded);
+    const decoded = decodeMessagePackFrame(encoded) as Record<string, unknown>;
+    expect(decoded.ok).toBe(true);
+    expect(decoded.no).toBe(false);
+    expect(decoded.nil).toBeNull();
+    expect(decoded.zero).toBe(0);
+    expect(decoded.neg).toBe(-42);
+    expect(decoded.i16).toBe(-30000);
+    expect(decoded.u16).toBe(65000);
+    expect(decoded.i32).toBe(-1_000_000);
+    expect(decoded.u32).toBe(3_000_000_000);
+    expect(decoded.flt).toBeCloseTo(3.141592653589793);
+    expect(decoded.str).toBe('hello world');
+    expect(decoded.longStr).toBe('x'.repeat(300));
+    expect(decoded.arr).toEqual([1, 'two', { nested: [true, false, null] }]);
+    expect((decoded.dt as Date).getTime()).toBe(dt.getTime());
+    expect(decoded.bin).toBeInstanceOf(Uint8Array);
+    expect(Array.from(decoded.bin as Uint8Array)).toEqual([1, 2, 3, 255, 0, 42]);
+  });
+
+  test('int64 -> float64 guard encodes >32-bit integers as 0xcb float64', () => {
+    const big = 9_999_999_999_999;
+    const encodedBig = encodeMessagePack(big);
+    expect(encodedBig[0]).toBe(0xcb);
+    expect(decodeMessagePackFrame(encodedBig)).toBe(big);
+
+    const negBig = -9_999_999_999_999;
+    const encodedNeg = encodeMessagePack(negBig);
+    expect(encodedNeg[0]).toBe(0xcb);
+    expect(decodeMessagePackFrame(encodedNeg)).toBe(negBig);
+
+    const maxSafe = Number.MAX_SAFE_INTEGER;
+    const encodedSafe = encodeMessagePack(maxSafe);
+    expect(encodedSafe[0]).toBe(0xcb);
+    expect(decodeMessagePackFrame(encodedSafe)).toBe(maxSafe);
+  });
+
+  test('distinguishes ext(0) undefined from null', () => {
+    const undefBuf = encodeMessagePack(undefined);
+    expect(Array.from(undefBuf)).toEqual([0xd4, 0x00, 0x00]);
+    expect(decodeMessagePackFrame(undefBuf)).toBeUndefined();
+
+    const nullBuf = encodeMessagePack(null);
+    expect(Array.from(nullBuf)).toEqual([0xc0]);
+    expect(decodeMessagePackFrame(nullBuf)).toBeNull();
+  });
+
+  test('preserves Unicode strings (emoji, CJK, RTL, long UTF-8)', () => {
+    const payload = {
+      emoji: '🚀🔥🧪✨',
+      cjk: '以呂波日本語テスト',
+      rtl: 'مرحبا بالعالم',
+      longUnicode: 'こんにちは🌍'.repeat(120),
+    };
+    const decoded = decodeMessagePackFrame(encodeMessagePack(payload));
+    expect(decoded).toEqual(payload);
+  });
+
+  test('enforces strict UTF-8, depth limit, extension whitelist, and no trailing bytes', () => {
+    // Invalid UTF-8 inside fixstr
+    const badUtf8 = Buffer.from([0xa2, 0xff, 0xfe]);
+    expect(() => decodeMessagePackFrame(badUtf8)).toThrow(/UTF-8/);
+    expect(() => validateMessagePackFrame(badUtf8)).toThrow(/UTF-8/);
+
+    // Lone surrogate UTF-8 sequence (ED A0 80)
+    const surrogate = Buffer.from([0xa3, 0xed, 0xa0, 0x80]);
+    expect(() => decodeMessagePackFrame(surrogate)).toThrow(/UTF-8/);
+
+    // Trailing byte
+    const trailing = Buffer.from([0xc3, 0x00]);
+    expect(() => decodeMessagePackFrame(trailing)).toThrow(/Trailing/);
+
+    // Disallowed ext type 0x77
+    const badExt = Buffer.from([0xd4, 0x77, 0x01]);
+    expect(() => decodeMessagePackFrame(badExt)).toThrow(/Disallowed/);
+
+    // Depth > 128 rejected
+    const deep = Buffer.alloc(131);
+    deep.fill(0x91, 0, 130);
+    deep[130] = 0x01;
+    expect(() => decodeMessagePackFrame(deep)).toThrow(/depth/i);
+    expect(() => validateMessagePackFrame(deep)).toThrow(/depth/i);
+  });
+
+  test('decodes __proto__ as safe own property without polluting Object.prototype', () => {
+    const raw = Buffer.concat([
+      Buffer.from([0x81, 0xa9]),
+      Buffer.from('__proto__'),
+      Buffer.from([0x81, 0xa4]),
+      Buffer.from('evil'),
+      Buffer.from([0xc3]),
+    ]);
+    const decoded = decodeMessagePackFrame(raw) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(decoded, '__proto__')).toBe(true);
+    expect(({} as Record<string, unknown>).evil).toBeUndefined();
+  });
+});
+
+describe('Command serialization & FrameParser', () => {
+  test('serializeCommand omits top-level undefined and rejects non-portable values', () => {
+    const framed = serializeCommand({ cmd: 'PUSH', queue: 'q', extra: undefined }, 'req-1');
+    const len = framed.readUInt32BE(0);
+    expect(len).toBe(framed.length - 4);
+    const body = decodeFrame(framed.subarray(4)) as Record<string, unknown>;
+    expect(body).toEqual({ cmd: 'PUSH', queue: 'q', reqId: 'req-1' });
+
+    expect(() => serializeCommand({ cmd: 'PUSH', n: 1n }, '1')).toThrow(SerializationError);
+    expect(() => serializeCommand({ cmd: 'PUSH', n: Number.NaN }, '1')).toThrow(SerializationError);
+    expect(() => serializeCommand({ cmd: 'PUSH', n: Infinity }, '1')).toThrow(SerializationError);
+    expect(() => serializeCommand({ cmd: 'PUSH', fn: () => {} }, '1')).toThrow(SerializationError);
+    expect(() => serializeCommand({ cmd: 'PUSH', nested: { a: undefined } }, '1')).toThrow(
+      SerializationError
+    );
+
+    const cyclic: Record<string, unknown> = { cmd: 'PUSH' };
+    cyclic.self = cyclic;
+    expect(() => serializeCommand(cyclic as { cmd: string }, '1')).toThrow(SerializationError);
+  });
+
+  test('FrameParser reassembles fragmented headers, payloads, and coalesced frames', () => {
+    const f1 = frame(encodeMessagePack({ ok: true, id: '1' }));
+    const f2 = frame(encodeMessagePack({ ok: true, id: '2', payload: 'hello' }));
+    const combined = Buffer.concat([f1, f2]);
+
+    const parser = new FrameParser();
+    const out: unknown[] = [];
+    for (let i = 0; i < combined.length; i++) {
+      for (const payload of parser.addData(combined.subarray(i, i + 1))) {
+        out.push(decodeFrame(payload));
+      }
+    }
+    expect(out).toEqual([
+      { ok: true, id: '1' },
+      { ok: true, id: '2', payload: 'hello' },
+    ]);
+
+    // Zero-length header rejected
+    expect(() => parser.addData(Buffer.from([0, 0, 0, 0]))).toThrow(ConnectionClosedError);
+  });
+});

@@ -18,7 +18,8 @@ pub mod validation;
 pub use error::{ConfigError, ErrorCode, RelayError, RelayErrorCode, XQueueError};
 pub use id::{
     CompactJobId, GroupSym, NameId, QueueId, SlotKey, SymbolInterner, TagId, fnv1a_32,
-    generate_job_id, generate_uuid_v7_string, now_ms, shard_count, shard_index,
+    generate_job_id, generate_job_id_for_shard, generate_uuid_v7_string, now_ms, shard_count,
+    shard_index,
 };
 pub use slab::{JobExtras, JobFlags, JobLocation, JobLocationKind, JobRecord, JobSlab};
 pub use types::*;

@@ -13,7 +13,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let c: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state IN ('waiting','prioritized','delayed')",
+                "SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state IN ('waiting','prioritized','delayed')",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -30,7 +30,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let c: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL AND state IN ('waiting','prioritized','delayed')",
+                "SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id IS NOT NULL AND state IN ('waiting','prioritized','delayed')",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -48,7 +48,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let c: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state = 'active'",
+                "SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND state = 'active'",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -67,7 +67,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_group_state(namespace, queue, group_id, rate_limit, rate_duration_ms)
+                "INSERT INTO xqueue_group_state(namespace, queue, group_id, rate_limit, rate_duration_ms)
                  VALUES ($1, $2, $3, $4, $5)
                  ON CONFLICT(namespace, queue, group_id) DO UPDATE SET rate_limit = excluded.rate_limit, rate_duration_ms = excluded.rate_duration_ms",
                 &[
@@ -91,7 +91,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT rate_limit, rate_duration_ms FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
+                "SELECT rate_limit, rate_duration_ms FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -114,7 +114,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_group_state SET rate_limit = NULL, rate_duration_ms = NULL WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND rate_limit IS NOT NULL",
+                "UPDATE xqueue_group_state SET rate_limit = NULL, rate_duration_ms = NULL WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND rate_limit IS NOT NULL",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -131,7 +131,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT manual_rate_limit_until FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
+                "SELECT manual_rate_limit_until FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -155,7 +155,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_group_state(namespace, queue, group_id, concurrency_limit, concurrency_expires_at)
+                "INSERT INTO xqueue_group_state(namespace, queue, group_id, concurrency_limit, concurrency_expires_at)
                  VALUES ($1, $2, $3, $4, $5)
                  ON CONFLICT(namespace, queue, group_id) DO UPDATE SET concurrency_limit = excluded.concurrency_limit, concurrency_expires_at = excluded.concurrency_expires_at",
                 &[
@@ -179,7 +179,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT concurrency_limit FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
+                "SELECT concurrency_limit FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -197,7 +197,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_group_state SET concurrency_limit = NULL, concurrency_expires_at = NULL WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND concurrency_limit IS NOT NULL",
+                "UPDATE xqueue_group_state SET concurrency_limit = NULL, concurrency_expires_at = NULL WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND concurrency_limit IS NOT NULL",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -210,7 +210,7 @@ impl PostgresEngine {
         let was_paused = self.is_group_paused_impl(queue, group_id).await?;
         client
             .execute(
-                "INSERT INTO bunqueue_group_state(namespace, queue, group_id, paused) VALUES ($1, $2, $3, TRUE)
+                "INSERT INTO xqueue_group_state(namespace, queue, group_id, paused) VALUES ($1, $2, $3, TRUE)
                  ON CONFLICT(namespace, queue, group_id) DO UPDATE SET paused = TRUE",
                 &[&self.config.namespace, &queue, &group_id],
             )
@@ -223,7 +223,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_group_state SET paused = FALSE WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND paused = TRUE",
+                "UPDATE xqueue_group_state SET paused = FALSE WHERE namespace = $1 AND queue = $2 AND group_id = $3 AND paused = TRUE",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -235,7 +235,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT paused FROM bunqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
+                "SELECT paused FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
@@ -253,7 +253,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_group_state(namespace, queue, group_id, manual_rate_limit_until) VALUES ($1, $2, $3, $4)
+                "INSERT INTO xqueue_group_state(namespace, queue, group_id, manual_rate_limit_until) VALUES ($1, $2, $3, $4)
                  ON CONFLICT(namespace, queue, group_id) DO UPDATE SET manual_rate_limit_until = excluded.manual_rate_limit_until",
                 &[&self.config.namespace, &queue, &group_id, &until],
             )

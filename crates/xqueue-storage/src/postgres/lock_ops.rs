@@ -29,7 +29,7 @@ fn capped_renewal_until(
 
 impl PostgresEngine {
     /// Renew a fenced lease: ALWAYS checks `lease_token = $token`, verifies live broker session
-    /// in `bunqueue_brokers`, rejects `token: None` on active leased jobs, and caps at `started_at + timeout`.
+    /// in `xqueue_brokers`, rejects `token: None` on active leased jobs, and caps at `started_at + timeout`.
     pub(crate) async fn extend_lock_impl(
         &self,
         id: &CompactJobId,
@@ -91,48 +91,46 @@ impl PostgresEngine {
         }
         let id_s = id.to_string_owned();
         if token.is_none() {
-            if duration_ms.is_some() {
-                return Ok(false);
+            if let Some(d) = duration_ms && d > 0 {
+                let client = self.get_conn().await?;
+                let tok: Option<String> = client
+                    .query_opt(
+                        "WITH clk AS (SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint AS now_ms)
+                         SELECT lease_token FROM xqueue_jobs
+                         WHERE namespace = $1 AND id = $2 AND state = 'active'
+                           AND lease_broker_id = $3 AND lease_broker_session_id = $4
+                           AND lease_token IS NOT NULL AND lease_until > (SELECT now_ms FROM clk)",
+                        &[&self.config.namespace, &id_s, &self.config.broker_id, &self.session_id],
+                    ).await.ok().flatten().and_then(|r| r.get(0));
+                let Some(broker_tok) = tok else { return Ok(false); };
+                return Ok(!self.renew_fenced_batch(&[(id_s, broker_tok, Some(d.max(1)))]).await?.is_empty());
             }
             let client = self.get_conn().await?;
             let n = client
                 .execute(
                     "WITH clk AS (SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint AS now_ms)
-                     UPDATE bunqueue_jobs
-                     SET last_heartbeat = (SELECT now_ms FROM clk)
+                     UPDATE xqueue_jobs SET last_heartbeat = (SELECT now_ms FROM clk)
                      WHERE namespace = $1 AND id = $2 AND state = 'active'
                        AND (lease_until IS NULL OR lease_until > (SELECT now_ms FROM clk))",
                     &[&self.config.namespace, &id_s],
-                )
-                .await
-                .unwrap_or(0);
+                ).await.unwrap_or(0);
             return Ok(n > 0);
         }
 
-        let Some(tok) = token.filter(|t| !t.is_empty()) else {
-            return Ok(false);
-        };
+        let Some(tok) = token.filter(|t| !t.is_empty()) else { return Ok(false); };
         if duration_ms == Some(0) {
             let client = self.get_conn().await?;
             let n = client
                 .execute(
                     "WITH clk AS (SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint AS now_ms)
-                     UPDATE bunqueue_jobs
-                     SET last_heartbeat = (SELECT now_ms FROM clk)
+                     UPDATE xqueue_jobs SET last_heartbeat = (SELECT now_ms FROM clk)
                      WHERE namespace = $1 AND id = $2 AND state = 'active'
                        AND (lease_token IS NULL OR (lease_token = $3 AND lease_until > (SELECT now_ms FROM clk)))",
                     &[&self.config.namespace, &id_s, &tok],
-                )
-                .await
-                .unwrap_or(0);
+                ).await.unwrap_or(0);
             return Ok(n > 0);
         }
-
-        let explicit = duration_ms.map(|d| d.max(1));
-        let renewed = self
-            .renew_fenced_batch(&[(id_s, tok.to_string(), explicit)])
-            .await?;
-        Ok(!renewed.is_empty())
+        Ok(!self.renew_fenced_batch(&[(id_s, tok.to_string(), duration_ms.map(|d| d.max(1)))]).await?.is_empty())
     }
 
     /// Batched `JobHeartbeatB` executing in ONE transaction/batched SQL and accurately returning `stale` IDs.
@@ -171,7 +169,7 @@ impl PostgresEngine {
             let rows = client
                 .query(
                     "WITH clk AS (SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint AS now_ms)
-                     UPDATE bunqueue_jobs
+                     UPDATE xqueue_jobs
                      SET last_heartbeat = (SELECT now_ms FROM clk)
                      WHERE namespace = $1 AND id = ANY($2) AND state = 'active'
                        AND (lease_until IS NULL OR lease_until > (SELECT now_ms FROM clk))
@@ -210,10 +208,10 @@ impl PostgresEngine {
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
 
-        // Verify live broker session in `bunqueue_brokers` (`leaseRenewal.ts:153-189`)
+        // Verify live broker session in `xqueue_brokers` (`leaseRenewal.ts:153-189`)
         let broker_row = tx
             .query_opt(
-                "SELECT 1 FROM bunqueue_brokers
+                "SELECT 1 FROM xqueue_brokers
                  WHERE namespace = $1 AND broker_id = $2 AND session_id = $3
                  FOR KEY SHARE",
                 &[&self.config.namespace, &self.config.broker_id, &self.session_id],
@@ -235,7 +233,7 @@ impl PostgresEngine {
                  )
                  SELECT j.id, j.lease_token, j.lease_until, j.lease_duration_ms, j.started_at, j.timeout,
                         req.dur_ms, clock.now_ms
-                 FROM bunqueue_jobs AS j
+                 FROM xqueue_jobs AS j
                  JOIN unnest($2::TEXT[], $3::TEXT[], $4::BIGINT[]) AS req(id, tok, dur_ms)
                    ON req.id = j.id AND req.tok = j.lease_token
                  CROSS JOIN clock
@@ -270,7 +268,7 @@ impl PostgresEngine {
         if !upd_ids.is_empty() {
             let updated = tx
                 .query(
-                    "UPDATE bunqueue_jobs AS j
+                    "UPDATE xqueue_jobs AS j
                      SET last_heartbeat = $2, lease_until = b.lease_until,
                          lease_broker_id = $3, lease_broker_session_id = $4,
                          lease_renewals = j.lease_renewals + 1, version = j.version + 1

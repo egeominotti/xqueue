@@ -12,7 +12,7 @@ use xqueue_mcp::{
 };
 
 #[derive(Parser, Debug)]
-#[command(name = "xqueue-mcp", version = "2.10.2", about = "Native Rust MCP server for xqueue/bunqueue")]
+#[command(name = "xqueue-mcp", version = env!("CARGO_PKG_VERSION"), about = "Native Rust MCP server for xqueue")]
 struct Args {
     /// Transport mode (`stdio` or `http`).
     #[arg(long)]

@@ -123,7 +123,7 @@ async fn sqlite_wal_buffered_durable_pushf_and_crash_recovery() {
     assert!(eng2.get_job(&j_wait.id).await.unwrap().is_some());
     assert!(eng2.get_job(&j_dur.id).await.unwrap().is_some());
 
-    // Active job recovered with exponential backoff (Delayed) & attempts incremented (matches bunqueue active.ts)!
+    // Active job recovered with exponential backoff (Delayed) & attempts incremented (matches xqueue active.ts)!
     let rec_act = eng2.get_job(&j_act.id).await.unwrap().unwrap();
     assert_eq!(rec_act.state, Some(JobState::Delayed));
     assert!(rec_act.attempts >= 1);

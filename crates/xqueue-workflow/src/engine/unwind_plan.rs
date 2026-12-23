@@ -1,4 +1,4 @@
-//! Pure unwind record selection and action decisions matching bunqueue `compensationSupport.ts`
+//! Pure unwind record selection and action decisions matching xqueue `compensationSupport.ts`
 //! and `unwindPlan.ts`.
 
 use super::DEFAULT_COMPENSATE_TIMEOUT_MS;

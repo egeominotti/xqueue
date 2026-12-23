@@ -127,7 +127,7 @@ fn advance_local_date(
 }
 
 /// Compute the first scheduled run for a `CronJob` bounded by `[startDate, endDate]`,
-/// matching `bunqueue-ref/src/infrastructure/scheduler/cron/window.ts:10-29`.
+/// matching `src/infrastructure/scheduler/cron/window.ts:10-29`.
 /// With `startDate > now` and `repeatEvery`, the first fire is AT `startDate` (not `startDate + repeatEvery - 1`).
 pub fn compute_initial_cron_run(
     cron: &CronJob,
@@ -176,7 +176,7 @@ pub fn compute_initial_cron_run(
 }
 
 /// Compute next run after a tick, advancing periodic `repeatEvery` from prior `scheduled_run`
-/// to avoid schedule drift (`bunqueue-ref/src/infrastructure/scheduler/cron/window.ts:32-53`).
+/// to avoid schedule drift (`src/infrastructure/scheduler/cron/window.ts:32-53`).
 pub fn compute_next_cron_run_after(
     cron: &CronJob,
     execution_time: i64,

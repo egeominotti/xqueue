@@ -5,7 +5,7 @@ use super::types::{
 };
 use std::collections::BTreeMap;
 
-/// All 12 durable Workflow DSL node types matching bunqueue v2.10.2 `Workflow`.
+/// All 12 durable Workflow DSL node types matching xqueue `Workflow`.
 #[derive(Clone)]
 pub enum WorkflowNode {
     Step {
@@ -51,7 +51,7 @@ pub enum WorkflowNode {
         max_iterations: usize,
         body: Vec<WorkflowNode>,
     },
-    /// Context transform node matching bunqueue `MapDefinition` (`stepTypes.ts:227-237`).
+    /// Context transform node matching xqueue `MapDefinition` (`stepTypes.ts:227-237`).
     Map {
         name: String,
         transform: StepHandlerFn,

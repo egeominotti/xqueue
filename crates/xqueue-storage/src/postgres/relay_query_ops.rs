@@ -15,7 +15,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let nodes: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_relay_nodes WHERE namespace = $1 AND relay_namespace = $2 AND lease_until > $3",
+                "SELECT COUNT(*) FROM xqueue_relay_nodes WHERE namespace = $1 AND relay_namespace = $2 AND lease_until > $3",
                 &[&self.config.namespace, &rns, &now],
             )
             .await
@@ -23,8 +23,8 @@ impl PostgresEngine {
             .unwrap_or(0);
         let subs: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_relay_subscriptions s
-                 JOIN bunqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
+                "SELECT COUNT(*) FROM xqueue_relay_subscriptions s
+                 JOIN xqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
                  WHERE s.namespace = $1 AND s.relay_namespace = $2 AND n.lease_until > $3",
                 &[&self.config.namespace, &rns, &now],
             )
@@ -33,8 +33,8 @@ impl PostgresEngine {
             .unwrap_or(0);
         let patterns: i64 = client
             .query_one(
-                "SELECT COUNT(DISTINCT s.pattern) FROM bunqueue_relay_subscriptions s
-                 JOIN bunqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
+                "SELECT COUNT(DISTINCT s.pattern) FROM xqueue_relay_subscriptions s
+                 JOIN xqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
                  WHERE s.namespace = $1 AND s.relay_namespace = $2 AND n.lease_until > $3",
                 &[&self.config.namespace, &rns, &now],
             )
@@ -43,7 +43,7 @@ impl PostgresEngine {
             .unwrap_or(0);
         let retained: i64 = client
             .query_one(
-                "SELECT COUNT(*) FROM bunqueue_relay_retained WHERE namespace = $1 AND relay_namespace = $2 AND expires_at > $3",
+                "SELECT COUNT(*) FROM xqueue_relay_retained WHERE namespace = $1 AND relay_namespace = $2 AND expires_at > $3",
                 &[&self.config.namespace, &rns, &now],
             )
             .await
@@ -69,9 +69,9 @@ impl PostgresEngine {
         let rows = client
             .query(
                 "SELECT n.node_id, n.info, n.registered_at, n.lease_until, n.last_heartbeat, n.dropped,
-                        (SELECT COUNT(*) FROM bunqueue_relay_inbox i WHERE i.namespace = n.namespace AND i.relay_namespace = n.relay_namespace AND i.node_id = n.node_id),
-                        (SELECT COUNT(*) FROM bunqueue_relay_subscriptions s WHERE s.namespace = n.namespace AND s.relay_namespace = n.relay_namespace AND s.node_id = n.node_id)
-                 FROM bunqueue_relay_nodes n
+                        (SELECT COUNT(*) FROM xqueue_relay_inbox i WHERE i.namespace = n.namespace AND i.relay_namespace = n.relay_namespace AND i.node_id = n.node_id),
+                        (SELECT COUNT(*) FROM xqueue_relay_subscriptions s WHERE s.namespace = n.namespace AND s.relay_namespace = n.relay_namespace AND s.node_id = n.node_id)
+                 FROM xqueue_relay_nodes n
                  WHERE n.namespace = $1 AND n.relay_namespace = $2 AND n.lease_until > $3
                  ORDER BY n.registered_at ASC, n.node_id ASC",
                 &[&self.config.namespace, &rns, &now],
@@ -109,8 +109,8 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT s.node_id, s.endpoint_id, s.pattern FROM bunqueue_relay_subscriptions s
-                 JOIN bunqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
+                "SELECT s.node_id, s.endpoint_id, s.pattern FROM xqueue_relay_subscriptions s
+                 JOIN xqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
                  WHERE s.namespace = $1 AND s.relay_namespace = $2 AND n.lease_until > $3
                  ORDER BY s.node_id ASC, s.endpoint_id ASC, s.pattern ASC",
                 &[&self.config.namespace, &rns, &now],
@@ -145,8 +145,8 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT s.pattern, COUNT(*) FROM bunqueue_relay_subscriptions s
-                 JOIN bunqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
+                "SELECT s.pattern, COUNT(*) FROM xqueue_relay_subscriptions s
+                 JOIN xqueue_relay_nodes n ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
                  WHERE s.namespace = $1 AND s.relay_namespace = $2 AND n.lease_until > $3
                  GROUP BY s.pattern ORDER BY s.pattern ASC",
                 &[&self.config.namespace, &rns, &now],
@@ -174,7 +174,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT topic, mid, ts, expires_at, data FROM bunqueue_relay_retained
+                "SELECT topic, mid, ts, expires_at, data FROM xqueue_relay_retained
                  WHERE namespace = $1 AND relay_namespace = $2 AND expires_at > $3
                  ORDER BY topic ASC",
                 &[&self.config.namespace, &rns, &now],
@@ -200,9 +200,9 @@ impl PostgresEngine {
         let rows = client
             .query(
                 "SELECT DISTINCT relay_namespace FROM (
-                   SELECT relay_namespace FROM bunqueue_relay_nodes WHERE namespace = $1 AND lease_until > $2
+                   SELECT relay_namespace FROM xqueue_relay_nodes WHERE namespace = $1 AND lease_until > $2
                    UNION
-                   SELECT relay_namespace FROM bunqueue_relay_retained WHERE namespace = $1 AND expires_at > $2
+                   SELECT relay_namespace FROM xqueue_relay_retained WHERE namespace = $1 AND expires_at > $2
                  ) t ORDER BY relay_namespace ASC",
                 &[&self.config.namespace, &now],
             )

@@ -24,7 +24,7 @@ impl PostgresEngine {
                     let client = self.get_conn().await?;
                     let row = client
                         .query_opt(
-                            "SELECT result FROM bunqueue_completions WHERE namespace = $1 AND job_id = $2",
+                            "SELECT result FROM xqueue_completions WHERE namespace = $1 AND job_id = $2",
                             &[&self.config.namespace, &id.to_string_owned()],
                         )
                         .await
@@ -50,7 +50,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "DELETE FROM bunqueue_dependencies WHERE namespace = $1 AND dependency_id = $2",
+                "DELETE FROM xqueue_dependencies WHERE namespace = $1 AND dependency_id = $2",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
             .await
@@ -62,7 +62,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND parent_id = $2
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND parent_id = $2
                  AND state IN ('waiting','prioritized','delayed','waiting-children')",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
@@ -79,7 +79,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_jobs SET unique_key = NULL, unique_expires_at = NULL
+                "UPDATE xqueue_jobs SET unique_key = NULL, unique_expires_at = NULL
                  WHERE namespace = $1 AND queue = $2 AND unique_key = $3",
                 &[&self.config.namespace, &queue, &dedup_id],
             )
@@ -95,7 +95,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "UPDATE bunqueue_jobs SET unique_key = NULL, unique_expires_at = NULL
+                "UPDATE xqueue_jobs SET unique_key = NULL, unique_expires_at = NULL
                  WHERE namespace = $1 AND id = $2 AND unique_key IS NOT NULL",
                 &[&self.config.namespace, &id.to_string_owned()],
             )
@@ -118,7 +118,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "UPDATE bunqueue_jobs SET state = 'failed', error = 'Discarded', failure_reason = 'explicit_fail',
+                "UPDATE xqueue_jobs SET state = 'failed', error = 'Discarded', failure_reason = 'explicit_fail',
                  lease_owner = NULL, lease_token = NULL, lease_until = NULL
                  WHERE namespace = $1 AND id = $2
                    AND (state != 'active' OR lease_token IS NULL OR lease_token = $3)",
@@ -127,5 +127,51 @@ impl PostgresEngine {
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(())
+    }
+
+    /// Release unrenewed active jobs claimed by a disconnected client back to waiting.
+    pub(crate) async fn release_client_jobs_impl(&self, client_id: &str) -> XResult<usize> {
+        self.workers.unregister_by_client(client_id);
+        let Some(entries) = self.client_jobs.write().remove(client_id) else {
+            return Ok(0);
+        };
+        if entries.is_empty() {
+            return Ok(0);
+        }
+        let Ok(client) = self.get_conn().await else {
+            return Ok(0);
+        };
+        let mut released = 0usize;
+        let mut wake_queues = Vec::new();
+        for (jid, tok) in entries {
+            let row = client
+                .query_opt(
+                    "UPDATE xqueue_jobs
+                     SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
+                         started_at = NULL, last_heartbeat = NULL,
+                         lease_owner = NULL, lease_token = NULL, lease_until = NULL,
+                         lease_duration_ms = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,
+                         version = version + 1
+                     WHERE namespace = $1 AND id = $2 AND state = 'active' AND lease_renewals = 0
+                       AND ($3::TEXT IS NULL OR lease_token = $3)
+                     RETURNING queue",
+                    &[&self.config.namespace, &jid, &tok],
+                )
+                .await
+                .ok()
+                .flatten();
+            if let Some(r) = row {
+                let q: String = r.get(0);
+                let _ = client
+                    .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&q])
+                    .await;
+                wake_queues.push(q);
+                released += 1;
+            }
+        }
+        for q in wake_queues {
+            self.waiters.notify(&q, 1);
+        }
+        Ok(released)
     }
 }

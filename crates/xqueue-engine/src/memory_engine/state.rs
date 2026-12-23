@@ -62,6 +62,7 @@ pub struct ShardedMemoryEngine {
     pub(crate) pull_latency: LatencyHistogram,
     pub(crate) ack_latency: LatencyHistogram,
     pub(crate) reverse_dep_edges: AtomicUsize,
+    pub(crate) has_deferred_failure: AtomicBool,
     pub(crate) draining: AtomicBool,
 }
 
@@ -138,6 +139,7 @@ impl ShardedMemoryEngine {
             pull_latency: LatencyHistogram::new(),
             ack_latency: LatencyHistogram::new(),
             reverse_dep_edges: AtomicUsize::new(0),
+            has_deferred_failure: AtomicBool::new(false),
             draining: AtomicBool::new(false),
         }
     }

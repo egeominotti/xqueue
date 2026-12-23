@@ -60,7 +60,7 @@ fn flow_step_schema() -> Value {
 pub(super) fn schema_for(name: &str) -> Option<Value> {
     let s = match name {
         // ---- flows (5) ----
-        "bunqueue_add_flow" => obj(
+        "xqueue_add_flow" => obj(
             &[
                 ("name", job_name_prop("Root job name/type")),
                 ("queueName", queue_prop("Root queue name")),
@@ -84,18 +84,18 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["name", "queueName"],
         ),
-        "bunqueue_add_flow_chain" => obj(
+        "xqueue_add_flow_chain" => obj(
             &[("steps", json!({ "type": "array", "minItems": 1, "items": flow_step_schema(), "description": "Steps executed in order, each depending on the previous" }))],
             &["steps"],
         ),
-        "bunqueue_add_flow_bulk_then" => obj(
+        "xqueue_add_flow_bulk_then" => obj(
             &[
                 ("parallel", json!({ "type": "array", "minItems": 1, "items": flow_step_schema(), "description": "Jobs that run in parallel" })),
                 ("final", flow_step_schema()),
             ],
             &["parallel", "final"],
         ),
-        "bunqueue_get_flow" => obj(
+        "xqueue_get_flow" => obj(
             &[
                 ("jobId", job_id_prop("Job ID to get flow tree for")),
                 ("queueName", queue_prop("Queue name where the job is located")),
@@ -104,13 +104,13 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["jobId", "queueName"],
         ),
-        "bunqueue_get_children_values" => obj(
+        "xqueue_get_children_values" => obj(
             &[("parentJobId", job_id_prop("Parent job ID"))],
             &["parentJobId"],
         ),
 
         // ---- workers & HTTP handlers (7) ----
-        "bunqueue_register_worker" => obj(
+        "xqueue_register_worker" => obj(
             &[
                 ("name", json!({ "type": "string", "minLength": 1, "description": "Worker name/identifier" })),
                 ("queues", json!({ "type": "array", "minItems": 1, "items": queue_prop("Queue name"), "description": "Queues this worker will process" })),
@@ -118,16 +118,16 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["name", "queues"],
         ),
-        "bunqueue_unregister_worker" => obj(
+        "xqueue_unregister_worker" => obj(
             &[("workerId", json!({ "type": "string", "minLength": 1, "description": "Worker ID to unregister" }))],
             &["workerId"],
         ),
-        "bunqueue_worker_heartbeat" => obj(
+        "xqueue_worker_heartbeat" => obj(
             &[("workerId", json!({ "type": "string", "minLength": 1, "description": "Worker ID" }))],
             &["workerId"],
         ),
-        "bunqueue_list_workers" | "bunqueue_list_handlers" => empty_obj(),
-        "bunqueue_register_handler" => obj(
+        "xqueue_list_workers" | "xqueue_list_handlers" => empty_obj(),
+        "xqueue_register_handler" => obj(
             &[
                 ("queue", queue_prop("Queue name to attach the handler to")),
                 ("url", json!({ "type": "string", "format": "uri", "description": "HTTP/HTTPS endpoint URL to call when a job is processed" })),
@@ -138,13 +138,13 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue", "url", "method"],
         ),
-        "bunqueue_unregister_handler" => obj(
+        "xqueue_unregister_handler" => obj(
             &[("queue", queue_prop("Queue name to remove the handler from"))],
             &["queue"],
         ),
 
         // ---- webhooks (4) ----
-        "bunqueue_add_webhook" => obj(
+        "xqueue_add_webhook" => obj(
             &[
                 ("url", json!({ "type": "string", "format": "uri", "description": "Webhook URL to receive POST requests" })),
                 ("events", json!({ "type": "array", "minItems": 1, "items": { "type": "string", "enum": WEBHOOK_EVENTS }, "description": "Events to subscribe to" })),
@@ -153,12 +153,12 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["url", "events"],
         ),
-        "bunqueue_remove_webhook" => obj(
+        "xqueue_remove_webhook" => obj(
             &[("id", json!({ "type": "string", "minLength": 1, "description": "Webhook ID to remove" }))],
             &["id"],
         ),
-        "bunqueue_list_webhooks" => empty_obj(),
-        "bunqueue_set_webhook_enabled" => obj(
+        "xqueue_list_webhooks" => empty_obj(),
+        "xqueue_set_webhook_enabled" => obj(
             &[
                 ("id", json!({ "type": "string", "minLength": 1, "description": "Webhook ID" })),
                 ("enabled", json!({ "type": "boolean", "description": "Whether the webhook should be enabled" })),
@@ -167,18 +167,18 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
         ),
 
         // ---- monitoring (9 incl. capabilities) ----
-        "bunqueue_get_capabilities"
-        | "bunqueue_get_stats"
-        | "bunqueue_get_per_queue_stats"
-        | "bunqueue_get_memory_stats"
-        | "bunqueue_get_storage_status"
-        | "bunqueue_get_prometheus_metrics"
-        | "bunqueue_compact_memory" => empty_obj(),
-        "bunqueue_diagnose_queue" => obj(&[("queue", bounded_queue_prop("Queue name"))], &["queue"]),
-        "bunqueue_get_queue_stats" => obj(&[("queue", queue_prop("Queue name"))], &["queue"]),
+        "xqueue_get_capabilities"
+        | "xqueue_get_stats"
+        | "xqueue_get_per_queue_stats"
+        | "xqueue_get_memory_stats"
+        | "xqueue_get_storage_status"
+        | "xqueue_get_prometheus_metrics"
+        | "xqueue_compact_memory" => empty_obj(),
+        "xqueue_diagnose_queue" => obj(&[("queue", bounded_queue_prop("Queue name"))], &["queue"]),
+        "xqueue_get_queue_stats" => obj(&[("queue", queue_prop("Queue name"))], &["queue"]),
 
         // ---- workflows (3) ----
-        "bunqueue_list_workflow_executions" => obj(
+        "xqueue_list_workflow_executions" => obj(
             &[
                 ("workflowName", json!({ "type": "string", "minLength": 1, "description": "Only executions of this workflow" })),
                 ("state", json!({ "type": "string", "enum": WORKFLOW_STATES, "description": "Only executions in this state" })),
@@ -187,11 +187,11 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &[],
         ),
-        "bunqueue_get_workflow_execution" => obj(
+        "xqueue_get_workflow_execution" => obj(
             &[("executionId", json!({ "type": "string", "minLength": 1, "description": "Workflow execution id" }))],
             &["executionId"],
         ),
-        "bunqueue_signal_workflow" => obj(
+        "xqueue_signal_workflow" => obj(
             &[
                 ("executionId", json!({ "type": "string", "minLength": 1, "description": "Workflow execution id" })),
                 ("event", json!({ "type": "string", "minLength": 1, "description": "Event name of the waitFor gate" })),
@@ -201,21 +201,21 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
         ),
 
         // ---- dynamic discovery meta-tools (3) ----
-        "bunqueue_enable_toolsets" => {
+        "xqueue_enable_toolsets" => {
             let ids: Vec<&str> = ALL_TOOLSETS.iter().map(|(k, _)| *k).collect();
             obj(
                 &[("toolsets", json!({ "type": "array", "minItems": 1, "items": { "type": "string", "enum": ids }, "description": "Toolsets to load" }))],
                 &["toolsets"],
             )
         }
-        "bunqueue_call_tool" => obj(
+        "xqueue_call_tool" => obj(
             &[
-                ("name", json!({ "type": "string", "minLength": 1, "description": "Tool name, e.g. bunqueue_get_job_counts" })),
+                ("name", json!({ "type": "string", "minLength": 1, "description": "Tool name, e.g. xqueue_get_job_counts" })),
                 ("arguments", json!({ "type": "object", "description": "Tool arguments" })),
             ],
             &["name"],
         ),
-        "bunqueue_find_tools" => obj(
+        "xqueue_find_tools" => obj(
             &[("request", json!({ "type": "string", "minLength": 1, "description": "What you want to do, in plain language" }))],
             &["request"],
         ),

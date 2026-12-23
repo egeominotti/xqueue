@@ -1,6 +1,6 @@
 //! Preflight DAG validation for atomic `PUSHF` flow graphs: bounds, unique IDs, no colons,
 //! mutually exclusive child failure policies, symmetric parent/child edges, acyclicity,
-//! and post-dedup ID availability (`bunqueue-ref/src/application/operations/flowValidation.ts`).
+//! and post-dedup ID availability (`src/application/operations/flowValidation.ts`).
 
 use crate::memory_engine::ShardedMemoryEngine;
 use ahash::{AHashMap, AHashSet};
@@ -207,6 +207,7 @@ impl ShardedMemoryEngine {
             ));
         }
 
+        validate_flow_data_metadata(jobs, &by_id)?;
         Ok(id_set)
     }
 
@@ -238,4 +239,53 @@ impl ShardedMemoryEngine {
         }
         Ok(())
     }
+}
+
+fn validate_flow_data_metadata(
+    jobs: &[AtomicFlowJobInput],
+    by_id: &AHashMap<CompactJobId, usize>,
+) -> XResult<()> {
+    for node in jobs {
+        let rmpv::Value::Map(entries) =
+            xqueue_core::codec::decode_wire_value(&node.input.data_msgpack)?
+        else {
+            return Err(XQueueError::validation("flow job data must be an object"));
+        };
+        let get_field = |k: &str| {
+            entries
+                .iter()
+                .find(|(ek, _)| ek.as_str() == Some(k))
+                .map(|(_, v)| v)
+        };
+        if let Some(ref pid) = node.input.parent_id {
+            let parent = &jobs[by_id[pid]];
+            let pid_s = pid.to_string_owned();
+            let ok_pid = get_field("__parentId").and_then(|v| v.as_str()) == Some(pid_s.as_str());
+            let ok_pq =
+                get_field("__parentQueue").and_then(|v| v.as_str()) == Some(parent.queue.as_str());
+            if !ok_pid || !ok_pq {
+                return Err(XQueueError::validation(format!(
+                    "flow child {} metadata does not match parent {pid}",
+                    node.id
+                )));
+            }
+        }
+        if !node.input.children_ids.is_empty() {
+            let matched = match get_field("__childrenIds") {
+                Some(rmpv::Value::Array(arr)) if arr.len() == node.input.children_ids.len() => {
+                    arr.iter().zip(&node.input.children_ids).all(|(v, cid)| {
+                        v.as_str().is_some_and(|s| cid.with_str(|cs| s == cs))
+                    })
+                }
+                _ => false,
+            };
+            if !matched {
+                return Err(XQueueError::validation(format!(
+                    "flow parent {} children does not match the canonical flow topology",
+                    node.id
+                )));
+            }
+        }
+    }
+    Ok(())
 }

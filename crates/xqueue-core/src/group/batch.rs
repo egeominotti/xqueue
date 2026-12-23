@@ -1,4 +1,4 @@
-//! Group batch readiness evaluation matching `bunqueue-ref/src/domain/queue/groupSchedulerBatch.ts`.
+//! Group batch readiness evaluation matching `src/domain/queue/groupSchedulerBatch.ts`.
 
 use super::lane::GroupLane;
 use crate::heap::{HeapSlotField, cmp_group_fifo};

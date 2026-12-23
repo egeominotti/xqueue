@@ -1,5 +1,5 @@
 //! PostgreSQL background broker heartbeat, expired lease sweeper, 1s cron tick loop,
-//! and `LISTEN/NOTIFY` fan-out (`bunqueue_jobs_changed`, `bunqueue_relay_changed`, `bunqueue_job_streams`).
+//! and `LISTEN/NOTIFY` fan-out (`xqueue_jobs_changed`, `xqueue_relay_changed`, `xqueue_job_streams`).
 
 use super::PostgresEngine;
 use std::sync::Arc;
@@ -44,7 +44,7 @@ impl PostgresEngine {
             }
         });
 
-        // 3. LISTEN bunqueue_jobs_changed + bunqueue_relay_changed + bunqueue_job_streams
+        // 3. LISTEN xqueue_jobs_changed + xqueue_relay_changed + xqueue_job_streams
         tokio::spawn(async move {
             loop {
                 if *rx_stop.borrow() {
@@ -66,7 +66,7 @@ impl PostgresEngine {
                         });
                         let _ = client
                             .batch_execute(
-                                "LISTEN bunqueue_jobs_changed; LISTEN bunqueue_relay_changed; LISTEN bunqueue_job_streams;",
+                                "LISTEN xqueue_jobs_changed; LISTEN xqueue_relay_changed; LISTEN xqueue_job_streams;",
                             )
                             .await;
                         tokio::select! {
@@ -90,7 +90,7 @@ impl PostgresEngine {
 
     fn handle_pg_notification(self: &Arc<Self>, channel: &str, payload: &str) {
         match channel {
-            "bunqueue_relay_changed" => {
+            "xqueue_relay_changed" => {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
                     && let (Some(rns), Some(nid), Some(seq)) = (
                         v.get("ns").and_then(|x| x.as_str()),
@@ -121,7 +121,7 @@ impl PostgresEngine {
                     });
                 }
             }
-            "bunqueue_job_streams" => {
+            "xqueue_job_streams" => {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
                     && v.get("namespace").and_then(|x| x.as_str())
                         == Some(self.config.namespace.as_str())
@@ -155,7 +155,7 @@ impl PostgresEngine {
                             if let Ok(client) = eng_s.pool.get().await
                                 && let Ok(Some(row)) = client
                                     .query_opt(
-                                        "SELECT seq, event, payload, created_at FROM bunqueue_job_streams
+                                        "SELECT seq, event, payload, created_at FROM xqueue_job_streams
                                          WHERE namespace = $1 AND job_id = $2 AND seq = $3",
                                         &[&eng_s.config.namespace, &jid, &(seq as i64)],
                                     )
@@ -198,7 +198,7 @@ impl PostgresEngine {
         let now = now_ms();
         let _ = client
             .execute(
-                "UPDATE bunqueue_brokers SET heartbeat_at = $1
+                "UPDATE xqueue_brokers SET heartbeat_at = $1
                  WHERE namespace = $2 AND broker_id = $3 AND session_id = $4",
                 &[&now, &self.config.namespace, &self.config.broker_id, &self.session_id],
             )
@@ -207,12 +207,12 @@ impl PostgresEngine {
         let _ = client
             .execute(
                 "WITH expired AS (
-                    SELECT id, queue, attempts, max_attempts FROM bunqueue_jobs
+                    SELECT id, queue, attempts, max_attempts FROM xqueue_jobs
                     WHERE namespace = $1 AND state = 'active'
                       AND lease_until <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
                     FOR UPDATE SKIP LOCKED LIMIT 100
                  )
-                 UPDATE bunqueue_jobs j
+                 UPDATE xqueue_jobs j
                  SET state = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'failed' ELSE 'waiting' END,
                      attempts = j.attempts + 1, started_at = NULL,
                      lease_owner = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,

@@ -64,8 +64,8 @@ impl McpContext {
         args: &Map<String, Value>,
     ) -> Option<XResult<Value>> {
         let res = match name {
-            "bunqueue_add_cron" => self.handle_add_cron(args).await,
-            "bunqueue_list_crons" => match &self.transport {
+            "xqueue_add_cron" => self.handle_add_cron(args).await,
+            "xqueue_list_crons" => match &self.transport {
                 ClientTransport::Embedded(b) => async {
                     let crons: Vec<Value> = b.list_crons().await?.into_iter().map(cron_view).collect();
                     Ok(json!({ "count": crons.len(), "crons": crons }))
@@ -73,7 +73,7 @@ impl McpContext {
                 .await,
                 ClientTransport::Tcp(_) => self.send_broker_cmd(json!({ "cmd": "CronList" })).await,
             },
-            "bunqueue_get_cron" => async {
+            "xqueue_get_cron" => async {
                 let cname = req_str(args, "name")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {
@@ -86,7 +86,7 @@ impl McpContext {
                 }
             }
             .await,
-            "bunqueue_delete_cron" => async {
+            "xqueue_delete_cron" => async {
                 let cname = req_str(args, "name")?;
                 match &self.transport {
                     ClientTransport::Embedded(b) => {

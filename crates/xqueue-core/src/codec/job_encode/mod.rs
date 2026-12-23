@@ -1,5 +1,5 @@
 //! Direct `BytesMut` wire encoder for `Job` and `DlqEntry` (zero intermediate Map AST,
-//! verbatim raw MessagePack splice for `data`, exact 47+11 bunqueue wire keys)
+//! verbatim raw MessagePack splice for `data`, exact 47+11 xqueue wire keys)
 //! plus canonical `JobInput` parser handling `PUSH` (`jobId`) & `PUSHB` (`customId`) & legacy envelope.
 
 mod encode_job;

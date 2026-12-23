@@ -15,6 +15,8 @@ mod server;
 mod sub_events;
 mod sub_relay;
 mod sub_stream;
+#[cfg(target_os = "linux")]
+mod uring;
 mod writer;
 
 pub use server::{TcpServerConfig, TcpServerHandle, start_tcp_server};

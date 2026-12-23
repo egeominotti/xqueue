@@ -1,6 +1,6 @@
 //! Lock-independent Native Relay domain store & NATS-style topic matcher (`*` / `>`).
 //!
-//! Matches bunqueue's `RelayStore` & `topicMatcher.ts` invariants:
+//! Matches xqueue's `RelayStore` & `topicMatcher.ts` invariants:
 //! - Deterministic ASCII ordering (`cmp` on bytes)
 //! - Exact validation & numeric `RelayErrorCode` (-1..-6)
 //! - Unexpired retained message delivery & oldest-first inbox trimming with lag reporting.

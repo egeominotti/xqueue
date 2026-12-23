@@ -201,12 +201,6 @@ pub(super) async fn handle(
                     if d == 0.0 {
                         Some(0i64)
                     } else {
-                        if token.is_none_or(str::is_empty) {
-                            return json_error(
-                                "Job not found or not active (or invalid token)",
-                                req_id,
-                            );
-                        }
                         Some((d.ceil().min(i64::MAX as f64) as i64).max(1))
                     }
                 }

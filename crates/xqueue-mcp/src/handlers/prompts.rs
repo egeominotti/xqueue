@@ -40,17 +40,17 @@ impl McpContext {
     pub fn list_prompts(&self) -> Vec<Value> {
         vec![
             json!({
-                "name": "bunqueue_health_report",
-                "description": "Generate a comprehensive health report for the bunqueue server with severity levels (OK/WARNING/CRITICAL).",
+                "name": "xqueue_health_report",
+                "description": "Generate a comprehensive health report for the xqueue server with severity levels (OK/WARNING/CRITICAL).",
                 "arguments": []
             }),
             json!({
-                "name": "bunqueue_debug_queue",
+                "name": "xqueue_debug_queue",
                 "description": "Deep diagnostic of a specific queue: job counts, pause status, DLQ entries, active jobs, and priority distribution.",
                 "arguments": [{ "name": "queue", "description": "Queue name to debug", "required": true }]
             }),
             json!({
-                "name": "bunqueue_incident_response",
+                "name": "xqueue_incident_response",
                 "description": "Incident response playbook: identifies backed-up queues, checks worker health, provides step-by-step triage for \"jobs not processing\".",
                 "arguments": [{ "name": "queue", "description": "Specific queue to investigate (omit to check all)", "required": false }]
             }),
@@ -60,9 +60,9 @@ impl McpContext {
     /// Fetch LIVE broker data for health, failure debugging, and incident response prompts.
     pub async fn get_prompt(&self, name: &str, args: &Map<String, Value>) -> XResult<Value> {
         match name {
-            "bunqueue_health_report" | "bunqueue_health_check" => self.prompt_health_report().await,
-            "bunqueue_debug_queue" | "bunqueue_debug_failures" => self.prompt_debug_queue(args).await,
-            "bunqueue_incident_response" => self.prompt_incident_response(args).await,
+            "xqueue_health_report" | "xqueue_health_check" => self.prompt_health_report().await,
+            "xqueue_debug_queue" | "xqueue_debug_failures" => self.prompt_debug_queue(args).await,
+            "xqueue_incident_response" => self.prompt_incident_response(args).await,
             other => Err(XQueueError::NotFound(format!("Unknown prompt: '{other}'"))),
         }
     }
@@ -70,7 +70,7 @@ impl McpContext {
     async fn queue_limits_json(&self, q: &str) -> Value {
         let mut la = Map::new();
         la.insert("queue".into(), json!(q));
-        self.dispatch_dlq_limits("bunqueue_get_queue_limits", &la)
+        self.dispatch_dlq_limits("xqueue_get_queue_limits", &la)
             .await
             .and_then(Result::ok)
             .unwrap_or(Value::Null)
@@ -83,7 +83,7 @@ impl McpContext {
         let workers = self.send_broker_cmd(json!({ "cmd": "ListWorkers" })).await.unwrap_or_else(|_| json!({ "workers": [] }));
         let crons = self.send_broker_cmd(json!({ "cmd": "CronList" })).await.unwrap_or_else(|_| json!({ "crons": [] }));
         let memory = self
-            .dispatch_monitoring("bunqueue_get_memory_stats", &Map::new(), &Default::default())
+            .dispatch_monitoring("xqueue_get_memory_stats", &Map::new(), &Default::default())
             .await
             .and_then(Result::ok)
             .unwrap_or(Value::Null);
@@ -99,14 +99,14 @@ impl McpContext {
             }));
         }
         let text = format!(
-            "Analyze the following live bunqueue server health data (OK/WARNING/CRITICAL).\n\n\
+            "Analyze the following live xqueue server health data (OK/WARNING/CRITICAL).\n\n\
             ## System Stats\n{}\n\n## Storage Status\n{}\n\n## Queue Details ({} of {} queues)\n{}\n\n\
             ## Workers\n{}\n\n## Cron Jobs\n{}\n\n## Memory Stats\n{}\n\n\
             ---\nProduce sections: 1. Overall Health, 2. Storage, 3. Queues, 4. Workers, 5. Memory, 6. Cron Jobs, 7. Recommendations.",
             pretty(&stats), pretty(&storage), details.len(), queues.len(),
             pretty(&Value::Array(details)), pretty(&workers), pretty(&crons), pretty(&memory),
         );
-        Ok(prompt_reply("Comprehensive bunqueue server health report", text))
+        Ok(prompt_reply("Comprehensive xqueue server health report", text))
     }
 
     async fn prompt_debug_queue(&self, args: &Map<String, Value>) -> XResult<Value> {
@@ -127,7 +127,7 @@ impl McpContext {
         active_args.insert("state".into(), json!("active"));
         active_args.insert("limit".into(), json!(10));
         let active_page = self
-            .dispatch_queues("bunqueue_list_jobs_page", &active_args)
+            .dispatch_queues("xqueue_list_jobs_page", &active_args)
             .await
             .and_then(Result::ok)
             .unwrap_or_else(|| json!({ "jobs": [], "count": 0 }));
@@ -135,14 +135,14 @@ impl McpContext {
         let mut q_args = Map::new();
         q_args.insert("queue".into(), json!(queue));
         let priorities = self
-            .dispatch_queues("bunqueue_get_counts_per_priority", &q_args)
+            .dispatch_queues("xqueue_get_counts_per_priority", &q_args)
             .await
             .and_then(Result::ok)
             .unwrap_or(Value::Null);
         let limits = self.queue_limits_json(queue).await;
 
         let text = format!(
-            "Analyze the following live diagnostic data for bunqueue queue \"{queue}\".\n\n\
+            "Analyze the following live diagnostic data for xqueue queue \"{queue}\".\n\n\
             ## Job State Breakdown (total: {})\n{}\n\n## Queue Status\n- Paused: {paused}\n\n\
             ## Queue Limits\n{}\n\n## Active Jobs\n{}\n\n## Dead Letter Queue ({} entries)\n{}\n{}\n\n\
             ## Priority Distribution\n{}\n\n\
@@ -166,7 +166,7 @@ impl McpContext {
             summaries.push(json!({ "queue": q, "dlqStats": dlq, "sample": sample }));
         }
         let text = format!(
-            "Analyze live dead-letter queue failures across all bunqueue queues:\n\n{}\n\nIdentify failure patterns and recommend safe remediation.",
+            "Analyze live dead-letter queue failures across all xqueue queues:\n\n{}\n\nIdentify failure patterns and recommend safe remediation.",
             pretty(&Value::Array(summaries))
         );
         Ok(prompt_reply("Failure & DLQ diagnostic across all queues", text))

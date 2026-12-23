@@ -83,7 +83,7 @@ impl KeepJobsPolicy {
 
 /// Resolve effective retention from job-level and worker-level policies.
 /// A non-false job policy takes precedence; otherwise the worker policy applies
-/// (`bunqueue-ref/src/domain/types/jobs/retention.ts:132-138`).
+/// (`src/domain/types/jobs/retention.ts:132-138`).
 pub fn resolve_effective_keep_jobs(
     job_policy: &KeepJobsPolicy,
     worker_override: Option<&KeepJobsPolicy>,

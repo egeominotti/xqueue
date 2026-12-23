@@ -62,7 +62,7 @@ async fn tcp_v3_auth_pipelining_subscriptions_and_http_parity() {
         tcp_send_recv(&mut sock, serde_json::json!({ "cmd": "Hello", "reqId": "r2" })).await;
     assert_eq!(hello["ok"], true);
     assert_eq!(hello["protocolVersion"], 3);
-    assert_eq!(hello["server"], "bunqueue");
+    assert_eq!(hello["server"], "xqueue");
 
     // 2. PUSH -> PULL (with owner returns token, without owner omits token) -> StreamChunk -> ACK
     let push_r = tcp_send_recv(
@@ -230,7 +230,7 @@ async fn tcp_v3_auth_pipelining_subscriptions_and_http_parity() {
     assert!(heap_r["ok"] == true && heap_r["heap"]["objectCount"].is_number() && heap_r["topObjectTypes"].is_array());
 
     let prom = hc.get(format!("{base}/prometheus")).send().await.unwrap().text().await.unwrap();
-    assert!(prom.contains("bunqueue_jobs_waiting"));
+    assert!(prom.contains("xqueue_jobs_waiting"));
 
     handle.shutdown().await.unwrap();
 }

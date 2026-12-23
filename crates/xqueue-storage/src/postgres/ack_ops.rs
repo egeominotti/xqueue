@@ -27,7 +27,7 @@ impl PostgresEngine {
             .query_opt(
                 "SELECT queue, payload, state, lease_token,
                         floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-                 FROM bunqueue_jobs
+                 FROM xqueue_jobs
                  WHERE namespace = $1 AND id = $2 FOR UPDATE",
                 &[&self.config.namespace, &id_s],
             )
@@ -68,14 +68,14 @@ impl PostgresEngine {
         let res_bytes: Option<&[u8]> = result_msgpack.as_deref();
 
         tx.execute(
-            "DELETE FROM bunqueue_flow_failures WHERE namespace = $1 AND parent_id = $2",
+            "DELETE FROM xqueue_flow_failures WHERE namespace = $1 AND parent_id = $2",
             &[&self.config.namespace, &id_s],
         )
         .await
         .map_err(|e| XQueueError::Storage(e.to_string()))?;
 
         tx.execute(
-            "INSERT INTO bunqueue_completions(namespace, job_id, queue, result, completed_at)
+            "INSERT INTO xqueue_completions(namespace, job_id, queue, result, completed_at)
              VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT(namespace, job_id) DO UPDATE SET
                queue = excluded.queue, result = excluded.result, completed_at = excluded.completed_at",
@@ -87,18 +87,18 @@ impl PostgresEngine {
         if remove_imm {
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_job_logs WHERE namespace = $1 AND job_id = $2",
+                    "DELETE FROM xqueue_job_logs WHERE namespace = $1 AND job_id = $2",
                     &[&self.config.namespace, &id_s],
                 )
                 .await;
             let _ = tx
                 .execute(
-                    "DELETE FROM bunqueue_dependencies WHERE namespace = $1 AND job_id = $2",
+                    "DELETE FROM xqueue_dependencies WHERE namespace = $1 AND job_id = $2",
                     &[&self.config.namespace, &id_s],
                 )
                 .await;
             tx.execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND id = $2",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
                 &[&self.config.namespace, &id_s],
             )
             .await
@@ -106,7 +106,7 @@ impl PostgresEngine {
         } else {
             let new_payload = encode_pg_job(&job);
             tx.execute(
-                "UPDATE bunqueue_jobs
+                "UPDATE xqueue_jobs
                  SET state = 'completed', payload = $1, completed_at = $2, last_heartbeat = $2,
                      result = $3, lease_owner = NULL, lease_token = NULL, lease_until = NULL,
                      lease_duration_ms = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,
@@ -118,19 +118,19 @@ impl PostgresEngine {
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         }
 
-        // Resolve dependents whose dependencies are all in bunqueue_completions (skipping manually_parked)
+        // Resolve dependents whose dependencies are all in xqueue_completions (skipping manually_parked)
         let candidate_parents = tx
             .query(
                 "SELECT j.id, j.queue, j.payload, j.run_at, j.priority
-                 FROM bunqueue_jobs AS j
+                 FROM xqueue_jobs AS j
                  WHERE j.namespace = $1 AND j.state = 'waiting-children'
                    AND EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies d0
+                       SELECT 1 FROM xqueue_dependencies d0
                        WHERE d0.namespace = $1 AND d0.job_id = j.id AND d0.dependency_id = $2
                    )
                    AND NOT EXISTS (
-                       SELECT 1 FROM bunqueue_dependencies d
-                       LEFT JOIN bunqueue_completions c
+                       SELECT 1 FROM xqueue_dependencies d
+                       LEFT JOIN xqueue_completions c
                          ON c.namespace = d.namespace AND c.job_id = d.dependency_id
                        WHERE d.namespace = $1 AND d.job_id = j.id AND c.job_id IS NULL
                    )
@@ -163,7 +163,7 @@ impl PostgresEngine {
                 let enc_p = encode_pg_job(&pjob);
                 let _ = tx
                     .execute(
-                        "UPDATE bunqueue_jobs SET state = $1, payload = $2, version = version + 1
+                        "UPDATE xqueue_jobs SET state = $1, payload = $2, version = version + 1
                          WHERE namespace = $3 AND id = $4",
                         &[&next_st, &enc_p, &self.config.namespace, &pid],
                     )
@@ -174,7 +174,7 @@ impl PostgresEngine {
 
         for pq in &promoted_queues {
             let _ = tx
-                .execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[pq])
+                .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[pq])
                 .await;
         }
         let close_payload = serde_json::json!({
@@ -186,7 +186,7 @@ impl PostgresEngine {
         .to_string();
         let _ = tx
             .execute(
-                "SELECT pg_notify('bunqueue_job_streams', $1)",
+                "SELECT pg_notify('xqueue_job_streams', $1)",
                 &[&close_payload],
             )
             .await;

@@ -132,7 +132,7 @@ pub(super) fn completed_step_record(
     }
 }
 
-/// Exponential retry backoff matching bunqueue `retryBackoffDelay` (`runnerTiming.ts:15-35`).
+/// Exponential retry backoff matching xqueue `retryBackoffDelay` (`runnerTiming.ts:15-35`).
 pub(super) fn retry_backoff_delay_ms(attempt: u32, backoff: Option<&RetryBackoff>) -> u64 {
     let cfg = backoff.cloned().unwrap_or_default();
     let shift = attempt.saturating_sub(1).min(30);

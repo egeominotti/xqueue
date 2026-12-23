@@ -14,7 +14,7 @@ struct RateLimiterState {
     last_sweep_ms: i64,
 }
 
-/// Sliding-window per-client rate limiter matching bunqueue's `ProtocolRateLimiter`.
+/// Sliding-window per-client rate limiter matching xqueue's `ProtocolRateLimiter`.
 /// A `window_ms` of `0` disables rate limiting completely.
 pub struct ProtocolRateLimiter {
     max_requests: u32,

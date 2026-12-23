@@ -1,4 +1,4 @@
-//! PostgreSQL job log operations (1-RTT PL/pgSQL `bunqueue_add_job_log` & `bunqueue_clear_job_logs`).
+//! PostgreSQL job log operations (1-RTT PL/pgSQL `xqueue_add_job_log` & `xqueue_clear_job_logs`).
 
 use super::PostgresEngine;
 use xqueue_core::error::{XQueueError, XResult};
@@ -16,7 +16,7 @@ impl PostgresEngine {
         let kl = keep_logs.map(|v| v as i32);
         let ok: bool = client
             .query_one(
-                "SELECT bunqueue_add_job_log($1, $2, $3, $4, $5, $6)",
+                "SELECT xqueue_add_job_log($1, $2, $3, $4, $5, $6)",
                 &[
                     &self.config.namespace,
                     &id.to_string_owned(),
@@ -45,7 +45,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let dir = if asc { "ASC" } else { "DESC" };
         let sql = format!(
-            "SELECT created_at, level, message FROM bunqueue_job_logs
+            "SELECT created_at, level, message FROM xqueue_job_logs
              WHERE namespace = $1 AND job_id = $2 ORDER BY id {dir}"
         );
         let rows = client
@@ -78,7 +78,7 @@ impl PostgresEngine {
         let kl = keep_logs.map(|v| v as i32);
         client
             .execute(
-                "SELECT bunqueue_clear_job_logs($1, $2, $3)",
+                "SELECT xqueue_clear_job_logs($1, $2, $3)",
                 &[&self.config.namespace, &id.to_string_owned(), &kl],
             )
             .await

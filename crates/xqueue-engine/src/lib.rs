@@ -1,10 +1,11 @@
-//! High-performance, multi-core sharded broker engine implementing all bunqueue v2.10.2
+//! High-performance, multi-core sharded broker engine implementing all xqueue
 //! queue, group, flow, DLQ, cron, webhook, Relay, streaming, telemetry, and monitoring capabilities.
 
 pub mod backend;
 pub mod background;
 pub mod cron;
 pub mod events;
+mod events_metrics;
 pub mod memory_engine;
 pub mod persistence;
 pub mod prometheus;

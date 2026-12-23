@@ -38,7 +38,7 @@ impl PostgresEngine {
         if retain_ms > 0 {
             let expires_at = now.saturating_add(retain_ms);
             tx.execute(
-                "INSERT INTO bunqueue_relay_retained (namespace, relay_namespace, topic, mid, ts, expires_at, data)
+                "INSERT INTO xqueue_relay_retained (namespace, relay_namespace, topic, mid, ts, expires_at, data)
                  VALUES ($1, $2, $3, $4, $5, $6, $7)
                  ON CONFLICT (namespace, relay_namespace, topic) DO UPDATE SET
                    mid = EXCLUDED.mid, ts = EXCLUDED.ts, expires_at = EXCLUDED.expires_at, data = EXCLUDED.data",
@@ -60,8 +60,8 @@ impl PostgresEngine {
         let sub_rows = tx
             .query(
                 "SELECT s.node_id, s.endpoint_id, s.pattern
-                 FROM bunqueue_relay_subscriptions s
-                 JOIN bunqueue_relay_nodes n
+                 FROM xqueue_relay_subscriptions s
+                 JOIN xqueue_relay_nodes n
                    ON n.namespace = s.namespace AND n.relay_namespace = s.relay_namespace AND n.node_id = s.node_id
                  WHERE s.namespace = $1 AND s.relay_namespace = $2 AND n.lease_until > $3",
                 &[&self.config.namespace, &rns, &now],
@@ -89,7 +89,7 @@ impl PostgresEngine {
             nodes_count += 1;
             let seq_row = tx
                 .query_one(
-                    "UPDATE bunqueue_relay_nodes SET next_seq = next_seq + 1
+                    "UPDATE xqueue_relay_nodes SET next_seq = next_seq + 1
                      WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3
                      RETURNING next_seq - 1, inbox_max_length, dropped",
                     &[&self.config.namespace, &rns, &nid],
@@ -101,7 +101,7 @@ impl PostgresEngine {
             let mut dropped: i64 = seq_row.get(2);
             let eids_json = serde_json::to_string(&eids).unwrap_or_else(|_| "[]".to_string());
             tx.execute(
-                "INSERT INTO bunqueue_relay_inbox
+                "INSERT INTO xqueue_relay_inbox
                  (namespace, relay_namespace, node_id, seq, mid, topic, data, ts, endpoint_ids)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
                 &[
@@ -122,10 +122,10 @@ impl PostgresEngine {
             // Trim oldest entries if backlog > max_len
             let trimmed = tx
                 .execute(
-                    "DELETE FROM bunqueue_relay_inbox
+                    "DELETE FROM xqueue_relay_inbox
                      WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3
                        AND seq <= (
-                         SELECT seq FROM bunqueue_relay_inbox
+                         SELECT seq FROM xqueue_relay_inbox
                          WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3
                          ORDER BY seq DESC OFFSET $4 LIMIT 1
                        )",
@@ -137,7 +137,7 @@ impl PostgresEngine {
                 dropped += trimmed as i64;
                 let _ = tx
                     .execute(
-                        "UPDATE bunqueue_relay_nodes SET dropped = $4
+                        "UPDATE xqueue_relay_nodes SET dropped = $4
                          WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                         &[&self.config.namespace, &rns, &nid, &dropped],
                     )
@@ -145,7 +145,7 @@ impl PostgresEngine {
             }
             let backlog: i64 = tx
                 .query_one(
-                    "SELECT COUNT(*) FROM bunqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
+                    "SELECT COUNT(*) FROM xqueue_relay_inbox WHERE namespace = $1 AND relay_namespace = $2 AND node_id = $3",
                     &[&self.config.namespace, &rns, &nid],
                 )
                 .await
@@ -156,7 +156,7 @@ impl PostgresEngine {
                 serde_json::json!({ "ns": rns, "nodeId": nid, "seq": seq as u64 }).to_string();
             let _ = tx
                 .execute(
-                    "SELECT pg_notify('bunqueue_relay_changed', $1)",
+                    "SELECT pg_notify('xqueue_relay_changed', $1)",
                     &[&notify_payload],
                 )
                 .await;
@@ -201,7 +201,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "DELETE FROM bunqueue_relay_retained
+                "DELETE FROM xqueue_relay_retained
                  WHERE namespace = $1 AND relay_namespace = $2 AND topic = $3
                  RETURNING (expires_at > floor(extract(epoch from clock_timestamp()) * 1000)::bigint)",
                 &[&self.config.namespace, &rns, &topic],

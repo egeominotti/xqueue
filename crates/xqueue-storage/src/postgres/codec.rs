@@ -1,10 +1,10 @@
-//! PostgreSQL `bunqueue_jobs.payload` codec and `JobInput` builder.
+//! PostgreSQL `xqueue_jobs.payload` codec and `JobInput` builder.
 
 use xqueue_core::codec::{encode_js_safe_value, json_to_rmpv, msgpack_bytes_to_json};
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{CompactJobId, DlqEntry, Job, JobInput, JobState};
 
-/// Serializable envelope stored in `bunqueue_jobs.payload BYTEA`.
+/// Serializable envelope stored in `xqueue_jobs.payload BYTEA`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct PgJobPayload {
     job: Job,

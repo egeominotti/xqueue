@@ -32,131 +32,150 @@ pub(crate) fn enrich_job_view(job: &mut Job, result_msgpack: Option<Box<[u8]>>) 
 impl ShardedMemoryEngine {
     pub(crate) fn get_state_impl(&self, id: &CompactJobId) -> JobState {
         let now = now_ms();
-        let Some(loc) = self.job_index.get(id).map(|r| *r) else {
-            if self.completed_jobs.read().contains(id) {
-                return JobState::Completed;
-            }
-            if let Ok(Some(j)) = self.persistence.load_job(id) {
-                return j.state.unwrap_or(JobState::Unknown);
-            }
-            return JobState::Unknown;
-        };
-        match loc.kind {
-            JobLocationKind::Processing => JobState::Active,
-            JobLocationKind::Completed => JobState::Completed,
-            JobLocationKind::Dlq => JobState::Failed,
-            JobLocationKind::WaitingDeps | JobLocationKind::WaitingChildren => {
-                JobState::WaitingChildren
-            }
-            JobLocationKind::Queue => {
-                let sidx = loc.shard_idx as usize;
-                let Some(qname) = self.interner.resolve(loc.queue_id.0) else {
+        for _ in 0..4 {
+            let Some(loc) = self.job_index.get(id).map(|r| *r) else {
+                if self.completed_jobs.read().contains(id) {
+                    return JobState::Completed;
+                }
+                if let Ok(Some(j)) = self.persistence.load_job(id) {
+                    return j.state.unwrap_or(JobState::Unknown);
+                }
+                return JobState::Unknown;
+            };
+            match loc.kind {
+                JobLocationKind::Processing => return JobState::Active,
+                JobLocationKind::Completed => return JobState::Completed,
+                JobLocationKind::Dlq => return JobState::Failed,
+                JobLocationKind::WaitingDeps | JobLocationKind::WaitingChildren => {
+                    return JobState::WaitingChildren;
+                }
+                JobLocationKind::Queue => {
+                    let sidx = loc.shard_idx as usize;
+                    let Some(qname) = self.interner.resolve(loc.queue_id.0) else {
+                        return JobState::Unknown;
+                    };
+                    let state = self.shards[sidx]
+                        .read()
+                        .queues
+                        .get(&qname)
+                        .and_then(|q| q.slab.get(loc.slot))
+                        .map(|rec| {
+                            if rec.run_at > now {
+                                JobState::Delayed
+                            } else if rec.priority > 0.0 && rec.group_sym_opt().is_none() {
+                                JobState::Prioritized
+                            } else {
+                                JobState::Waiting
+                            }
+                        });
+                    if let Some(st) = state { return st; }
+                    if self.job_index.get(id).map(|r| *r) != Some(loc) { continue; }
                     return JobState::Unknown;
-                };
-                let shard = self.shards[sidx].read();
-                let Some(q) = shard.queues.get(&qname) else {
-                    return JobState::Unknown;
-                };
-                let Some(rec) = q.slab.get(loc.slot) else {
-                    return JobState::Unknown;
-                };
-                if rec.run_at > now {
-                    JobState::Delayed
-                } else if rec.priority > 0.0 && rec.group_sym_opt().is_none() {
-                    JobState::Prioritized
-                } else {
-                    JobState::Waiting
                 }
             }
         }
+        JobState::Unknown
     }
 
     pub(crate) fn get_job_impl(&self, id: &CompactJobId) -> XResult<Option<Job>> {
         let now = now_ms();
-        let Some(loc) = self.job_index.get(id).map(|r| *r) else {
-            if let Some(mut j) = self.completed_job_snapshots.write().get(id).cloned() {
-                j.state = Some(JobState::Completed);
-                let res = self.job_results.write().get(id).cloned();
-                enrich_job_view(&mut j, res);
-                return Ok(Some(j));
-            }
-            let mut loaded = self.persistence.load_job(id)?;
-            if let Some(ref mut j) = loaded {
-                let res = self.get_result_impl(id).ok().flatten();
-                enrich_job_view(j, res);
-            }
-            return Ok(loaded);
-        };
-        match loc.kind {
-            JobLocationKind::Queue
-            | JobLocationKind::WaitingDeps
-            | JobLocationKind::WaitingChildren => {
-                let sidx = loc.shard_idx as usize;
-                let Some(qname) = self.interner.resolve(loc.queue_id.0) else {
+        for _ in 0..4 {
+            let Some(loc) = self.job_index.get(id).map(|r| *r) else {
+                if let Some(mut j) = self.completed_job_snapshots.write().get(id).cloned() {
+                    j.state = Some(JobState::Completed);
+                    let res = self.job_results.write().get(id).cloned();
+                    enrich_job_view(&mut j, res);
+                    return Ok(Some(j));
+                }
+                let mut loaded = self.persistence.load_job(id)?;
+                if let Some(ref mut j) = loaded {
+                    let res = self.get_result_impl(id).ok().flatten();
+                    enrich_job_view(j, res);
+                }
+                return Ok(loaded);
+            };
+            match loc.kind {
+                JobLocationKind::Queue
+                | JobLocationKind::WaitingDeps
+                | JobLocationKind::WaitingChildren => {
+                    let sidx = loc.shard_idx as usize;
+                    let Some(qname) = self.interner.resolve(loc.queue_id.0) else {
+                        return Ok(None);
+                    };
+                    let found = self.shards[sidx]
+                        .read()
+                        .queues
+                        .get(&qname)
+                        .and_then(|q| q.slab.get(loc.slot))
+                        .map(|rec| {
+                            let mut view = rec.to_job_view(&self.interner);
+                            view.state = Some(match loc.kind {
+                                JobLocationKind::WaitingDeps | JobLocationKind::WaitingChildren => {
+                                    JobState::WaitingChildren
+                                }
+                                _ if rec.run_at > now => JobState::Delayed,
+                                _ if rec.priority > 0.0 && rec.group_sym_opt().is_none() => {
+                                    JobState::Prioritized
+                                }
+                                _ => JobState::Waiting,
+                            });
+                            enrich_job_view(&mut view, None);
+                            view
+                        });
+                    if found.is_some() { return Ok(found); }
+                    if self.job_index.get(id).map(|r| *r) != Some(loc) { continue; }
                     return Ok(None);
-                };
-                let shard = self.shards[sidx].read();
-                let Some(q) = shard.queues.get(&qname) else {
+                }
+                JobLocationKind::Processing => {
+                    let pidx = self.proc_shard_idx(id);
+                    let found = self.processing_shards[pidx].read().active.get(id).map(|entry| {
+                        let mut view = entry.record.to_job_view(&self.interner);
+                        view.state = Some(JobState::Active);
+                        enrich_job_view(&mut view, None);
+                        view
+                    });
+                    if found.is_some() { return Ok(found); }
+                    if self.job_index.get(id).map(|r| *r) != Some(loc) { continue; }
                     return Ok(None);
-                };
-                let Some(rec) = q.slab.get(loc.slot) else {
+                }
+                JobLocationKind::Completed => {
+                    let mut job =
+                        if let Some(j) = self.completed_job_snapshots.write().get(id).cloned() {
+                            j
+                        } else if let Some(j) = self.persistence.load_job(id)? {
+                            j
+                        } else {
+                            return Ok(None);
+                        };
+                    job.state = Some(JobState::Completed);
+                    let res = self.get_result_impl(id).ok().flatten();
+                    enrich_job_view(&mut job, res);
+                    return Ok(Some(job));
+                }
+                JobLocationKind::Dlq => {
+                    let sidx = loc.shard_idx as usize;
+                    let Some(qname) = self.interner.resolve(loc.queue_id.0) else {
+                        return Ok(None);
+                    };
+                    let found = self.shards[sidx]
+                        .read()
+                        .queues
+                        .get(&qname)
+                        .and_then(|q| q.dlq.get(id))
+                        .map(|entry| {
+                            let mut job = entry.job.clone();
+                            job.state = Some(JobState::Failed);
+                            job.failed_reason = entry.error.clone();
+                            enrich_job_view(&mut job, None);
+                            job
+                        });
+                    if found.is_some() { return Ok(found); }
+                    if self.job_index.get(id).map(|r| *r) != Some(loc) { continue; }
                     return Ok(None);
-                };
-                let mut view = rec.to_job_view(&self.interner);
-                view.state = Some(match loc.kind {
-                    JobLocationKind::WaitingDeps | JobLocationKind::WaitingChildren => {
-                        JobState::WaitingChildren
-                    }
-                    _ if rec.run_at > now => JobState::Delayed,
-                    _ if rec.priority > 0.0 && rec.group_sym_opt().is_none() => {
-                        JobState::Prioritized
-                    }
-                    _ => JobState::Waiting,
-                });
-                enrich_job_view(&mut view, None);
-                Ok(Some(view))
-            }
-            JobLocationKind::Processing => {
-                let pidx = self.proc_shard_idx(id);
-                let pshard = self.processing_shards[pidx].read();
-                let Some(entry) = pshard.active.get(id) else {
-                    return Ok(None);
-                };
-                let mut view = entry.record.to_job_view(&self.interner);
-                view.state = Some(JobState::Active);
-                enrich_job_view(&mut view, None);
-                Ok(Some(view))
-            }
-            JobLocationKind::Completed => {
-                let mut job = if let Some(j) = self.completed_job_snapshots.write().get(id).cloned()
-                {
-                    j
-                } else if let Some(j) = self.persistence.load_job(id)? {
-                    j
-                } else {
-                    return Ok(None);
-                };
-                job.state = Some(JobState::Completed);
-                let res = self.get_result_impl(id).ok().flatten();
-                enrich_job_view(&mut job, res);
-                Ok(Some(job))
-            }
-            JobLocationKind::Dlq => {
-                let sidx = loc.shard_idx as usize;
-                let Some(qname) = self.interner.resolve(loc.queue_id.0) else {
-                    return Ok(None);
-                };
-                let shard = self.shards[sidx].read();
-                let Some(entry) = shard.queues.get(&qname).and_then(|q| q.dlq.get(id)) else {
-                    return Ok(None);
-                };
-                let mut job = entry.job.clone();
-                job.state = Some(JobState::Failed);
-                job.failed_reason = entry.error.clone();
-                enrich_job_view(&mut job, None);
-                Ok(Some(job))
+                }
             }
         }
+        Ok(None)
     }
 
     pub(crate) fn get_job_by_custom_id_impl(&self, custom_id: &str) -> XResult<Option<Job>> {
@@ -174,12 +193,8 @@ impl ShardedMemoryEngine {
     }
 
     pub(crate) fn get_result_impl(&self, id: &CompactJobId) -> XResult<Option<Box<[u8]>>> {
-        if let Some(res) = self.job_results.write().get(id).cloned() {
-            return Ok(Some(res));
-        }
-        if let Some(res) = self.dependency_results.write().get(id).cloned() {
-            return Ok(Some(res));
-        }
+        if let Some(res) = self.job_results.write().get(id).cloned() { return Ok(Some(res)); }
+        if let Some(res) = self.dependency_results.write().get(id).cloned() { return Ok(Some(res)); }
         self.persistence.load_job_result(id)
     }
 

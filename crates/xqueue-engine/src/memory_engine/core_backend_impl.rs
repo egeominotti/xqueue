@@ -14,8 +14,8 @@ use std::sync::atomic::Ordering;
 use xqueue_core::error::XResult;
 use xqueue_core::{
     AtomicFlowJobInput, BatchAckOutcome, CompactJobId, DlqConfig, DlqEntry, DlqFilter, DlqStats,
-    FailureReason, FieldsToUpdate, Job, JobCounts, JobInput, JobState, KeepJobsPolicy, PullOptions,
-    QueueLimitsView, StallConfig, TransitionOutcome,
+    FailureReason, FieldsToUpdate, Job, JobCounts, JobInput, JobState, KeepJobsPolicy,
+    PlainJobInput, PullOptions, QueueLimitsView, StallConfig, TransitionOutcome,
 };
 
 #[async_trait]
@@ -27,39 +27,56 @@ impl CoreBackend for ShardedMemoryEngine {
     fn webhooks(&self) -> Arc<WebhookManager> { Arc::clone(&self.webhooks) }
     fn relay(&self) -> Arc<RelayManager> { Arc::clone(&self.relay) }
 
-    // --- Core ---
-    async fn push(&self, queue: &str, input: JobInput) -> XResult<Job> {
-        self.push_impl(queue, input).await
+    // --- Sync fast-path hooks ---
+    fn supports_sync_fast_path(&self) -> bool { true }
+    fn try_push_plain_sync(&self, queue: &str, input: PlainJobInput) -> Option<XResult<CompactJobId>> { Some(self.push_plain_sync(queue, input)) }
+    fn try_push_plain_batch_sync(&self, queue: &str, inputs: Vec<PlainJobInput>) -> Option<XResult<Vec<CompactJobId>>> { Some(self.push_plain_batch_sync(queue, inputs)) }
+    fn try_pull_batch_sync(&self, queue: &str, count: usize, opts: PullOptions) -> Option<XResult<crate::backend::core_port::PulledBatch>> { self.try_pull_batch_sync_impl(queue, count, opts) }
+    fn try_push_sync(&self, queue: &str, input: JobInput) -> Option<XResult<CompactJobId>> {
+        if input.durable {
+            return None;
+        }
+        Some(self.push_sync(queue, input).map(|j| j.id))
     }
-    async fn push_batch(&self, queue: &str, inputs: Vec<JobInput>) -> XResult<Vec<CompactJobId>> {
-        self.push_batch_impl(queue, inputs).await
+    fn try_push_batch_sync(&self, queue: &str, inputs: Vec<JobInput>) -> Option<XResult<Vec<CompactJobId>>> {
+        if inputs.iter().any(|i| i.durable) {
+            return None;
+        }
+        Some(self.push_batch_sync(queue, inputs))
     }
-    async fn push_flow(&self, jobs: Vec<AtomicFlowJobInput>) -> XResult<Vec<Job>> {
-        self.push_flow_impl(jobs).await
-    }
-    async fn pull(&self, queue: &str, opts: PullOptions) -> XResult<Option<(Job, Option<String>)>> {
-        self.pull_impl(queue, opts).await
-    }
-    async fn pull_batch(&self, queue: &str, count: usize, opts: PullOptions) -> XResult<Vec<(Job, Option<String>)>> {
-        self.pull_batch_impl(queue, count, opts).await
-    }
-    async fn ack(
+    fn try_ack_sync(
         &self,
         id: &CompactJobId,
         result_msgpack: Option<Box<[u8]>>,
         token: Option<&str>,
         remove_on_complete: Option<KeepJobsPolicy>,
-    ) -> XResult<TransitionOutcome> {
-        self.ack_impl(id, result_msgpack, token, remove_on_complete).await
+    ) -> Option<XResult<TransitionOutcome>> {
+        Some(self.ack_sync(id, result_msgpack, token, remove_on_complete))
     }
-    async fn ack_batch(
+    fn try_ack_batch_sync(
         &self,
         ids: Vec<CompactJobId>,
         results: Option<Vec<Option<Box<[u8]>>>>,
         tokens: Option<Vec<Option<String>>>,
         remove_on_completes: Option<Vec<Option<KeepJobsPolicy>>>,
-    ) -> XResult<BatchAckOutcome> {
-        self.ack_batch_impl(ids, results, tokens, remove_on_completes).await
+    ) -> Option<XResult<BatchAckOutcome>> {
+        Some(self.ack_batch_sync(ids, results, tokens, remove_on_completes))
+    }
+    fn try_get_state_sync(&self, id: &CompactJobId) -> Option<JobState> {
+        Some(self.get_state_impl(id))
+    }
+
+    // --- Core ---
+    async fn push(&self, queue: &str, input: JobInput) -> XResult<Job> { self.push_sync(queue, input) }
+    async fn push_batch(&self, queue: &str, inputs: Vec<JobInput>) -> XResult<Vec<CompactJobId>> { self.push_batch_sync(queue, inputs) }
+    async fn push_flow(&self, jobs: Vec<AtomicFlowJobInput>) -> XResult<Vec<Job>> { self.push_flow_impl(jobs).await }
+    async fn pull(&self, queue: &str, opts: PullOptions) -> XResult<Option<(Job, Option<String>)>> { self.pull_impl(queue, opts).await }
+    async fn pull_batch(&self, queue: &str, count: usize, opts: PullOptions) -> XResult<Vec<(Job, Option<String>)>> { self.pull_batch_impl(queue, count, opts).await }
+    async fn ack(&self, id: &CompactJobId, result_msgpack: Option<Box<[u8]>>, token: Option<&str>, remove_on_complete: Option<KeepJobsPolicy>) -> XResult<TransitionOutcome> {
+        self.ack_sync(id, result_msgpack, token, remove_on_complete)
+    }
+    async fn ack_batch(&self, ids: Vec<CompactJobId>, results: Option<Vec<Option<Box<[u8]>>>>, tokens: Option<Vec<Option<String>>>, remove_on_completes: Option<Vec<Option<KeepJobsPolicy>>>) -> XResult<BatchAckOutcome> {
+        self.ack_batch_sync(ids, results, tokens, remove_on_completes)
     }
     async fn fail(
         &self,

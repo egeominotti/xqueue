@@ -1,5 +1,5 @@
 //! Durable signal wait (`WaitFor`) with persistent deadline and timer (`Sleep`/`SleepUntil`)
-//! execution matching bunqueue `waitFor.ts` and `sleepNode.ts`.
+//! execution matching xqueue `waitFor.ts` and `sleepNode.ts`.
 
 use super::{ExecFrame, NodeOutcome, RunState, WorkflowEngine, completed_step_record};
 use crate::dsl::SleepUntilFn;

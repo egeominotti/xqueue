@@ -16,7 +16,7 @@ impl PostgresEngine {
             .transaction()
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
-        let lock_key = format!("bunqueue:cron-tick:{}", self.config.namespace);
+        let lock_key = format!("xqueue:cron-tick:{}", self.config.namespace);
         let got_lock: bool = tx
             .query_one(
                 "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
@@ -40,7 +40,7 @@ impl PostgresEngine {
             .unwrap_or_else(|_| now_ms());
         let rows = tx
             .query(
-                "SELECT name, payload, next_run, executions FROM bunqueue_crons
+                "SELECT name, payload, next_run, executions FROM xqueue_crons
                  WHERE namespace = $1 AND next_run > 0 AND next_run <= $2
                    AND (max_limit IS NULL OR executions < max_limit)
                  ORDER BY next_run ASC, name ASC LIMIT 100 FOR UPDATE SKIP LOCKED",
@@ -97,7 +97,7 @@ impl PostgresEngine {
             if let Ok(bytes) = encode_pg_cron(&cron) {
                 let _ = tx
                     .execute(
-                        "UPDATE bunqueue_crons SET payload = $1, next_run = $2, executions = $3
+                        "UPDATE xqueue_crons SET payload = $1, next_run = $2, executions = $3
                          WHERE namespace = $4 AND name = $5",
                         &[
                             &bytes,
@@ -113,7 +113,7 @@ impl PostgresEngine {
 
         for q in &wake_queues {
             let _ = tx
-                .execute("SELECT pg_notify('bunqueue_jobs_changed', $1)", &[q])
+                .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[q])
                 .await;
         }
         tx.commit()

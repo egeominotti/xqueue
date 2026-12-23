@@ -27,7 +27,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let rb = exec.rollback_status.map(|r| r.as_str().to_string());
         let committed = exec.committed_at.map(|v| v as i64);
         c.execute(
-            "INSERT INTO bunqueue_wf_executions
+            "INSERT INTO xqueue_wf_executions
              (namespace, id, workflow_name, definition_hash, state, rollback_status, cancelled,
               committed_at, input_json, steps_json, signals_json, decisions_json,
               waiting_for_signal, waiting_since, wake_at, error, parent_execution_id,
@@ -73,7 +73,7 @@ impl WorkflowStore for PostgresWorkflowStore {
     async fn get_execution(&self, id: &str) -> XResult<Option<WorkflowExecution>> {
         let c = self.pool.get().await.map_err(stor)?;
         let sql = format!(
-            "SELECT {PG_EXEC_COLS} FROM bunqueue_wf_executions WHERE namespace = $1 AND id = $2"
+            "SELECT {PG_EXEC_COLS} FROM xqueue_wf_executions WHERE namespace = $1 AND id = $2"
         );
         let row = c.query_opt(&sql, &[&self.namespace, &id]).await.map_err(stor)?;
         Ok(row.map(pg_row_to_exec))
@@ -89,7 +89,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let st_s = state.map(|s| s.as_str().to_string());
         let wn = workflow_name.map(ToString::to_string);
         let sql = format!(
-            "SELECT {PG_EXEC_COLS} FROM bunqueue_wf_executions
+            "SELECT {PG_EXEC_COLS} FROM xqueue_wf_executions
              WHERE namespace = $1 AND ($2::TEXT IS NULL OR workflow_name = $2)
                AND ($3::TEXT IS NULL OR state = $3)
              ORDER BY created_at DESC LIMIT $4"
@@ -107,7 +107,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let meta = serde_json::to_string(&step.meta()).unwrap_or_else(|_| "{}".into());
         let occ = step.occurrence as i64;
         c.execute(
-            "INSERT INTO bunqueue_wf_steps
+            "INSERT INTO xqueue_wf_steps
              (namespace, execution_id, idempotency_key, step_name, occurrence, direction,
               status, result_json, error, completed_at, meta_json)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -136,7 +136,7 @@ impl WorkflowStore for PostgresWorkflowStore {
     async fn get_steps(&self, execution_id: &str) -> XResult<Vec<StepRecord>> {
         let c = self.pool.get().await.map_err(stor)?;
         let sql = format!(
-            "SELECT {PG_STEP_COLS} FROM bunqueue_wf_steps
+            "SELECT {PG_STEP_COLS} FROM xqueue_wf_steps
              WHERE namespace = $1 AND execution_id = $2 ORDER BY seq ASC"
         );
         let rows = c
@@ -153,7 +153,7 @@ impl WorkflowStore for PostgresWorkflowStore {
     ) -> XResult<Option<StepRecord>> {
         let c = self.pool.get().await.map_err(stor)?;
         let sql = format!(
-            "SELECT {PG_STEP_COLS} FROM bunqueue_wf_steps
+            "SELECT {PG_STEP_COLS} FROM xqueue_wf_steps
              WHERE namespace = $1 AND execution_id = $2 AND idempotency_key = $3"
         );
         let row = c
@@ -172,7 +172,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let c = self.pool.get().await.map_err(stor)?;
         let p = serde_json::to_string(payload).unwrap_or_else(|_| "null".into());
         c.execute(
-            "INSERT INTO bunqueue_wf_signals (namespace, execution_id, event_name, payload_json, received_at)
+            "INSERT INTO xqueue_wf_signals (namespace, execution_id, event_name, payload_json, received_at)
              VALUES ($1,$2,$3,$4,$5)
              ON CONFLICT (namespace, execution_id, event_name) DO UPDATE SET
                payload_json=EXCLUDED.payload_json, received_at=EXCLUDED.received_at",
@@ -187,7 +187,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let c = self.pool.get().await.map_err(stor)?;
         let rows = c
             .query(
-                "SELECT event_name, payload_json FROM bunqueue_wf_signals WHERE namespace = $1 AND execution_id = $2",
+                "SELECT event_name, payload_json FROM xqueue_wf_signals WHERE namespace = $1 AND execution_id = $2",
                 &[&self.namespace, &execution_id],
             )
             .await
@@ -207,10 +207,10 @@ impl WorkflowStore for PostgresWorkflowStore {
         let exp = now.saturating_add(ttl_ms.max(1_000));
         let changed = c
             .execute(
-                "INSERT INTO bunqueue_wf_leases (namespace, execution_id, owner, expires_at)
+                "INSERT INTO xqueue_wf_leases (namespace, execution_id, owner, expires_at)
                  VALUES ($1,$2,$3,$4)
                  ON CONFLICT (namespace, execution_id) DO UPDATE SET owner=EXCLUDED.owner, expires_at=EXCLUDED.expires_at
-                 WHERE bunqueue_wf_leases.expires_at <= $5 OR bunqueue_wf_leases.owner = $3",
+                 WHERE xqueue_wf_leases.expires_at <= $5 OR xqueue_wf_leases.owner = $3",
                 &[&self.namespace, &execution_id, &owner, &exp, &now],
             )
             .await
@@ -222,7 +222,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let c = self.pool.get().await.map_err(stor)?;
         let _ = c
             .execute(
-                "DELETE FROM bunqueue_wf_leases WHERE namespace = $1 AND execution_id = $2 AND owner = $3",
+                "DELETE FROM xqueue_wf_leases WHERE namespace = $1 AND execution_id = $2 AND owner = $3",
                 &[&self.namespace, &execution_id, &owner],
             )
             .await;
@@ -233,7 +233,7 @@ impl WorkflowStore for PostgresWorkflowStore {
         let c = self.pool.get().await.map_err(stor)?;
         let rows = c
             .query(
-                "SELECT state, rollback_status, archived, COUNT(*) FROM bunqueue_wf_executions
+                "SELECT state, rollback_status, archived, COUNT(*) FROM xqueue_wf_executions
                  WHERE namespace = $1 GROUP BY state, rollback_status, archived",
                 &[&self.namespace],
             )
@@ -253,11 +253,11 @@ impl WorkflowStore for PostgresWorkflowStore {
     async fn cleanup_older_than(&self, cutoff_ms: i64, archive_only: bool) -> XResult<usize> {
         let c = self.pool.get().await.map_err(stor)?;
         let sql = if archive_only {
-            "UPDATE bunqueue_wf_executions SET archived = TRUE
+            "UPDATE xqueue_wf_executions SET archived = TRUE
              WHERE namespace = $1 AND archived = FALSE AND updated_at < $2
                AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))"
         } else {
-            "DELETE FROM bunqueue_wf_executions
+            "DELETE FROM xqueue_wf_executions
              WHERE namespace = $1 AND updated_at < $2
                AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))"
         };

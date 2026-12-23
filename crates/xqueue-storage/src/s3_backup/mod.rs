@@ -1,6 +1,6 @@
 //! Pure-Rust AWS SigV4 S3 Backup & Restore for SQLite WAL databases.
 //!
-//! Pipeline matches `bunqueue`'s `s3BackupOperations.ts`:
+//! Pipeline matches `xqueue`'s `s3BackupOperations.ts`:
 //! 1. Fail-closed flush persistence (reject if WriteBuffer still has pending writes)
 //! 2. Readonly `VACUUM INTO '<sibling>.tmp'` (captures WAL cleanly)
 //! 3. `PRAGMA integrity_check` === 'ok'

@@ -10,7 +10,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let rows = client
             .query(
-                "SELECT payload, dlq_entry, error, completed_at, failure_reason FROM bunqueue_jobs
+                "SELECT payload, dlq_entry, error, completed_at, failure_reason FROM xqueue_jobs
                  WHERE namespace = $1 AND queue = $2 AND state = 'failed'
                  ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT $3",
                 &[&self.config.namespace, &queue, &lim],
@@ -99,7 +99,7 @@ impl PostgresEngine {
         let n = if let Some(jid) = job_id {
             client
                 .execute(
-                    "UPDATE bunqueue_jobs SET state = 'waiting', attempts = 0, run_at = $1, error = NULL, dlq_entry = NULL
+                    "UPDATE xqueue_jobs SET state = 'waiting', attempts = 0, run_at = $1, error = NULL, dlq_entry = NULL
                      WHERE namespace = $2 AND queue = $3 AND id = $4 AND state = 'failed'",
                     &[&now, &self.config.namespace, &queue, &jid.to_string_owned()],
                 )
@@ -110,10 +110,10 @@ impl PostgresEngine {
             client
                 .execute(
                     "WITH target AS (
-                        SELECT id FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'failed'
+                        SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'failed'
                         ORDER BY created_at ASC LIMIT $3
                      )
-                     UPDATE bunqueue_jobs j SET state = 'waiting', attempts = 0, run_at = $4, error = NULL, dlq_entry = NULL
+                     UPDATE xqueue_jobs j SET state = 'waiting', attempts = 0, run_at = $4, error = NULL, dlq_entry = NULL
                      FROM target t WHERE j.namespace = $1 AND j.id = t.id",
                     &[&self.config.namespace, &queue, &lim, &now],
                 )
@@ -130,7 +130,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'failed'",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'failed'",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -146,7 +146,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND id = $3 AND state = 'failed'",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND id = $3 AND state = 'failed'",
                 &[&self.config.namespace, &queue, &job_id.to_string_owned()],
             )
             .await
@@ -166,7 +166,7 @@ impl PostgresEngine {
         let n = if let Some(jid) = id {
             client
                 .execute(
-                    "UPDATE bunqueue_jobs SET state = 'waiting', attempts = 0, run_at = $1, completed_at = NULL
+                    "UPDATE xqueue_jobs SET state = 'waiting', attempts = 0, run_at = $1, completed_at = NULL
                      WHERE namespace = $2 AND queue = $3 AND id = $4 AND state = 'completed'",
                     &[&now, &self.config.namespace, &queue, &jid.to_string_owned()],
                 )
@@ -177,10 +177,10 @@ impl PostgresEngine {
             client
                 .execute(
                     "WITH target AS (
-                        SELECT id FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'completed'
+                        SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'completed'
                         LIMIT $3
                      )
-                     UPDATE bunqueue_jobs j SET state = 'waiting', attempts = 0, run_at = $4, completed_at = NULL
+                     UPDATE xqueue_jobs j SET state = 'waiting', attempts = 0, run_at = $4, completed_at = NULL
                      FROM target t WHERE j.namespace = $1 AND j.id = t.id",
                     &[&self.config.namespace, &queue, &lim, &now],
                 )

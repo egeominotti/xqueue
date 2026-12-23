@@ -35,6 +35,37 @@ pub struct JobLogEntry {
     pub message: String,
 }
 
+/// Compact ~64-byte plain job creation input for the zero-AST hot path (`PUSH`/`PUSHB`).
+/// Avoids zeroing/copying the 928-byte `JobInput` and skips wasted `Default` heap allocations.
+#[derive(Debug, Clone)]
+pub struct PlainJobInput {
+    pub name: String,
+    pub data_msgpack: Box<[u8]>,
+    pub priority: f64,
+    pub delay: i64,
+    pub max_attempts: u32,
+    pub timeout: Option<i64>,
+    pub lifo: bool,
+    pub weight: u64,
+}
+
+impl PlainJobInput {
+    #[inline]
+    pub fn into_job_input(self) -> JobInput {
+        JobInput {
+            name: self.name,
+            data_msgpack: self.data_msgpack,
+            priority: self.priority,
+            delay: self.delay,
+            max_attempts: self.max_attempts,
+            timeout: self.timeout,
+            lifo: self.lifo,
+            weight: self.weight,
+            ..JobInput::default()
+        }
+    }
+}
+
 /// Normalized job creation input.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobInput {

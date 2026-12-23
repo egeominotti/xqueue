@@ -1,4 +1,4 @@
-//! Complete domain models matching bunqueue v2.10.2 data model & wire protocol.
+//! Complete domain models and Protocol v3 wire constants for `xqueue`.
 
 mod backoff;
 mod cron_webhook;
@@ -20,8 +20,8 @@ pub use stream_metrics::*;
 
 pub const PROTOCOL_VERSION: u32 = 3;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &["pipelining", "separate-job-name"];
-pub const SERVER_NAME: &str = "bunqueue";
-pub const XQUEUE_VERSION: &str = "2.10.2-xqueue.0.1.0";
+pub const SERVER_NAME: &str = "xqueue";
+pub const XQUEUE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const MAX_FRAME_SIZE: usize = 67_108_864; // 64 MiB
 pub const PRE_AUTH_MAX_FRAME_SIZE: usize = 16_384; // 16 KiB

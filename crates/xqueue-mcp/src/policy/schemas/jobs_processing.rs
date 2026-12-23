@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 pub(super) fn schema_for(name: &str) -> Option<Value> {
     let s = match name {
         // ---- jobs (13) ----
-        "bunqueue_add_job" => {
+        "xqueue_add_job" => {
             let mut props = vec![
                 ("queue", queue_prop("Queue name")),
                 ("name", job_name_prop("Job name/type")),
@@ -18,7 +18,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             props.extend(job_option_entries());
             obj(&props, &["queue", "name", "data"])
         }
-        "bunqueue_add_jobs_bulk" => {
+        "xqueue_add_jobs_bulk" => {
             let mut item_props = vec![
                 ("name", job_name_prop("Job name/type")),
                 ("data", json!({ "type": "object", "description": "Job payload data" })),
@@ -33,23 +33,23 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
                 &["queue", "jobs"],
             )
         }
-        "bunqueue_get_job"
-        | "bunqueue_get_job_state"
-        | "bunqueue_get_job_result"
-        | "bunqueue_get_progress"
-        | "bunqueue_get_job_logs" => obj(&[("jobId", job_id_prop("Job ID"))], &["jobId"]),
-        "bunqueue_get_job_by_custom_id" => obj(
+        "xqueue_get_job"
+        | "xqueue_get_job_state"
+        | "xqueue_get_job_result"
+        | "xqueue_get_progress"
+        | "xqueue_get_job_logs" => obj(&[("jobId", job_id_prop("Job ID"))], &["jobId"]),
+        "xqueue_get_job_by_custom_id" => obj(
             &[("customId", json!({ "type": "string", "minLength": 1, "description": "Custom job ID" }))],
             &["customId"],
         ),
-        "bunqueue_wait_for_job" => obj(
+        "xqueue_wait_for_job" => obj(
             &[
                 ("jobId", job_id_prop("Job ID to wait for")),
                 ("timeoutMs", json!({ "type": "number", "minimum": 100, "maximum": 30000, "description": "Maximum wait time in milliseconds" })),
             ],
             &["jobId", "timeoutMs"],
         ),
-        "bunqueue_observe_job" => obj(
+        "xqueue_observe_job" => obj(
             &[
                 ("jobId", json!({ "type": "string", "minLength": 1, "maxLength": MAX_ID_LENGTH, "description": "Job ID" })),
                 ("timeoutMs", json!({ "type": "integer", "minimum": 0, "maximum": 30000, "description": "Observation timeout in ms (0 = snapshot)" })),
@@ -57,7 +57,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["jobId"],
         ),
-        "bunqueue_update_progress" => obj(
+        "xqueue_update_progress" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("progress", json!({ "type": "number", "minimum": 0, "maximum": 100, "description": "Progress value (0-100)" })),
@@ -65,7 +65,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["jobId", "progress"],
         ),
-        "bunqueue_add_job_log" => obj(
+        "xqueue_add_job_log" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("message", json!({ "type": "string", "description": "Log message" })),
@@ -73,7 +73,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["jobId", "message"],
         ),
-        "bunqueue_clear_job_logs" => obj(
+        "xqueue_clear_job_logs" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("keepLogs", json!({ "type": "integer", "minimum": 0, "description": "Number of recent log entries to keep (default: 0 = clear all)" })),
@@ -82,31 +82,31 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
         ),
 
         // ---- job-control (7) ----
-        "bunqueue_cancel_job" => obj(&[("jobId", job_id_prop("Job ID to cancel"))], &["jobId"]),
-        "bunqueue_discard_job" => obj(&[("jobId", job_id_prop("Job ID to discard"))], &["jobId"]),
-        "bunqueue_promote_job" => obj(&[("jobId", job_id_prop("Job ID to promote"))], &["jobId"]),
-        "bunqueue_update_job_data" => obj(
+        "xqueue_cancel_job" => obj(&[("jobId", job_id_prop("Job ID to cancel"))], &["jobId"]),
+        "xqueue_discard_job" => obj(&[("jobId", job_id_prop("Job ID to discard"))], &["jobId"]),
+        "xqueue_promote_job" => obj(&[("jobId", job_id_prop("Job ID to promote"))], &["jobId"]),
+        "xqueue_update_job_data" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("data", json!({ "type": "object", "description": "New job payload data" })),
             ],
             &["jobId", "data"],
         ),
-        "bunqueue_change_job_priority" => obj(
+        "xqueue_change_job_priority" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("priority", priority_prop("New priority value")),
             ],
             &["jobId", "priority"],
         ),
-        "bunqueue_move_to_delayed" => obj(
+        "xqueue_move_to_delayed" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("delay", delay_prop("Delay in milliseconds")),
             ],
             &["jobId", "delay"],
         ),
-        "bunqueue_change_delay" => obj(
+        "xqueue_change_delay" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("delay", delay_prop("New delay in milliseconds")),
@@ -115,7 +115,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
         ),
 
         // ---- processing (8) ----
-        "bunqueue_pull_job" => obj(
+        "xqueue_pull_job" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("timeoutMs", json!({ "type": "number", "minimum": 0, "maximum": 30000, "description": "Long-poll timeout in ms (0 = no wait)" })),
@@ -124,7 +124,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue"],
         ),
-        "bunqueue_pull_job_batch" => obj(
+        "xqueue_pull_job_batch" => obj(
             &[
                 ("queue", queue_prop("Queue name")),
                 ("count", json!({ "type": "integer", "minimum": 1, "maximum": 1000, "description": "Number of jobs to pull" })),
@@ -134,7 +134,7 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["queue", "count"],
         ),
-        "bunqueue_ack_job" => obj(
+        "xqueue_ack_job" => obj(
             &[
                 ("jobId", job_id_prop("Job ID to acknowledge")),
                 ("result", json!({ "description": "Optional result data" })),
@@ -142,14 +142,14 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["jobId"],
         ),
-        "bunqueue_ack_job_batch" => obj(
+        "xqueue_ack_job_batch" => obj(
             &[
                 ("jobIds", json!({ "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "description": "Array of job IDs to acknowledge" })),
                 ("tokens", json!({ "type": "array", "items": { "type": "string" }, "description": "Lock tokens aligned with jobIds (use \"\" for unlocked jobs)" })),
             ],
             &["jobIds"],
         ),
-        "bunqueue_fail_job" => obj(
+        "xqueue_fail_job" => obj(
             &[
                 ("jobId", job_id_prop("Job ID to fail")),
                 ("error", json!({ "type": "string", "description": "Error message" })),
@@ -158,21 +158,21 @@ pub(super) fn schema_for(name: &str) -> Option<Value> {
             ],
             &["jobId"],
         ),
-        "bunqueue_job_heartbeat" => obj(
+        "xqueue_job_heartbeat" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("token", lock_token_prop("Lock token of a job pulled with an owner; renews its lock")),
             ],
             &["jobId"],
         ),
-        "bunqueue_job_heartbeat_batch" => obj(
+        "xqueue_job_heartbeat_batch" => obj(
             &[
                 ("jobIds", json!({ "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "description": "Array of job IDs" })),
                 ("tokens", json!({ "type": "array", "items": { "type": "string" }, "description": "Lock tokens aligned with jobIds" })),
             ],
             &["jobIds"],
         ),
-        "bunqueue_extend_lock" => obj(
+        "xqueue_extend_lock" => obj(
             &[
                 ("jobId", job_id_prop("Job ID")),
                 ("token", lock_token_prop("Lock token returned by pull with owner")),

@@ -9,7 +9,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue, paused) VALUES ($1, $2, TRUE)
+                "INSERT INTO xqueue_queue_state(namespace, queue, paused) VALUES ($1, $2, TRUE)
                  ON CONFLICT(namespace, queue) DO UPDATE SET paused = TRUE",
                 &[&self.config.namespace, &queue],
             )
@@ -22,7 +22,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         client
             .execute(
-                "INSERT INTO bunqueue_queue_state(namespace, queue, paused) VALUES ($1, $2, FALSE)
+                "INSERT INTO xqueue_queue_state(namespace, queue, paused) VALUES ($1, $2, FALSE)
                  ON CONFLICT(namespace, queue) DO UPDATE SET paused = FALSE",
                 &[&self.config.namespace, &queue],
             )
@@ -36,7 +36,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT paused FROM bunqueue_queue_state WHERE namespace = $1 AND queue = $2",
+                "SELECT paused FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await
@@ -48,7 +48,7 @@ impl PostgresEngine {
         let client = self.get_conn().await?;
         let n = client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND queue = $2
                  AND state IN ('waiting','prioritized','delayed','waiting-children')",
                 &[&self.config.namespace, &queue],
             )
@@ -67,7 +67,7 @@ impl PostgresEngine {
         if !force {
             let active: i64 = client
                 .query_one(
-                    "SELECT COUNT(*) FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'active'",
+                    "SELECT COUNT(*) FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'active'",
                     &[&self.config.namespace, &queue],
                 )
                 .await
@@ -82,14 +82,14 @@ impl PostgresEngine {
         }
         client
             .execute(
-                "DELETE FROM bunqueue_jobs WHERE namespace = $1 AND queue = $2",
+                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let _ = client
             .execute(
-                "DELETE FROM bunqueue_queue_state WHERE namespace = $1 AND queue = $2",
+                "DELETE FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await;
@@ -101,9 +101,9 @@ impl PostgresEngine {
         let rows = client
             .query(
                 "SELECT DISTINCT queue FROM (
-                    SELECT queue FROM bunqueue_jobs WHERE namespace = $1
+                    SELECT queue FROM xqueue_jobs WHERE namespace = $1
                     UNION
-                    SELECT queue FROM bunqueue_queue_state WHERE namespace = $1
+                    SELECT queue FROM xqueue_queue_state WHERE namespace = $1
                  ) q ORDER BY queue ASC",
                 &[&self.config.namespace],
             )
@@ -126,11 +126,11 @@ impl PostgresEngine {
         let rows = client
             .query(
                 "WITH target AS (
-                    SELECT id FROM bunqueue_jobs
+                    SELECT id FROM xqueue_jobs
                     WHERE namespace = $1 AND queue = $2 AND state = $3 AND created_at <= $4
                     ORDER BY created_at ASC LIMIT $5
                  )
-                 DELETE FROM bunqueue_jobs j USING target t
+                 DELETE FROM xqueue_jobs j USING target t
                  WHERE j.namespace = $1 AND j.id = t.id RETURNING j.id",
                 &[&self.config.namespace, &queue, &st, &cutoff, &lim],
             )

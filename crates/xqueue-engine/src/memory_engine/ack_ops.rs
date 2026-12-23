@@ -11,7 +11,7 @@ use xqueue_core::{
 };
 
 impl ShardedMemoryEngine {
-    pub(crate) async fn ack_impl(
+    pub(crate) fn ack_sync(
         &self,
         id: &CompactJobId,
         result_msgpack: Option<Box<[u8]>>,
@@ -100,20 +100,6 @@ impl ShardedMemoryEngine {
         let sidx = self.queue_shard_idx(&queue);
         let qid = self.interner.intern_queue(&queue);
         let mut rec = entry.record;
-        rec.state = JobState::Completed;
-        rec.extras_mut().completed_at = Some(now);
-        rec.extras_mut().checkpoint_result_msgpack = None;
-        rec.push_timeline(JobTimelineEntry {
-            state: "completed".to_string(),
-            timestamp: now,
-            attempt: Some(rec.attempts as u32 + 1),
-            worker: rec
-                .extras
-                .as_deref()
-                .and_then(|e| e.processed_by.as_deref().map(str::to_string)),
-            error: None,
-        });
-
         let job_roc = rec.remove_on_complete_policy();
         let eff_policy = xqueue_core::resolve_effective_keep_jobs(
             &job_roc,
@@ -126,7 +112,28 @@ impl ShardedMemoryEngine {
             .as_deref()
             .and_then(|e| e.unique_key.as_deref().map(str::to_string));
         let repeat_cfg = rec.extras.as_deref().and_then(|e| e.repeat.clone());
-        let job_view = rec.to_job_view(&self.interner);
+        let group_id = rec
+            .group_sym_opt()
+            .and_then(|g| self.interner.resolve(g.0));
+        let need_view = !remove_immediately || repeat_cfg.is_some();
+        let job_view = if need_view {
+            rec.state = JobState::Completed;
+            rec.extras_mut().completed_at = Some(now);
+            rec.extras_mut().checkpoint_result_msgpack = None;
+            rec.push_timeline(JobTimelineEntry {
+                state: "completed".to_string(),
+                timestamp: now,
+                attempt: Some(rec.attempts as u32 + 1),
+                worker: rec
+                    .extras
+                    .as_deref()
+                    .and_then(|e| e.processed_by.as_deref().map(str::to_string)),
+                error: None,
+            });
+            Some(rec.to_job_view(&self.interner))
+        } else {
+            None
+        };
 
         let any_rev_deps =
             self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
@@ -194,9 +201,8 @@ impl ShardedMemoryEngine {
                 .insert(id.clone(), res.clone());
         }
 
-        let group_id = job_view.group_id.clone();
         let repeat_view = if repeat_cfg.is_some() {
-            Some(job_view.clone())
+            job_view.clone()
         } else {
             None
         };
@@ -213,9 +219,11 @@ impl ShardedMemoryEngine {
                 self.job_results.write().insert(id.clone(), res);
             }
             self.completed_jobs.write().insert(id.clone());
-            self.completed_job_snapshots
-                .write()
-                .insert(id.clone(), job_view);
+            if let Some(view) = job_view {
+                self.completed_job_snapshots
+                    .write()
+                    .insert(id.clone(), view);
+            }
             self.job_index
                 .insert(id.clone(), JobLocation::completed(sidx, qid));
             // Enforce KeepJobsPolicy count/age retention if specified
@@ -254,12 +262,12 @@ impl ShardedMemoryEngine {
 
         // Enqueue keepLastIfActive successor if pending
         if let Some(next_inp) = dedup_next {
-            let _ = self.push_impl(&queue, next_inp).await;
+            let _ = self.push_sync(&queue, next_inp);
         }
 
         // Schedule repeat successor if `repeat` configured
         if let (Some(rep), Some(rv)) = (repeat_cfg, repeat_view) {
-            self.schedule_repeat_successor(&rv, rep, now).await;
+            self.schedule_repeat_successor_sync(&rv, rep, now);
         }
 
         self.ack_latency

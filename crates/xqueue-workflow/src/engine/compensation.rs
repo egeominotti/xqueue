@@ -1,5 +1,5 @@
 //! Pivot-aware reverse saga compensation, stuck-compensation resume, and operator abandonment
-//! matching bunqueue `compensator.ts`, `compensationPass.ts`, and `rollbackControl.ts`.
+//! matching xqueue `compensator.ts`, `compensationPass.ts`, and `rollbackControl.ts`.
 
 use super::compensation_child::build_compensate_ctx;
 use super::unwind_plan::{

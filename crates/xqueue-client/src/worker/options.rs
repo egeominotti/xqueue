@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use xqueue_core::{GroupPullOptions, KeepJobsPolicy, MAX_PULL_TIMEOUT_MS};
 
-/// Processor outcome errors matching BullMQ / bunqueue worker error semantics.
+/// Processor outcome errors matching BullMQ / xqueue worker error semantics.
 #[derive(Debug, Clone)]
 pub enum WorkerError {
     /// Standard retriable failure (triggers backoff & retries up to `maxAttempts`).
@@ -42,7 +42,7 @@ pub type BoxJobFuture =
 pub type BackoffStrategyFn = Arc<dyn Fn(u32, &str) -> i64 + Send + Sync>;
 pub type LockRenewalFailedFn = Arc<dyn Fn(String) + Send + Sync>;
 
-/// Worker configuration matching bunqueue's `WorkerOptions` with the 4 mandatory duration clamps.
+/// Worker configuration matching xqueue's `WorkerOptions` with the 4 mandatory duration clamps.
 #[derive(Clone)]
 pub struct WorkerOptions {
     pub name: String,
@@ -83,7 +83,7 @@ impl Default for WorkerOptions {
 }
 
 impl WorkerOptions {
-    /// Enforce the 4 mandatory SDK duration clamps matching bunqueue's `worker.ts`.
+    /// Enforce the 4 mandatory SDK duration clamps matching xqueue's `worker.ts`.
     pub fn normalized(mut self) -> Self {
         self.concurrency = self.concurrency.max(1);
         self.lock_duration_ms = self.lock_duration_ms.clamp(1_000, 86_400_000);

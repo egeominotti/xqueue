@@ -3,7 +3,8 @@
 use super::DispatchContext;
 use super::parse::{get_str, map_get};
 use super::reply::{
-    DispatchReply, encode_push_flow_reply, error_reply, json_error, json_ok_id, with_req_id,
+    DispatchReply, encode_ok_ids_reply, encode_push_flow_reply, error_reply, json_error,
+    json_ok_id,
 };
 use rmpv::Value;
 use xqueue_core::codec::{extract_fast_push_data_slice, parse_job_input_from_map};
@@ -66,13 +67,7 @@ pub(super) async fn handle(
                 }
             }
             match b.push_batch(queue, inputs).await {
-                Ok(ids) => {
-                    let strs: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
-                    DispatchReply::Json(with_req_id(
-                        serde_json::json!({ "ok": true, "ids": strs }),
-                        req_id,
-                    ))
-                }
+                Ok(ids) => encode_ok_ids_reply(&ids, req_id),
                 Err(e) => error_reply(e, req_id),
             }
         }

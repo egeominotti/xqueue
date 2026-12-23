@@ -1,4 +1,4 @@
-//! JS-safe MessagePack wire codec implementing bunqueue Protocol v3 rules:
+//! JS-safe MessagePack wire codec implementing xqueue Protocol v3 rules:
 //! - Integers outside `i32` range encode as `f64` (never int64/uint64) to prevent JS BigInt crashes
 //! - Ext type `0x00` (`undefined`) decodes cleanly as `rmpv::Value::Nil`
 //! - 4-byte big-endian length framing with 64 MiB frame cap
@@ -10,7 +10,7 @@ use bytes::{BufMut, BytesMut};
 use rmpv::Value;
 use std::io::{Cursor, Write};
 
-/// Write an `i64` in bunqueue's JS-safe MessagePack representation:
+/// Write an `i64` in xqueue's JS-safe MessagePack representation:
 /// values in `i32::MIN..=i32::MAX` use smallest compact int; outside encode as `f64`.
 #[inline]
 pub fn write_js_safe_i64<W: Write>(w: &mut W, v: i64) -> std::io::Result<()> {
@@ -22,7 +22,7 @@ pub fn write_js_safe_i64<W: Write>(w: &mut W, v: i64) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Write a `u64` in bunqueue's JS-safe MessagePack representation.
+/// Write a `u64` in xqueue's JS-safe MessagePack representation.
 #[inline]
 pub fn write_js_safe_u64<W: Write>(w: &mut W, v: u64) -> std::io::Result<()> {
     if v <= i32::MAX as u64 {
@@ -102,7 +102,7 @@ pub fn encode_frame(payload: &[u8]) -> XResult<BytesMut> {
 }
 
 /// Validate and decode a raw MessagePack frame payload into `rmpv::Value`, normalizing
-/// bunqueue `Ext(0, _)` (`undefined`) to `Value::Nil`.
+/// xqueue `Ext(0, _)` (`undefined`) to `Value::Nil`.
 pub fn decode_wire_value(buf: &[u8]) -> XResult<Value> {
     validate_msgpack_frame(buf)?;
     let mut cursor = Cursor::new(buf);

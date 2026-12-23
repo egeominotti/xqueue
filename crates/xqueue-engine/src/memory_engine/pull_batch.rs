@@ -1,27 +1,26 @@
 //! Post-claim publication into `ProcessingShard`s, TTL-expiry DLQ routing, active persistence,
 //! and `deferredFailure` immediate rejection on pull delivery.
 
+use crate::backend::core_port::PulledBatch;
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::memory_engine::pull_single::ClaimedCandidate;
 use crate::shard::ActiveJobEntry;
+use xqueue_core::error::XResult;
 use xqueue_core::{
     CompactJobId, DEFAULT_LOCK_TTL_MS, EventType, FailureReason, GroupSym, Job, JobLocation,
     JobLock, JobRecord, JobState, PullOptions, QueueId, SlotKey, generate_uuid_v7_string,
 };
 
 impl ShardedMemoryEngine {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finalize_claimed_batch(
+    /// Route TTL-expired jobs discovered during claim to DLQ (runs outside queue shard lock).
+    pub(crate) fn finalize_expired_records(
         &self,
         queue: &str,
         sidx: usize,
         qid: QueueId,
-        opts: &PullOptions,
         now: i64,
         expired_records: Vec<JobRecord>,
-        claimed_records: Vec<(JobRecord, Option<GroupSym>)>,
-    ) -> Vec<ClaimedCandidate> {
-        // Move TTL-expired jobs to DLQ (outside shard lock cleanly)
+    ) {
         for exp_rec in expired_records {
             let exp_id = exp_rec.id.clone();
             let view = exp_rec.to_job_view(&self.interner);
@@ -44,7 +43,20 @@ impl ShardedMemoryEngine {
                 .insert(exp_id.clone(), JobLocation::dlq(sidx, qid));
             self.notify_wait_job(&exp_id);
         }
+    }
 
+    /// Publish claimed records into `processing_shards` and `job_index` while caller still holds
+    /// `shards[sidx].write()`, strictly obeying `shards -> processing_shards` lock order.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn publish_claimed_under_shard_lock(
+        &self,
+        queue: &str,
+        sidx: usize,
+        qid: QueueId,
+        opts: &PullOptions,
+        now: i64,
+        claimed_records: Vec<(JobRecord, Option<GroupSym>)>,
+    ) -> Vec<ClaimedCandidate> {
         if claimed_records.is_empty() {
             return Vec::new();
         }
@@ -144,27 +156,31 @@ impl ShardedMemoryEngine {
         queue: &str,
         claimed: Vec<ClaimedCandidate>,
     ) -> Vec<(Job, Option<String>)> {
-        // Persist active state before delivering to worker
-        let active_updates: Vec<(CompactJobId, i64, Option<String>, u32)> = claimed
-            .iter()
-            .filter(|c| c.deferred_failure.is_none())
-            .map(|c| {
-                (
-                    c.job.id.clone(),
-                    c.started_at,
-                    c.job.processed_by.clone(),
-                    c.attempts_started,
-                )
-            })
-            .collect();
-        if active_updates.len() == 1 {
-            let (ref id, st, ref pb, att) = active_updates[0];
-            let _ = self.persistence.mark_active(id, st, pb.as_deref(), att);
-        } else if !active_updates.is_empty() {
-            let _ = self.persistence.mark_active_batch(&active_updates);
+        // Persist active state before delivering to worker (skip Vec/String clones in memory mode)
+        if self.persistence.is_persistent() {
+            let active_updates: Vec<(CompactJobId, i64, Option<String>, u32)> = claimed
+                .iter()
+                .filter(|c| c.deferred_failure.is_none())
+                .map(|c| {
+                    (
+                        c.job.id.clone(),
+                        c.started_at,
+                        c.job.processed_by.clone(),
+                        c.attempts_started,
+                    )
+                })
+                .collect();
+            if active_updates.len() == 1 {
+                let (ref id, st, ref pb, att) = active_updates[0];
+                let _ = self.persistence.mark_active(id, st, pb.as_deref(), att);
+            } else if !active_updates.is_empty() {
+                let _ = self.persistence.mark_active_batch(&active_updates);
+            }
         }
 
         let mut delivered = Vec::with_capacity(claimed.len());
+        let mut pulled_events = Vec::with_capacity(claimed.len());
+        let ev_now = xqueue_core::now_ms();
         for c in claimed {
             if let Some(df_err) = c.deferred_failure {
                 // `deferredFailure`: immediately fail unrecoverably upon claim!
@@ -183,17 +199,83 @@ impl ShardedMemoryEngine {
                     .await;
                 continue;
             }
-            self.emit_event(
-                EventType::Pulled,
-                queue,
-                &c.job.id,
-                None,
-                None,
-                None,
-                c.job.group_id.clone(),
-            );
+            pulled_events.push(xqueue_core::JobEvent {
+                event_type: EventType::Pulled.as_str().to_string(),
+                queue: queue.to_string(),
+                job_id: c.job.id.to_string_owned(),
+                timestamp: ev_now,
+                group_id: c.job.group_id.clone(),
+                ..Default::default()
+            });
             delivered.push((c.job, c.token));
         }
+        if !pulled_events.is_empty() {
+            self.emit_batch_rich_events(queue, pulled_events);
+        }
         delivered
+    }
+
+    /// Synchronous non-blocking `PULLB` (`timeout_ms == 0`) fast path for `io_uring` workers.
+    /// Returns `None` to fall back to async `pull_batch_impl` whenever long-poll, drain, or
+    /// `deferredFailure` jobs may be present.
+    pub(crate) fn try_pull_batch_sync_impl(
+        &self,
+        queue: &str,
+        count: usize,
+        opts: PullOptions,
+    ) -> Option<XResult<PulledBatch>> {
+        if opts.timeout_ms > 0
+            || self.is_draining()
+            || self.has_deferred_failure.load(std::sync::atomic::Ordering::Acquire)
+            || !opts.tags.is_empty()
+            || opts.worker_name.is_some()
+        {
+            return None;
+        }
+        let t0 = std::time::Instant::now();
+        if let Err(e) = xqueue_core::validation::validate_queue_name(queue) {
+            return Some(Err(e));
+        }
+        if count == 0 || count > xqueue_core::MAX_PULLB_COUNT {
+            return Some(Err(xqueue_core::error::XQueueError::validation(format!(
+                "PULLB count must be in 1..={}",
+                xqueue_core::MAX_PULLB_COUNT
+            ))));
+        }
+        let now = xqueue_core::now_ms();
+        let (claimed, _) = self.try_claim_batch_sync(queue, count, &opts, &[], now);
+        if claimed.is_empty() {
+            return Some(Ok(Vec::new()));
+        }
+        if self.persistence.is_persistent() {
+            let active_updates: Vec<(CompactJobId, i64, Option<String>, u32)> = claimed
+                .iter()
+                .map(|c| (c.job.id.clone(), c.started_at, c.job.processed_by.clone(), c.attempts_started))
+                .collect();
+            if active_updates.len() == 1 {
+                let (ref id, st, ref pb, att) = active_updates[0];
+                let _ = self.persistence.mark_active(id, st, pb.as_deref(), att);
+            } else {
+                let _ = self.persistence.mark_active_batch(&active_updates);
+            }
+        }
+        let mut delivered = Vec::with_capacity(claimed.len());
+        let mut pulled_events = Vec::with_capacity(claimed.len());
+        for c in claimed {
+            pulled_events.push(xqueue_core::JobEvent {
+                event_type: EventType::Pulled.as_str().to_string(),
+                queue: queue.to_string(),
+                job_id: c.job.id.to_string_owned(),
+                timestamp: now,
+                group_id: c.job.group_id.clone(),
+                ..Default::default()
+            });
+            delivered.push((c.job, c.token));
+        }
+        self.emit_batch_rich_events(queue, pulled_events);
+        self.throughput.inc_pull(delivered.len() as u64);
+        self.pull_latency
+            .observe_ms(t0.elapsed().as_secs_f64() * 1000.0);
+        Some(Ok(delivered))
     }
 }

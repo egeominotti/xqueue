@@ -8,7 +8,7 @@ use xqueue_core::{
     KeepJobsPolicy, RepeatConfig,
 };
 
-/// Extended options blob matching bunqueue's `jobOptionsBlob.ts`.
+/// Extended options blob matching xqueue's `jobOptionsBlob.ts`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct ExtendedOptionsBlob {

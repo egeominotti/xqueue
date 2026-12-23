@@ -1,13 +1,12 @@
 //! Per-connection Protocol v3 frame loop, auth gate, rate limiter, and pipelined dispatch.
 
-use super::sub_events::{handle_subscribe_events, handle_unsubscribe_events};
-use super::sub_relay::{handle_relay_subscribe, handle_relay_unsubscribe};
-use super::sub_stream::{handle_subscribe_job_stream, handle_unsubscribe_job_stream};
-use super::writer::{BoundedFrameWriter, ConnSubscriptions};
+use super::writer::{
+    BoundedFrameWriter, ConnSubscriptions, handle_subscription_command, is_subscription_command,
+};
 use crate::security::{AuthValidator, ProtocolRateLimiter, is_settlement_command};
 use crate::tcp_dispatch::{
     ConnectionCounters, DispatchContext, dispatch_command, error_reply, json_error, json_ok,
-    map_get,
+    map_get, try_dispatch_sync,
 };
 use bytes::BytesMut;
 use parking_lot::Mutex;
@@ -83,12 +82,14 @@ pub(super) async fn handle_connection<S>(
     let failed_auth = Arc::new(AtomicUsize::new(0));
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT_PER_CONN));
     let subs = Arc::new(Mutex::new(ConnSubscriptions::default()));
+    let (close_tx, close_rx) = watch::channel(false);
     let ctx = DispatchContext {
         backend: Arc::clone(&backend),
         client_id: Some(client_id.clone()),
         counters: Arc::clone(&counters),
         draining: Arc::clone(&draining),
         backup_metrics,
+        conn_closed: Some(close_rx),
     };
 
     let auth_deadline = tokio::time::Instant::now() + Duration::from_millis(auth_timeout_ms);
@@ -210,7 +211,7 @@ pub(super) async fn handle_connection<S>(
             continue;
         }
 
-        // 3. Enforce authentication (match bunqueue: all non-Auth commands require auth when AUTH_TOKENS configured!)
+        // 3. Enforce authentication (match xqueue: all non-Auth commands require auth when AUTH_TOKENS configured!)
         if auth.is_enabled() && !authenticated.load(Ordering::Acquire) {
             let _ = frame_writer.send_payload(
                 &json_error("Not authenticated", req_id.as_deref()).into_msgpack(),
@@ -235,7 +236,15 @@ pub(super) async fn handle_connection<S>(
             continue;
         }
 
-        // 5. Pipelined execution bounded by `Semaphore(50)`
+        // 5. Fast-path inline execution for non-blocking hot commands (zero tokio::spawn!)
+        if let Some(reply) =
+            try_dispatch_sync(&cmd_name, &decoded, Some(&payload), &ctx, req_id.as_deref())
+        {
+            let _ = frame_writer.send_payload(&reply.into_msgpack());
+            continue;
+        }
+
+        // 6. Pipelined execution bounded by `Semaphore(50)`
         let Ok(cmd_permit) = in_flight.clone().acquire_owned().await else {
             break;
         };
@@ -248,51 +257,18 @@ pub(super) async fn handle_connection<S>(
         });
     }
 
-    // Connection teardown: cancel all live subscriptions, release active client jobs, clean relay tracking
+    // Connection teardown: signal disconnect to cancel parked PULL/WaitJob tasks,
+    // drain active tasks so any mid-claim job is registered, then release active client jobs.
+    let _ = close_tx.send(true);
     subs.lock().abort_all();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(250),
+        in_flight.acquire_many(MAX_IN_FLIGHT_PER_CONN as u32),
+    )
+    .await;
     backend.relay().unregister_connection(None, None, conn_id);
     let _ = backend.release_client_jobs(&client_id).await;
     drop(frame_writer);
     let _ = tokio::time::timeout(Duration::from_millis(200), writer_task).await;
     counters.tcp.fetch_sub(1, Ordering::Relaxed);
-}
-
-fn is_subscription_command(cmd: &str) -> bool {
-    matches!(
-        cmd,
-        "SubscribeEvents"
-            | "UnsubscribeEvents"
-            | "SubscribeJobStream"
-            | "UnsubscribeJobStream"
-            | "RelaySubscribe"
-            | "RelayUnsubscribe"
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn handle_subscription_command(
-    cmd_name: &str,
-    entries: &[(Value, Value)],
-    req_id: Option<&str>,
-    conn_id: u64,
-    peer_ip: &str,
-    backend: &Arc<dyn BrokerBackend>,
-    subs: &Arc<Mutex<ConnSubscriptions>>,
-    fw: &BoundedFrameWriter,
-) {
-    match cmd_name {
-        "UnsubscribeEvents" => handle_unsubscribe_events(req_id, subs, fw),
-        "SubscribeEvents" => handle_subscribe_events(entries, req_id, backend, subs, fw),
-        "UnsubscribeJobStream" => handle_unsubscribe_job_stream(entries, req_id, subs, fw),
-        "SubscribeJobStream" => {
-            handle_subscribe_job_stream(entries, req_id, backend, subs, fw).await;
-        }
-        "RelayUnsubscribe" => {
-            handle_relay_unsubscribe(entries, req_id, conn_id, backend, subs, fw);
-        }
-        "RelaySubscribe" => {
-            handle_relay_subscribe(entries, req_id, conn_id, peer_ip, backend, subs, fw).await;
-        }
-        _ => {}
-    }
 }

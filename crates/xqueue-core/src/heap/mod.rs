@@ -1,6 +1,6 @@
 //! Zero-tombstone Indexed 4-ary Heap and O(1) Intrusive Temporal Doubly-Linked List.
 //!
-//! Eliminates both bunqueue's 20% lazy-tombstone heap bloat and its O(128) chunk scan/shift
+//! Eliminates both xqueue's 20% lazy-tombstone heap bloat and its O(128) chunk scan/shift
 //! on every pull.
 
 mod quad_heap;
@@ -12,7 +12,7 @@ pub use temporal_list::IntrusiveTemporalList;
 use crate::slab::{JobFlags, JobRecord};
 use std::cmp::Ordering;
 
-/// Exact bunqueue ungrouped ready comparator (`priorityQueueOrder.ts:4-18`):
+/// Exact xqueue ungrouped ready comparator (`priorityQueueOrder.ts:4-18`):
 /// 1. Higher `priority` first (`b.priority.total_cmp(&a.priority)`)
 /// 2. `lifo: true` beats `lifo: false` at equal priority
 /// 3. Both `lifo: true`: `id` DESC (ignores `runAt`!)
@@ -58,7 +58,7 @@ pub fn cmp_delayed(a: &JobRecord, b: &JobRecord) -> Ordering {
         .then_with(|| a.id.cmp(&b.id))
 }
 
-/// Exact bunqueue intra-group FIFO comparator (`groupSchedulerOrder.ts:124-130`):
+/// Exact xqueue intra-group FIFO comparator (`groupSchedulerOrder.ts:124-130`):
 /// 1. LOWER `priority` runs first (BullMQ Pro ascending semantics `0..=2_097_151`)
 /// 2. `group_fifo_order` ASC (monotonic u64)
 /// 3. `id` ASC

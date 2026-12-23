@@ -1,0 +1,298 @@
+//! CQE completion handlers (`on_accept`, `on_recv`, `on_send`, `drain_bridge_inbox`,
+//! `check_auth_timeouts`) for Linux `io_uring` workers.
+
+use super::{URING_NEXT_CONN_ID, UringShared, extract_peer_ip};
+use super::bridge::BridgeEvent;
+use super::conn::UringConn;
+use super::mesh::{CoreMesh, CoreMsg};
+use super::worker::{OP_SEND, WorkerState, pack_ud};
+use crate::tcp_dispatch::json_error;
+use io_uring::{IoUring, cqueue, opcode, types};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+impl WorkerState {
+    pub(super) fn on_accept(&mut self, res: i32, ring: &mut IoUring) {
+        self.accept_inflight = false;
+        if res >= 0 && !self.shared.stop_flag.load(Ordering::Acquire) {
+            let fd = res;
+            let prev = self.shared.active_conns.fetch_add(1, Ordering::AcqRel);
+            if prev >= self.shared.max_connections {
+                self.shared.active_conns.fetch_sub(1, Ordering::AcqRel);
+                unsafe { libc::close(fd); }
+            } else {
+                let nodelay: libc::c_int = 1;
+                unsafe {
+                    libc::setsockopt(
+                        fd,
+                        libc::IPPROTO_TCP,
+                        libc::TCP_NODELAY,
+                        (&nodelay as *const libc::c_int).cast::<libc::c_void>(),
+                        std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                    );
+                }
+                let peer = extract_peer_ip(&self.accept_addr);
+                let conn_id = URING_NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+                self.next_gen = self.next_gen.wrapping_add(1).max(1);
+                let generation = self.next_gen;
+                let conn = UringConn::new(fd, generation, conn_id, peer, &self.shared);
+                let slot = if let Some(s) = self.free_slots.pop() {
+                    self.conns[s] = Some(conn);
+                    s
+                } else {
+                    let s = self.conns.len();
+                    self.conns.push(Some(conn));
+                    s
+                };
+                self.shared.counters.tcp.fetch_add(1, Ordering::Relaxed);
+                self.arm_recv(slot, ring);
+                self.arm_auth_timeout(ring);
+            }
+        }
+        self.arm_accept(ring);
+    }
+
+    pub(super) fn on_recv(
+        &mut self,
+        slot: usize,
+        generation: u32,
+        res: i32,
+        flags: u32,
+        ring: &mut IoUring,
+    ) {
+        let bid = cqueue::buffer_select(flags);
+        let more = cqueue::more(flags);
+        let valid = self
+            .conns
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_some_and(|c| c.generation == generation);
+        if !valid {
+            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
+                br.recycle(b);
+            }
+            return;
+        }
+        self.conns[slot].as_mut().unwrap().recv_inflight = more;
+        if res <= 0 {
+            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
+                br.recycle(b);
+            }
+            if res == -libc::EAGAIN || res == -libc::EINTR || res == -libc::ENOBUFS {
+                let closing = self.conns[slot].as_ref().unwrap().closing;
+                if !closing {
+                    self.arm_recv(slot, ring);
+                } else {
+                    self.try_reap(slot);
+                }
+                return;
+            }
+            self.conns[slot].as_mut().unwrap().write_pending.clear();
+            self.initiate_close(slot, false);
+            return;
+        }
+        let n = res as usize;
+        if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
+            if let Some(data) = br.slice(b, n) {
+                self.conns[slot].as_mut().unwrap().read_buf.extend_from_slice(data);
+            }
+            br.recycle(b);
+        } else {
+            let conn = self.conns[slot].as_mut().unwrap();
+            conn.read_buf.extend_from_slice(&conn.recv_raw[..n]);
+        }
+        let worker_id = self.worker_id;
+        let mesh = Arc::clone(&self.mesh);
+        let bridge = self.bridge.clone();
+        let shared = Arc::clone(&self.shared);
+        let conn = self.conns[slot].as_mut().unwrap();
+        if conn.can_parse_more() {
+            conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
+        }
+        let is_closing = conn.closing;
+        self.arm_send(slot, ring);
+        if is_closing {
+            self.initiate_close(slot, false);
+        } else {
+            self.arm_recv(slot, ring);
+        }
+    }
+
+    pub(super) fn on_send(&mut self, slot: usize, generation: u32, res: i32, ring: &mut IoUring) {
+        let valid = self
+            .conns
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_some_and(|c| c.generation == generation);
+        if !valid {
+            return;
+        }
+        let conn = self.conns[slot].as_mut().unwrap();
+        let Some((buf, offset)) = conn.send_inflight.take() else {
+            return;
+        };
+        if res <= 0 {
+            if res == -libc::EAGAIN || res == -libc::EINTR {
+                let ptr = unsafe { buf.as_ptr().add(offset) };
+                let rem = (buf.len() - offset) as u32;
+                conn.send_inflight = Some((buf, offset));
+                let sqe = opcode::Send::new(types::Fd(conn.fd), ptr, rem)
+                    .flags(libc::MSG_NOSIGNAL)
+                    .build()
+                    .user_data(pack_ud(OP_SEND, generation, slot));
+                Self::submit_sqe(ring, sqe);
+                return;
+            }
+            conn.queued_bytes = conn.queued_bytes.saturating_sub(buf.len());
+            conn.write_pending.clear();
+            self.initiate_close(slot, false);
+            return;
+        }
+        let next_off = offset + res as usize;
+        if next_off < buf.len() {
+            let ptr = unsafe { buf.as_ptr().add(next_off) };
+            let rem = (buf.len() - next_off) as u32;
+            conn.send_inflight = Some((buf, next_off));
+            let sqe = opcode::Send::new(types::Fd(conn.fd), ptr, rem)
+                .flags(libc::MSG_NOSIGNAL)
+                .build()
+                .user_data(pack_ud(OP_SEND, generation, slot));
+            Self::submit_sqe(ring, sqe);
+            return;
+        }
+        conn.queued_bytes = conn.queued_bytes.saturating_sub(buf.len());
+        conn.shrink_idle_buffers();
+        self.arm_send(slot, ring);
+        let should_shut = self.conns[slot].as_ref().is_some_and(|c| {
+            c.closing && c.send_inflight.is_none() && c.write_pending.is_empty()
+        });
+        if should_shut {
+            unsafe {
+                libc::shutdown(self.conns[slot].as_ref().unwrap().fd, libc::SHUT_RDWR);
+            }
+            self.try_reap(slot);
+        }
+    }
+
+    pub(super) fn drain_spsc_inbox(&mut self, ring: &mut IoUring) {
+        let my_id = self.worker_id;
+        let n = self.mesh.worker_count;
+        let mesh = Arc::clone(&self.mesh);
+        let shared = Arc::clone(&self.shared);
+        for src in 0..n {
+            while let Some(msg) = mesh.try_pop_from(src, my_id) {
+                self.handle_core_msg(msg, &mesh, &shared, ring);
+            }
+        }
+        for msg in mesh.drain_overflow(my_id) {
+            self.handle_core_msg(msg, &mesh, &shared, ring);
+        }
+    }
+
+    fn handle_core_msg(
+        &mut self,
+        msg: CoreMsg,
+        mesh: &Arc<CoreMesh>,
+        shared: &Arc<UringShared>,
+        ring: &mut IoUring,
+    ) {
+        match msg {
+            CoreMsg::ReplyFrame {
+                slot,
+                generation,
+                frame,
+            } => {
+                let valid = self
+                    .conns
+                    .get(slot)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|c| c.generation == generation);
+                if !valid {
+                    return;
+                }
+                let worker_id = self.worker_id;
+                let bridge = self.bridge.clone();
+                let conn = self.conns[slot].as_mut().unwrap();
+                conn.in_flight = conn.in_flight.saturating_sub(1);
+                conn.queue_frame(&frame);
+                if conn.can_parse_more() && !conn.read_buf.is_empty() {
+                    conn.drain_frames(slot, worker_id, mesh, shared, &bridge);
+                }
+                let is_closing = conn.closing;
+                self.arm_send(slot, ring);
+                if is_closing {
+                    self.initiate_close(slot, false);
+                } else {
+                    self.arm_recv(slot, ring);
+                }
+            }
+            req => mesh.execute_remote(self.worker_id, req, shared),
+        }
+    }
+
+    pub(super) fn drain_bridge_inbox(&mut self, ring: &mut IoUring) {
+        let events: VecDeque<BridgeEvent> = std::mem::take(&mut *self.bridge.inbox.lock());
+        for ev in events {
+            let (slot, generation) = match &ev {
+                BridgeEvent::AsyncReply { slot, generation, .. }
+                | BridgeEvent::SubDone { slot, generation }
+                | BridgeEvent::Unsolicited { slot, generation, .. } => (*slot, *generation),
+            };
+            let valid = self
+                .conns
+                .get(slot)
+                .and_then(Option::as_ref)
+                .is_some_and(|c| c.generation == generation);
+            if !valid {
+                continue;
+            }
+            let conn = self.conns[slot].as_mut().unwrap();
+            match ev {
+                BridgeEvent::AsyncReply { frame, .. } => {
+                    conn.in_flight = conn.in_flight.saturating_sub(1);
+                    conn.queue_frame(&frame);
+                }
+                BridgeEvent::SubDone { .. } => {
+                    conn.awaiting_sub = false;
+                }
+                BridgeEvent::Unsolicited { frame, .. } => {
+                    conn.queue_frame(&frame);
+                }
+            }
+            let worker_id = self.worker_id;
+            let mesh = Arc::clone(&self.mesh);
+            let bridge = self.bridge.clone();
+            let shared = Arc::clone(&self.shared);
+            if conn.can_parse_more() && !conn.read_buf.is_empty() {
+                conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
+            }
+            let is_closing = conn.closing;
+            self.arm_send(slot, ring);
+            if is_closing {
+                self.initiate_close(slot, false);
+            } else {
+                self.arm_recv(slot, ring);
+            }
+        }
+    }
+
+    pub(super) fn check_auth_timeouts(&mut self, ring: &mut IoUring) {
+        self.timeout_inflight = false;
+        let now = Instant::now();
+        for slot in 0..self.conns.len() {
+            let expired = self.conns[slot]
+                .as_ref()
+                .is_some_and(|c| !c.authenticated && !c.closing && now >= c.auth_deadline);
+            if expired {
+                let conn = self.conns[slot].as_mut().unwrap();
+                conn.queue_payload(&json_error("Authentication timeout", None).into_msgpack());
+                conn.closing = true;
+                self.arm_send(slot, ring);
+                self.initiate_close(slot, false);
+            }
+        }
+        self.arm_auth_timeout(ring);
+    }
+}

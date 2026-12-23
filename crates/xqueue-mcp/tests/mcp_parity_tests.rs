@@ -33,7 +33,7 @@ async fn call_tool(
 async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
     let engine = Arc::new(ShardedMemoryEngine::new_in_memory(EngineConfig::default()));
     let mut vars = HashMap::new();
-    vars.insert("BUNQUEUE_MCP_PROFILE".into(), "agent".into());
+    vars.insert("XQUEUE_MCP_PROFILE".into(), "agent".into());
     let cfg = McpConfig::from_env_map(&vars).unwrap();
     let ctx = McpContext::new(cfg.clone(), ClientTransport::Embedded(engine)).unwrap();
     let mut ts = cfg.enabled_toolsets.clone();
@@ -48,18 +48,18 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
     .unwrap();
     assert_eq!(list0["result"]["tools"].as_array().unwrap().len(), 3);
 
-    // 2. bunqueue_find_tools reads `request`
-    let found = call_tool(&ctx, &mut ts, 2, "bunqueue_find_tools", json!({ "request": "dead letter queue" })).await;
+    // 2. xqueue_find_tools reads `request`
+    let found = call_tool(&ctx, &mut ts, 2, "xqueue_find_tools", json!({ "request": "dead letter queue" })).await;
     assert_eq!(found["result"]["isError"], false);
     assert!(found["result"]["structuredContent"]["toolsets"].as_array().unwrap().iter().any(|v| v == "dlq"));
 
-    // 3. bunqueue_call_tool rejects tools from non-enabled toolsets
+    // 3. xqueue_call_tool rejects tools from non-enabled toolsets
     let blocked = call_tool(
         &ctx,
         &mut ts,
         3,
-        "bunqueue_call_tool",
-        json!({ "name": "bunqueue_add_job", "arguments": { "queue": "q", "name": "j", "data": {} } }),
+        "xqueue_call_tool",
+        json!({ "name": "xqueue_add_job", "arguments": { "queue": "q", "name": "j", "data": {} } }),
     )
     .await;
     assert_eq!(blocked["result"]["isError"], true);
@@ -70,7 +70,7 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
         &ctx,
         &mut ts,
         4,
-        "bunqueue_enable_toolsets",
+        "xqueue_enable_toolsets",
         json!({ "toolsets": ["jobs", "processing", "flows", "dlq", "cron", "workers"] }),
     )
     .await;
@@ -80,7 +80,7 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
         &ctx,
         &mut ts,
         5,
-        "bunqueue_add_job",
+        "xqueue_add_job",
         json!({
             "queue": "work", "name": "email", "data": { "to": "a@b.com" },
             "timeout": 15000, "tags": ["vip"], "removeOnComplete": { "count": 50 },
@@ -91,17 +91,17 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
     .await;
     assert_eq!(add1["result"]["isError"], false);
     let jid1 = add1["result"]["structuredContent"]["jobId"].as_str().unwrap().to_string();
-    let got1 = call_tool(&ctx, &mut ts, 6, "bunqueue_get_job", json!({ "jobId": jid1 })).await;
+    let got1 = call_tool(&ctx, &mut ts, 6, "xqueue_get_job", json!({ "jobId": jid1 })).await;
     assert_eq!(got1["result"]["structuredContent"]["job"]["timeout"], 15000);
     assert_eq!(got1["result"]["structuredContent"]["job"]["tags"], json!(["vip"]));
 
     // Pull batch with timeoutMs + owner + lockTtl -> heartbeat_batch & ack_job_batch with jobIds + tokens
-    let _ = call_tool(&ctx, &mut ts, 7, "bunqueue_add_job", json!({ "queue": "work", "name": "e2", "data": {} })).await;
+    let _ = call_tool(&ctx, &mut ts, 7, "xqueue_add_job", json!({ "queue": "work", "name": "e2", "data": {} })).await;
     let pulled = call_tool(
         &ctx,
         &mut ts,
         8,
-        "bunqueue_pull_job_batch",
+        "xqueue_pull_job_batch",
         json!({ "queue": "work", "count": 2, "timeoutMs": 50, "owner": "w1", "lockTtl": 30000 }),
     )
     .await;
@@ -110,19 +110,19 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
     let ids: Vec<String> = jobs.iter().map(|j| j["id"].as_str().unwrap().to_string()).collect();
     let toks: Vec<String> = jobs.iter().map(|j| j["token"].as_str().unwrap().to_string()).collect();
 
-    let hb = call_tool(&ctx, &mut ts, 9, "bunqueue_job_heartbeat_batch", json!({ "jobIds": ids, "tokens": toks })).await;
+    let hb = call_tool(&ctx, &mut ts, 9, "xqueue_job_heartbeat_batch", json!({ "jobIds": ids, "tokens": toks })).await;
     assert_eq!(hb["result"]["structuredContent"]["acknowledged"], 2);
-    let ackb = call_tool(&ctx, &mut ts, 10, "bunqueue_ack_job_batch", json!({ "jobIds": ids, "tokens": toks })).await;
+    let ackb = call_tool(&ctx, &mut ts, 10, "xqueue_ack_job_batch", json!({ "jobIds": ids, "tokens": toks })).await;
     assert_eq!(ackb["result"]["structuredContent"]["success"], true);
     assert_eq!(ackb["result"]["structuredContent"]["count"], 2);
 
     // Fail unrecoverable -> DLQ filter (limit, offset, reason)
-    let _ = call_tool(&ctx, &mut ts, 11, "bunqueue_add_job", json!({ "queue": "dlq-q", "name": "bad", "data": {}, "attempts": 5 })).await;
-    let p_dlq = call_tool(&ctx, &mut ts, 12, "bunqueue_pull_job", json!({ "queue": "dlq-q", "timeoutMs": 10, "owner": "w2", "lockTtl": 20000 })).await;
+    let _ = call_tool(&ctx, &mut ts, 11, "xqueue_add_job", json!({ "queue": "dlq-q", "name": "bad", "data": {}, "attempts": 5 })).await;
+    let p_dlq = call_tool(&ctx, &mut ts, 12, "xqueue_pull_job", json!({ "queue": "dlq-q", "timeoutMs": 10, "owner": "w2", "lockTtl": 20000 })).await;
     let fid = p_dlq["result"]["structuredContent"]["job"]["id"].as_str().unwrap();
     let ftok = p_dlq["result"]["structuredContent"]["token"].as_str().unwrap();
-    let _ = call_tool(&ctx, &mut ts, 13, "bunqueue_fail_job", json!({ "jobId": fid, "token": ftok, "error": "fatal", "unrecoverable": true })).await;
-    let dlq = call_tool(&ctx, &mut ts, 14, "bunqueue_get_dlq", json!({ "queue": "dlq-q", "limit": 5, "offset": 0, "reason": "explicit_fail" })).await;
+    let _ = call_tool(&ctx, &mut ts, 13, "xqueue_fail_job", json!({ "jobId": fid, "token": ftok, "error": "fatal", "unrecoverable": true })).await;
+    let dlq = call_tool(&ctx, &mut ts, 14, "xqueue_get_dlq", json!({ "queue": "dlq-q", "limit": 5, "offset": 0, "reason": "explicit_fail" })).await;
     assert_eq!(dlq["result"]["structuredContent"]["count"], 1);
 
     // Cron options (timezone, maxLimit, preventOverlap, skipMissedOnRestart, skipIfNoWorker, jobOptions)
@@ -130,7 +130,7 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
         &ctx,
         &mut ts,
         15,
-        "bunqueue_add_cron",
+        "xqueue_add_cron",
         json!({
             "name": "daily", "queue": "reports", "data": { "k": 1 },
             "schedule": "0 9 * * *", "timezone": "Europe/Rome",
@@ -143,12 +143,12 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
     assert_eq!(cron["result"]["structuredContent"]["cron"]["timezone"], "Europe/Rome");
     assert_eq!(cron["result"]["structuredContent"]["cron"]["maxLimit"], 10);
 
-    // Flows: queueName + opts + bunqueue_get_children_values(parentJobId)
+    // Flows: queueName + opts + xqueue_get_children_values(parentJobId)
     let flow = call_tool(
         &ctx,
         &mut ts,
         16,
-        "bunqueue_add_flow_chain",
+        "xqueue_add_flow_chain",
         json!({
             "steps": [
                 { "name": "s1", "queueName": "fq", "data": { "n": 1 }, "opts": { "priority": 5 } },
@@ -159,12 +159,12 @@ async fn dynamic_toolset_enforcement_and_parameter_option_parity() {
     .await;
     assert_eq!(flow["result"]["isError"], false);
     let fids = flow["result"]["structuredContent"]["ids"].as_array().unwrap();
-    let children = call_tool(&ctx, &mut ts, 17, "bunqueue_get_children_values", json!({ "parentJobId": fids[1] })).await;
+    let children = call_tool(&ctx, &mut ts, 17, "xqueue_get_children_values", json!({ "parentJobId": fids[1] })).await;
     assert_eq!(children["result"]["isError"], false);
     assert_eq!(children["result"]["structuredContent"]["parentJobId"], fids[1]);
 
     // SSRF rejection by default
-    let ssrf = call_tool(&ctx, &mut ts, 18, "bunqueue_register_handler", json!({ "queue": "h1", "url": "http://127.0.0.1:9999/hook", "method": "POST" })).await;
+    let ssrf = call_tool(&ctx, &mut ts, 18, "xqueue_register_handler", json!({ "queue": "h1", "url": "http://127.0.0.1:9999/hook", "method": "POST" })).await;
     assert_eq!(ssrf["result"]["isError"], true);
 }
 
@@ -195,7 +195,7 @@ async fn real_http_handler_worker_executes_and_unregisters_by_queue() {
         &ctx,
         &mut ts,
         1,
-        "bunqueue_register_handler",
+        "xqueue_register_handler",
         json!({
             "queue": "auto-http",
             "url": format!("http://{addr}/hook"),
@@ -208,17 +208,17 @@ async fn real_http_handler_worker_executes_and_unregisters_by_queue() {
     .await;
     assert_eq!(reg["result"]["isError"], false);
 
-    let listed = call_tool(&ctx, &mut ts, 2, "bunqueue_list_handlers", json!({})).await;
+    let listed = call_tool(&ctx, &mut ts, 2, "xqueue_list_handlers", json!({})).await;
     assert_eq!(listed["result"]["structuredContent"]["handlers"][0]["handler"]["headers"]["X-Api-Key"], "[REDACTED]");
 
-    let added = call_tool(&ctx, &mut ts, 3, "bunqueue_add_job", json!({ "queue": "auto-http", "name": "ping", "data": { "msg": "hello" } })).await;
+    let added = call_tool(&ctx, &mut ts, 3, "xqueue_add_job", json!({ "queue": "auto-http", "name": "ping", "data": { "msg": "hello" } })).await;
     let jid = added["result"]["structuredContent"]["jobId"].as_str().unwrap().to_string();
-    let waited = call_tool(&ctx, &mut ts, 4, "bunqueue_wait_for_job", json!({ "jobId": jid, "timeoutMs": 5000 })).await;
+    let waited = call_tool(&ctx, &mut ts, 4, "xqueue_wait_for_job", json!({ "jobId": jid, "timeoutMs": 5000 })).await;
     assert_eq!(waited["result"]["structuredContent"]["completed"], true);
     assert_eq!(waited["result"]["structuredContent"]["result"]["status"], 200);
     assert_eq!(seen.lock().await[0]["wrapped"], "hello");
 
-    let unreg = call_tool(&ctx, &mut ts, 5, "bunqueue_unregister_handler", json!({ "queue": "auto-http" })).await;
+    let unreg = call_tool(&ctx, &mut ts, 5, "xqueue_unregister_handler", json!({ "queue": "auto-http" })).await;
     assert_eq!(unreg["result"]["structuredContent"]["removed"], true);
     srv_task.abort();
 }

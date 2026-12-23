@@ -206,8 +206,8 @@ async fn capability_tags_weighted_tpm_groups_and_dedup() {
         .prometheus_metrics(1, 2, 3, &PrometheusBackupMetrics::default())
         .await
         .unwrap();
-    assert!(prom.contains("bunqueue_jobs_pushed_total"));
-    assert!(prom.contains("bunqueue_push_duration_seconds_bucket{le=\"+Inf\"}"));
-    assert!(prom.contains("bunqueue_cron_jobs_registered 1"));
+    assert!(prom.contains("xqueue_jobs_pushed_total"));
+    assert!(prom.contains("xqueue_push_duration_seconds_bucket{le=\"+Inf\"}"));
+    assert!(prom.contains("xqueue_cron_jobs_registered 1"));
     let _ = CompactJobId::from_str_smart("x");
 }

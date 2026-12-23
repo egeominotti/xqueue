@@ -127,9 +127,9 @@ impl ShardedMemoryEngine {
                 None => remaining,
             };
 
-            let notify = self.waiters.register(queue, is_filtered);
-            let _ = tokio::time::timeout(wait_dur, notify.notified()).await;
-            self.waiters.unregister(queue, &notify, is_filtered);
+            let waiter = self.waiters.register_guard(queue, is_filtered);
+            let _ = tokio::time::timeout(wait_dur, waiter.notified()).await;
+            drop(waiter);
         }
     }
 }

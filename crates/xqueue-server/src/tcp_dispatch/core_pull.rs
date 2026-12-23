@@ -1,6 +1,6 @@
 //! Core pull command handlers (`PULL`, `PULLB`).
 
-use super::DispatchContext;
+use super::{DispatchContext, wait_conn_closed};
 use super::parse::{get_i64, get_str, parse_pull_options};
 use super::reply::{
     DispatchReply, encode_jobs_reply, encode_pull_reply, error_reply, json_error,
@@ -30,14 +30,26 @@ pub(super) async fn handle(
                 Err(e) => return error_reply(e, req_id),
             };
             let has_owner = opts.owner.is_some();
+            let mut closed_rx = ctx.conn_closed.clone();
+            if closed_rx.as_ref().is_some_and(|r| *r.borrow()) {
+                return encode_pull_reply(None, if has_owner { Some(None) } else { None }, req_id);
+            }
             if ctx.draining.load(Ordering::Acquire) {
                 if opts.timeout_ms > 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(opts.timeout_ms.min(5_000)))
-                        .await;
+                    tokio::select! {
+                        biased;
+                        _ = wait_conn_closed(&mut closed_rx) => {}
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(opts.timeout_ms.min(5_000))) => {}
+                    }
                 }
                 return encode_pull_reply(None, if has_owner { Some(None) } else { None }, req_id);
             }
-            match b.pull(queue, opts).await {
+            let pulled = tokio::select! {
+                biased;
+                _ = wait_conn_closed(&mut closed_rx) => Ok(None),
+                res = b.pull(queue, opts) => res,
+            };
+            match pulled {
                 Ok(Some((job, tok))) => encode_pull_reply(
                     Some(&job),
                     if has_owner { Some(tok.as_deref()) } else { None },
@@ -70,10 +82,22 @@ pub(super) async fn handle(
                 Err(e) => return error_reply(e, req_id),
             };
             let has_owner = opts.owner.is_some();
+            let mut closed_rx = ctx.conn_closed.clone();
+            if closed_rx.as_ref().is_some_and(|r| *r.borrow()) {
+                return encode_jobs_reply(
+                    &[],
+                    if has_owner { Some(&[]) } else { None },
+                    false,
+                    req_id,
+                );
+            }
             if ctx.draining.load(Ordering::Acquire) {
                 if opts.timeout_ms > 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(opts.timeout_ms.min(5_000)))
-                        .await;
+                    tokio::select! {
+                        biased;
+                        _ = wait_conn_closed(&mut closed_rx) => {}
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(opts.timeout_ms.min(5_000))) => {}
+                    }
                 }
                 return encode_jobs_reply(
                     &[],
@@ -82,10 +106,14 @@ pub(super) async fn handle(
                     req_id,
                 );
             }
-            match b.pull_batch(queue, count, opts).await {
+            let pulled = tokio::select! {
+                biased;
+                _ = wait_conn_closed(&mut closed_rx) => Ok(Vec::new()),
+                res = b.pull_batch(queue, count, opts) => res,
+            };
+            match pulled {
                 Ok(items) => {
-                    let jobs: Vec<Job> = items.iter().map(|(j, _)| j.clone()).collect();
-                    let toks: Vec<Option<String>> = items.into_iter().map(|(_, t)| t).collect();
+                    let (jobs, toks): (Vec<Job>, Vec<Option<String>>) = items.into_iter().unzip();
                     encode_jobs_reply(
                         &jobs,
                         if has_owner { Some(&toks) } else { None },

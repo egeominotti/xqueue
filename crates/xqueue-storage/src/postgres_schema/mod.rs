@@ -11,7 +11,7 @@ use xqueue_core::error::{XQueueError, XResult};
 pub const POSTGRES_SCHEMA_VERSION: i32 = 31;
 pub const POSTGRES_MIN_COMPATIBLE_SCHEMA_VERSION: i32 = 31;
 
-/// Ordered PostgreSQL 17-19 schema v31 DDL segments matching bunqueue's `schema.ts` + `relaySchema.ts`.
+/// Ordered PostgreSQL 17-19 schema v31 DDL segments matching xqueue's `schema.ts` + `relaySchema.ts`.
 pub const POSTGRES_SCHEMA_V31_PARTS: &[&str] = &[
     tables_core::TABLES_CORE_DDL,
     tables_aux::TABLES_AUX_DDL,

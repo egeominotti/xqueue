@@ -1,6 +1,6 @@
 //! Job state transition & wait command handlers (`MoveToDelayed`, `MoveToWait`, `MoveToWaitingChildren`, `ChangeDelay`, `Discard`, `WaitJob`).
 
-use super::DispatchContext;
+use super::{DispatchContext, wait_conn_closed};
 use super::parse::{get_i64, get_str, map_get, parse_delay_arg, parse_fields_to_update};
 use super::reply::{
     DispatchReply, encode_value_result_reply, error_reply, json_data, json_error, json_ok,
@@ -172,10 +172,14 @@ pub(super) async fn handle(
                     req_id,
                 );
             }
-            match b
-                .wait_job(&CompactJobId::from_str_smart(id_str), timeout as u64)
-                .await
-            {
+            let jid = CompactJobId::from_str_smart(id_str);
+            let mut closed_rx = ctx.conn_closed.clone();
+            let waited = tokio::select! {
+                biased;
+                _ = wait_conn_closed(&mut closed_rx) => Ok((false, None)),
+                res = b.wait_job(&jid, timeout as u64) => res,
+            };
+            match waited {
                 Ok((completed, result)) => encode_value_result_reply(
                     "result",
                     None,

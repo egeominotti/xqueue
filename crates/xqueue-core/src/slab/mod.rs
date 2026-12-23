@@ -2,7 +2,7 @@
 //!
 //! Hot `JobRecord` stays <= 128 bytes inline (2 CPU cache lines), boxing cold/rare fields
 //! into `Option<Box<JobExtras>>` so 1,000,000 queued jobs consume less than half the RAM
-//! of bunqueue and ~35% less RAM than Redis.
+//! of xqueue and ~35% less RAM than Redis.
 
 mod arena;
 mod build;

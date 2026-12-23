@@ -118,11 +118,12 @@ async fn flows_deps_group_max_size_root_dedup_and_child_failure_persistence() {
     // PUSHF root deduplication skips duplicate root subtree & returns existing root
     let r1 = generate_job_id();
     let r2 = generate_job_id();
+    let empty_obj = json_to_msgpack_bytes(&serde_json::json!({})).unwrap();
     let first = eng
         .push_flow(vec![AtomicFlowJobInput {
             id: r1.clone(),
             queue: "fdedup".into(),
-            input: JobInput { unique_key: Some("rk".into()), ..Default::default() },
+            input: JobInput { data_msgpack: empty_obj.clone(), unique_key: Some("rk".into()), ..Default::default() },
         }])
         .await
         .unwrap();
@@ -130,51 +131,49 @@ async fn flows_deps_group_max_size_root_dedup_and_child_failure_persistence() {
         .push_flow(vec![AtomicFlowJobInput {
             id: r2.clone(),
             queue: "fdedup".into(),
-            input: JobInput { unique_key: Some("rk".into()), ..Default::default() },
+            input: JobInput { data_msgpack: empty_obj, unique_key: Some("rk".into()), ..Default::default() },
         }])
         .await
         .unwrap();
     assert_eq!(second[0].id, first[0].id);
 
     // FlowFailureMode::Fail uses FailureReason::Unknown, Continue persists parent update_job_full
-    let pf = generate_job_id();
-    let cf = generate_job_id();
-    eng.push_flow(vec![
-        AtomicFlowJobInput {
-            id: pf.clone(),
-            queue: "ffq".into(),
-            input: JobInput { depends_on: vec![cf.clone()], children_ids: vec![cf.clone()], ..Default::default() },
-        },
-        AtomicFlowJobInput {
-            id: cf.clone(),
-            queue: "ffq".into(),
-            input: JobInput { parent_id: Some(pf.clone()), max_attempts: 1, fail_parent_on_failure: true, ..Default::default() },
-        },
-    ])
-    .await
-    .unwrap();
+    let make_pair = |q: &str, pid: &CompactJobId, cid: &CompactJobId, fail_p: bool, cont_p: bool| {
+        vec![
+            AtomicFlowJobInput {
+                id: pid.clone(),
+                queue: q.into(),
+                input: JobInput {
+                    data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__childrenIds": [cid.to_string()] })).unwrap(),
+                    depends_on: vec![cid.clone()],
+                    children_ids: vec![cid.clone()],
+                    ..Default::default()
+                },
+            },
+            AtomicFlowJobInput {
+                id: cid.clone(),
+                queue: q.into(),
+                input: JobInput {
+                    data_msgpack: json_to_msgpack_bytes(&serde_json::json!({ "__parentId": pid.to_string(), "__parentQueue": q })).unwrap(),
+                    parent_id: Some(pid.clone()),
+                    max_attempts: 1,
+                    fail_parent_on_failure: fail_p,
+                    continue_parent_on_failure: cont_p,
+                    ..Default::default()
+                },
+            },
+        ]
+    };
+    let (pf, cf) = (generate_job_id(), generate_job_id());
+    eng.push_flow(make_pair("ffq", &pf, &cf, true, false)).await.unwrap();
     let (_, tf) = eng.pull("ffq", PullOptions { owner: Some("w".into()), ..Default::default() }).await.unwrap().unwrap();
     eng.fail(&cf, Some("err".into()), tf.as_deref(), true, None, None, None).await.unwrap();
     let dlq = eng.get_dlq("ffq", None, None).await.unwrap();
     let parent_dlq = dlq.iter().find(|e| e.job.id == pf).unwrap();
     assert_eq!(parent_dlq.reason, FailureReason::Unknown);
 
-    let pc = generate_job_id();
-    let cc = generate_job_id();
-    eng.push_flow(vec![
-        AtomicFlowJobInput {
-            id: pc.clone(),
-            queue: "fcq".into(),
-            input: JobInput { depends_on: vec![cc.clone()], children_ids: vec![cc.clone()], ..Default::default() },
-        },
-        AtomicFlowJobInput {
-            id: cc.clone(),
-            queue: "fcq".into(),
-            input: JobInput { parent_id: Some(pc.clone()), max_attempts: 1, continue_parent_on_failure: true, ..Default::default() },
-        },
-    ])
-    .await
-    .unwrap();
+    let (pc, cc) = (generate_job_id(), generate_job_id());
+    eng.push_flow(make_pair("fcq", &pc, &cc, false, true)).await.unwrap();
     let (_, tc) = eng.pull("fcq", PullOptions { owner: Some("w".into()), ..Default::default() }).await.unwrap().unwrap();
     eng.fail(&cc, Some("c-err".into()), tc.as_deref(), true, None, None, None).await.unwrap();
     assert!(tracker.updated_jobs.lock().contains(&pc));
@@ -270,9 +269,9 @@ async fn queries_dashboard_prometheus_cron_relay_and_webhooks_parity() {
             assert!(idx > 0 && lines[idx - 1].starts_with("# HELP "), "Missing # HELP before {line}");
         }
     }
-    let waiting_hdr = lines.iter().position(|l| *l == "# TYPE bunqueue_queue_jobs_waiting gauge").unwrap();
-    let prio_hdr = lines.iter().position(|l| *l == "# TYPE bunqueue_queue_jobs_prioritized gauge").unwrap();
-    assert!(lines[waiting_hdr + 1..prio_hdr].iter().all(|l| l.starts_with("bunqueue_queue_jobs_waiting{") || l.starts_with("# HELP ")));
+    let waiting_hdr = lines.iter().position(|l| *l == "# TYPE xqueue_queue_jobs_waiting gauge").unwrap();
+    let prio_hdr = lines.iter().position(|l| *l == "# TYPE xqueue_queue_jobs_prioritized gauge").unwrap();
+    assert!(lines[waiting_hdr + 1..prio_hdr].iter().all(|l| l.starts_with("xqueue_queue_jobs_waiting{") || l.starts_with("# HELP ")));
 
     // Relay connections age/idle in seconds + touch_activity
     eng.relay().register_connection("ns", "n1", 42, "127.0.0.1:9".into());

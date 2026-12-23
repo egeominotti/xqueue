@@ -15,5 +15,6 @@ pub use js_safe::{
     write_js_safe_i64, write_js_safe_u64,
 };
 pub use validate::{
-    FastPushExtracted, extract_fast_push_data_slice, scan_msgpack_value, validate_msgpack_frame,
+    FastFrame, FastPushExtracted, extract_fast_push_data_slice, scan_msgpack_value,
+    try_scan_fast_frame, validate_msgpack_frame,
 };

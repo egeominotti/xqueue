@@ -1,0 +1,55 @@
+{
+  "name": "xqueue-client",
+  "version": "0.0.0",
+  "description": "Zero-dependency cross-runtime TypeScript client for xqueue",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test tests/",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "xqueue",
+    "queue",
+    "jobs",
+    "worker",
+    "task-queue",
+    "background-jobs",
+    "relay",
+    "nodejs",
+    "bun",
+    "deno"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/egeominotti/xqueue.git",
+    "directory": "sdk/typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/egeominotti/xqueue/issues"
+  },
+  "homepage": "https://github.com/egeominotti/xqueue#readme",
+  "sideEffects": false
+}

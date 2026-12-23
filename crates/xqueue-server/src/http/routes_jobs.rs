@@ -52,7 +52,7 @@ pub(super) async fn handle_jobs_route(
             let r = run_cmd(&state, serde_json::json!({ "cmd": "GetJob", "id": id })).await;
             cmd_json_resp(r, StatusCode::NOT_FOUND, &state.cors, req_origin)
         }
-        // DELETE /jobs/:id ALWAYS returns HTTP 200 with `{ ok: true/false }` matching bunqueue!
+        // DELETE /jobs/:id ALWAYS returns HTTP 200 with `{ ok: true/false }` matching xqueue!
         ["jobs", id] if *method == Method::DELETE => {
             let r = run_cmd(&state, serde_json::json!({ "cmd": "Cancel", "id": id })).await;
             json_resp(r, StatusCode::OK, &state.cors, req_origin)

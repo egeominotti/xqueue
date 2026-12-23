@@ -35,7 +35,7 @@ pub async fn handle_jsonrpc_message(
             },
             "serverInfo": {
                 "name": "xqueue-mcp",
-                "version": "2.10.2",
+                "version": env!("CARGO_PKG_VERSION"),
             }
         })),
         "ping" => Ok(json!({})),

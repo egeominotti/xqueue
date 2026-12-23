@@ -18,7 +18,7 @@ pub type InputMapperFn = Arc<dyn Fn(&StepContext) -> serde_json::Value + Send + 
 pub type SleepUntilFn = Arc<dyn Fn(&StepContext) -> i64 + Send + Sync>;
 pub type RetryIfFn = Arc<dyn Fn(&str, u32) -> bool + Send + Sync>;
 
-/// Exponential retry backoff options matching bunqueue `RetryBackoffOptions` (`stepTypes.ts:62-69`).
+/// Exponential retry backoff options matching xqueue `RetryBackoffOptions` (`stepTypes.ts:62-69`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryBackoff {

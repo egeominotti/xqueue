@@ -1,10 +1,10 @@
-//! Zero-allocation atomic latency histograms (exact bunqueue 15 buckets + +Inf)
+//! Zero-allocation atomic latency histograms (exact xqueue 15 buckets + +Inf)
 //! and EMA throughput rate tracking.
 
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Exact finite histogram buckets in milliseconds matching bunqueue (`latencyTracker.ts`).
+/// Exact finite histogram buckets in milliseconds matching xqueue (`latencyTracker.ts`).
 pub const LATENCY_BUCKETS_MS: [f64; 15] = [
     0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0,
     10000.0,
