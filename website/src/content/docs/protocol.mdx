@@ -10,7 +10,9 @@ import { site } from '../../data/site';
 
 export const hello = `{ "ok": true, "protocolVersion": 3, "capabilities": ["pipelining", "separate-job-name"], "server": "xqueue", "version": "${site.version}" }`;
 
-A broker speaks a binary protocol over TCP on port `6789` and JSON over HTTP on port `6790`. The SDKs use TCP; use this page to write your own client or call the broker from any language.
+A broker speaks a binary protocol over TCP on port `6789` and JSON over HTTP on port `6790`.
+
+The SDKs use TCP. Use this page to write your own client, or to call the broker from any language.
 
 ## TCP frames
 

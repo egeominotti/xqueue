@@ -16,11 +16,11 @@ This script starts a broker on SQLite, pushes a job, stops the broker, and start
 
 ## Choose a driver
 
-| Driver | Choose it when | Enable it with |
-| :--- | :--- | :--- |
-| Memory | Jobs can be lost on restart: tests, caches, recomputable work. Fastest. | nothing, it is the default |
-| SQLite | One broker must keep jobs across restarts and crashes. | `XQUEUE_DATA_PATH=./data/xqueue.db` |
-| PostgreSQL | Several brokers share one set of queues, so one can fail without stopping work. | `XQUEUE_POSTGRES_URL=postgres://user:pass@host:5432/xqueue` |
+| Driver | Choose it when |
+| :--- | :--- |
+| Memory | Jobs can be lost on restart: tests, caches, recomputable work. The fastest, and the default. |
+| SQLite | One broker must keep jobs across restarts and crashes. Set `XQUEUE_DATA_PATH=./data/xqueue.db`. |
+| PostgreSQL | Several brokers share one set of queues, so one can fail without stopping work. Set `XQUEUE_POSTGRES_URL=postgres://user:pass@host:5432/xqueue`. |
 
 `XQUEUE_STORAGE_DRIVER` accepts `auto` (the default), `memory`, `sqlite`, or `postgres`. With `auto`, a PostgreSQL URL selects PostgreSQL, a data path selects SQLite, and nothing selects memory. With `sqlite` and no data path, the file is `./data/xqueue.db`. The startup line shows the driver, as in `driver=Sqlite`.
 

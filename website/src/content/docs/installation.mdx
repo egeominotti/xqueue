@@ -71,7 +71,9 @@ xqueue version
 
 <Code code={versionOutput} lang="text" />
 
-Then start a broker with `xqueue start`, and in another terminal run `xqueue doctor --deep`. If you installed the system service, the broker is already running: use `xqueue --token <token> doctor --deep`. It checks the TCP protocol, the HTTP health route, and storage, then pushes, pulls, and acknowledges a test job.
+Then start a broker with `xqueue start`, and in another terminal run `xqueue doctor --deep`. The second command checks the TCP protocol, the HTTP health route, and storage, then pushes, pulls, and acknowledges a test job.
+
+If you installed the system service, the broker is already running. Run only `xqueue --token <token> doctor --deep`.
 
 ## Next
 

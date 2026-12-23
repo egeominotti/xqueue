@@ -53,7 +53,7 @@ A job that fails for good goes to the dead letter queue of its queue, unless `re
 | `queue.getDlq(count)` | `xqueue dlq list <queue>` | Lists entries. |
 | `queue.retryDlq(jobId?)` | `xqueue dlq retry <queue>` | Puts one entry, or all of them, back in the queue. |
 | `queue.purgeDlq()` | `xqueue dlq purge <queue>` | Deletes all entries. |
-| `queue.setDlqConfig(config)` | none | Sets `autoRetry`, `autoRetryInterval`, `maxAutoRetries`, `maxAge`, `maxEntries`. |
+| `queue.setDlqConfig(config)` | TypeScript only | Sets `autoRetry`, `autoRetryInterval`, `maxAutoRetries`, `maxAge`, `maxEntries`. |
 
 ## Next
 

@@ -43,14 +43,14 @@ This sample adds a cron named `nightly`, lists all crons, and deletes it.
 
 The broker adds a job to the `reports` queue each time the schedule comes due. A worker on that queue processes it like any other job. From TypeScript, use `queue.upsertJobScheduler(name, repeat, template)`.
 
-| Setting | CLI | TypeScript `repeat` | Notes |
-| :--- | :--- | :--- | :--- |
-| Cron expression | `--schedule` | `pattern` | 5 fields, or 6 with seconds first. `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` also work. |
-| Fixed interval | `--every` | `every` | In milliseconds. |
-| Time zone | none | `tz` | An IANA name such as `Europe/Rome`. Default UTC. |
-| Run count | none | `limit` | Deletes the cron after this many jobs. |
-| Overlap | none | `preventOverlap` | On by default: adds no new job while the previous one has not finished. Set `false` to add one every time. |
-| No workers | none | `skipIfNoWorker` | Skips a run when no worker listens on the queue. |
+| `repeat` option | CLI | Effect |
+| :--- | :--- | :--- |
+| `pattern` | `--schedule` | Cron expression with 5 fields, or 6 with seconds first. `@hourly`, `@daily`, `@weekly`, `@monthly`, and `@yearly` also work. |
+| `every` | `--every` | Fixed interval in milliseconds. |
+| `tz` | TypeScript only | Time zone, as an IANA name such as `Europe/Rome`. Default UTC. |
+| `limit` | TypeScript only | Deletes the cron after this many jobs. |
+| `preventOverlap` | TypeScript only | On by default: adds no new job while the previous one has not finished. Set `false` to add one every time. |
+| `skipIfNoWorker` | TypeScript only | Skips a run when no worker listens on the queue. |
 
 The job comes from `template`: `{ name, data, opts }`. `opts` accepts `priority`, `attempts`, `backoff`, `delay`, `timeout`, `stallTimeout`, `deduplication`, `removeOnComplete`, and `removeOnFail`; other options are ignored or rejected. The CLI always adds a job named `default` with empty data.
 

@@ -27,7 +27,7 @@ Client commands print the broker's JSON reply. They exit with `0` on success, `1
 | `xqueue ping` | Send a ping over TCP. |
 | `xqueue doctor --deep` | Check TCP, HTTP, and storage. `--deep` also pushes, pulls, and acknowledges a test job, then deletes its queue. |
 | `xqueue top` | Live dashboard in the terminal. |
-| `xqueue backup now` | S3 backup actions: `now`, `list`, `restore --key <key> --force`. See [Storage](/storage/#backups-to-s3). |
+| `xqueue backup <action>` | S3 backups: `now`, `list`, `restore --key <key> --force`. See [Storage](/storage/#backups-to-s3). |
 
 ## Jobs
 

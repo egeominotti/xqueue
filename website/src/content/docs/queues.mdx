@@ -34,7 +34,7 @@ Pass options as the third argument of `queue.add(name, data, options)`.
 | `timeout` | none | Fails the attempt when processing takes longer, in ms. |
 | `jobId` | generated | Your own id, unique across all queues. If an unfinished job already has it, nothing is added. |
 | `deduplication` | none | `{ id, ttl }`. Adding a job with an id in use returns the existing job. `ttl` limits that window in ms. |
-| `groupId` | none | Puts the job in a group. Groups take turns, and jobs in a group start in order. To run them one at a time, set `setGroupConcurrency(groupId, 1)`. |
+| `groupId` | none | Puts the job in a group. Groups take turns, and jobs in a group start in order. To run them one at a time, call `setGroupConcurrency(groupId, 1)`. |
 | `lifo` | `false` | Runs the job before older jobs of the same priority. |
 | `removeOnComplete` | `false` | Deletes the job when it completes: `true`, a count to keep, or `{ age, count }` with `age` in seconds. |
 | `removeOnFail` | `false` | The same, for jobs that fail for good. |
