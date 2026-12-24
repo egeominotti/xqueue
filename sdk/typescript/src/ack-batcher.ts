@@ -8,6 +8,7 @@ import { AuthError, CommandError, SerializationError } from './errors.js';
 import { compact } from './frame.js';
 import { collectRemoveOnCompletes, hasActiveKeepJobs, type KeepJobsPolicy } from './keep-jobs.js';
 import { ignoredAckIndices, terminalOutcomeWasApplied } from './terminal-outcome.js';
+import { markTrustedEnvelope } from './serialization.js';
 import { type SafeTimer, safeTimeout } from './timing.js';
 import { MAX_BATCH_COMMAND_ITEMS } from './validation.js';
 import { callWithTransientRetry, isTransientSettlementError } from './worker-retry.js';
@@ -163,11 +164,13 @@ export class AckBatcher {
           results[i] = batch[i].result;
         }
         cmd.results = results;
+        if (!removeOnCompletes) markTrustedEnvelope(cmd, 'ACKB_RESULTS');
       } else {
         for (let i = 0; i < len; i++) {
           ids[i] = batch[i].id;
           tokens[i] = batch[i].token;
         }
+        if (!removeOnCompletes) markTrustedEnvelope(cmd, 'ACKB_PLAIN');
       }
       response = await callWithTransientRetry(this.connection, cmd, {
         isAborted: () => this.stopped,

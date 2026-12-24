@@ -19,7 +19,7 @@ use std::fmt;
 use xqueue_core::validation::{clamp_duration_ms, validate_queue_name};
 use xqueue_core::{CompactBytes, CompactStr, MAX_SAFE_INTEGER, PlainJobInput};
 
-struct FastPushBodyVisitor;
+pub(super) struct FastPushBodyVisitor;
 
 impl<'de> Visitor<'de> for FastPushBodyVisitor {
     type Value = PlainJobInput;

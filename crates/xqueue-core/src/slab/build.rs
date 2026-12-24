@@ -182,7 +182,7 @@ impl JobRecord {
             if backoff_overflow {
                 ex.backoff_overflow = Some(backoff_val);
             }
-            ex.backoff_config = input.backoff_config;
+            ex.backoff_config = input.backoff_config.map(Box::new);
             ex.ttl = input.ttl;
             ex.timeout = input.timeout;
             ex.stall_timeout = input.stall_timeout;
@@ -193,7 +193,7 @@ impl JobRecord {
             ex.parent_id = input.parent_id;
             ex.children_ids = input.children_ids;
             ex.tags = interned_tags;
-            ex.repeat = input.repeat;
+            ex.repeat = input.repeat.map(Box::new);
             ex.stack_trace_limit = input.stack_trace_limit;
             ex.keep_logs = input.keep_logs;
             ex.size_limit = input.size_limit;
@@ -202,7 +202,7 @@ impl JobRecord {
             ex.debounce_ttl = input.debounce_ttl;
             ex.weight = input.weight;
             ex.deferred_failure = input.deferred_failure.map(Into::into);
-            ex.telemetry = input.telemetry;
+            ex.telemetry = input.telemetry.map(Box::new);
             if non_bool_roc {
                 ex.remove_on_complete_policy = Some(input.remove_on_complete);
             }

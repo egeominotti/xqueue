@@ -1,6 +1,6 @@
 # xqueue Windows installer (PowerShell 5.1+ and PowerShell 7+)
 # Usage: irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1 | iex
-#        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1))) -Version 0.1.5
+#        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1))) -Version 0.1.6
 [CmdletBinding()]
 param(
   [string]$Version = $(if ($env:XQUEUE_VERSION) { $env:XQUEUE_VERSION } else { 'latest' }),
@@ -26,7 +26,7 @@ if ($Help) {
 xqueue Windows installer
 
 Parameters:
-  -Version <ver>       Install specific version (e.g. 0.1.5 or v0.1.5, default: latest)
+  -Version <ver>       Install specific version (e.g. 0.1.6 or v0.1.6, default: latest)
   -InstallDir <dir>    Install directory (default: `$env:LOCALAPPDATA\xqueue\bin)
   -NoModifyPath        Do not add InstallDir to user PATH
   -VerifyAttestation   Verify Sigstore build provenance via 'gh attestation verify'

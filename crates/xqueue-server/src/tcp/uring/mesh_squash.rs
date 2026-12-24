@@ -255,21 +255,17 @@ fn execute_single_remote(
                 }
             }
         }
-        CoreMsg::AckBatch {
-            from,
-            slot,
-            generation,
-            ids,
-            tokens,
-            req_id,
-        } => {
+        CoreMsg::AckBatch { from, slot, generation, ids, tokens, results, req_id } => {
             let mut frame = Vec::with_capacity(64);
             let tok_refs: Option<Vec<Option<&str>>> = tokens
                 .as_ref()
                 .map(|v| v.iter().map(|o| o.as_deref()).collect());
+            let res_refs: Option<Vec<Option<&[u8]>>> = results
+                .as_ref()
+                .map(|v| v.iter().map(|o| o.as_deref()).collect());
             if let Some(res) = shared
                 .backend
-                .try_ack_batch_plain_sync(ids, tok_refs.as_deref())
+                .try_ack_batch_plain_sync(ids, tok_refs.as_deref(), res_refs.as_deref())
             {
                 match res {
                     Ok(out) if out.ignored_ids.is_empty() => {

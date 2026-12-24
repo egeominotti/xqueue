@@ -111,7 +111,7 @@ impl PostgresEngine {
                                     eng_r.relay.broadcast_delivery(RelayDeliveryEvent {
                                         namespace: xqueue_core::CompactStr::from_str_slice(&rns),
                                         node_id: xqueue_core::CompactStr::from_str_slice(&nid),
-                                        entry: Arc::new(entry),
+                                        entry: Arc::new(xqueue_core::relay::CompactRelayEntry::from_inbox_entry(entry)),
                                         backlog: 1,
                                         dropped: 0,
                                     });

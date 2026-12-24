@@ -110,6 +110,7 @@ pub trait CoreBackend: Send + Sync {
         &self,
         _ids: Vec<CompactJobId>,
         _tokens: Option<&[Option<&str>]>,
+        _results: Option<&[Option<&[u8]>]>,
     ) -> Option<XResult<BatchAckOutcome>> {
         None
     }

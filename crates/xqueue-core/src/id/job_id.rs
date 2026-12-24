@@ -115,6 +115,12 @@ pub fn generate_job_id() -> CompactJobId {
     CompactJobId::UuidV7(generate_uuid_v7_u128().to_be_bytes())
 }
 
+/// Generate a monotonic UUIDv7 ID reusing a caller-supplied millisecond timestamp (zero alloc).
+#[inline]
+pub fn generate_job_id_at(now_ms_val: i64) -> CompactJobId {
+    CompactJobId::UuidV7(generate_uuid_v7_u128_at(now_ms_val).to_be_bytes())
+}
+
 /// Generate a monotonic RFC 9562 UUIDv7 job ID carrying 6-bit shard affinity in byte 15
 /// so `shards[sidx]` and `processing_shards[pidx]` co-locate on the exact same owner core.
 #[inline]

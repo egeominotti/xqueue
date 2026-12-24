@@ -14,6 +14,7 @@ mod connection;
 mod server;
 mod sub_events;
 mod sub_relay;
+mod sub_relay_encode;
 mod sub_stream;
 #[cfg(target_os = "linux")]
 mod uring;

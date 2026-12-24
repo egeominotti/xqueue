@@ -1,6 +1,9 @@
 //! Top-level `/jobs/*` router covering batch operations, custom ID lookup, get, and cancel.
 
-use super::helpers::{cmd_json_resp, err_resp, json_resp, pct_decode, read_json_body, run_cmd};
+use super::fast_batch_ack::try_fast_http_ack_batch;
+use super::helpers::{
+    cmd_json_resp, err_resp, json_resp, pct_decode, read_json_body, read_json_body_bytes, run_cmd,
+};
 use super::routes_job_adv::handle_job_adv_route;
 use super::routes_job_ctrl::handle_job_ctrl_route;
 use super::server::HttpState;
@@ -20,18 +23,33 @@ pub(super) async fn handle_jobs_route(
     req_origin: Option<&str>,
 ) -> Response {
     match segs {
-        ["jobs", action @ ("ack-batch" | "extend-locks" | "heartbeat-batch")]
-            if *method == Method::POST =>
-        {
+        ["jobs", "ack-batch"] if *method == Method::POST => {
+            let bytes = match read_json_body_bytes(req, true).await {
+                Ok(b) => b,
+                Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
+            };
+            if let Some(resp) = try_fast_http_ack_batch(&state, &bytes, req_origin) {
+                return resp;
+            }
+            let mut body = if bytes.is_empty() {
+                serde_json::Map::new()
+            } else {
+                match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    Ok(serde_json::Value::Object(m)) => m,
+                    Ok(_) => return err_resp(StatusCode::BAD_REQUEST, "Invalid JSON body (expected object)", &state.cors, req_origin),
+                    Err(_) => return err_resp(StatusCode::BAD_REQUEST, "Invalid JSON body", &state.cors, req_origin),
+                }
+            };
+            body.insert("cmd".into(), serde_json::json!("ACKB"));
+            let r = run_cmd(&state, serde_json::Value::Object(body)).await;
+            cmd_json_resp(r, StatusCode::BAD_REQUEST, &state.cors, req_origin)
+        }
+        ["jobs", action @ ("extend-locks" | "heartbeat-batch")] if *method == Method::POST => {
             let mut body = match read_json_body(req, true).await {
                 Ok(b) => b,
                 Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
             };
-            let cmd = match *action {
-                "ack-batch" => "ACKB",
-                "extend-locks" => "ExtendLocks",
-                _ => "JobHeartbeatB",
-            };
+            let cmd = if *action == "extend-locks" { "ExtendLocks" } else { "JobHeartbeatB" };
             body.insert("cmd".into(), serde_json::json!(cmd));
             let r = run_cmd(&state, serde_json::Value::Object(body)).await;
             cmd_json_resp(r, StatusCode::BAD_REQUEST, &state.cors, req_origin)

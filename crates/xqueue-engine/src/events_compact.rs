@@ -13,6 +13,7 @@ pub struct CompactEvent {
     pub job_id: CompactJobId,
     pub name_id: Option<NameId>,
     pub group_sym: Option<GroupSym>,
+    pub data_msgpack: Option<Box<[u8]>>,
 }
 
 impl CompactEvent {
@@ -25,12 +26,17 @@ impl CompactEvent {
         let group_id = self
             .group_sym
             .and_then(|gs| interner.and_then(|i| i.resolve(gs.0)));
+        let data = self
+            .data_msgpack
+            .as_deref()
+            .map(xqueue_core::codec::msgpack_bytes_to_json);
         JobEvent {
             event_type: self.event_type.as_str().to_string(),
             queue: queue.to_string(),
             job_id: self.job_id.to_string_owned(),
             timestamp: self.timestamp,
             event_id: Some(format!("{}-{}", self.timestamp, self.seq)),
+            data,
             name,
             group_id,
             ..Default::default()

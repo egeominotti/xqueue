@@ -166,14 +166,16 @@ impl PostgresEngine {
                 RelayDeliveryEvent {
                     namespace: xqueue_core::CompactStr::from_str_slice(&rns),
                     node_id: xqueue_core::CompactStr::from_str_slice(&nid),
-                    entry: std::sync::Arc::new(RelayInboxEntry {
-                        seq: seq as u64,
-                        mid: mid.clone(),
-                        topic: topic.to_string(),
-                        data: data.clone(),
-                        ts: now,
-                        endpoint_ids: eids,
-                    }),
+                    entry: std::sync::Arc::new(
+                        xqueue_core::relay::CompactRelayEntry::from_inbox_entry(RelayInboxEntry {
+                            seq: seq as u64,
+                            mid: mid.clone(),
+                            topic: topic.to_string(),
+                            data: data.clone(),
+                            ts: now,
+                            endpoint_ids: eids,
+                        }),
+                    ),
                     backlog: backlog.max(0) as usize,
                     dropped: dropped.max(0) as u64,
                 },

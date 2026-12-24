@@ -65,8 +65,8 @@ impl CoreBackend for ShardedMemoryEngine {
     fn try_ack_batch_sync(&self, ids: Vec<CompactJobId>, results: Option<Vec<Option<Box<[u8]>>>>, tokens: Option<Vec<Option<String>>>, remove_on_completes: Option<Vec<Option<KeepJobsPolicy>>>) -> Option<XResult<BatchAckOutcome>> {
         Some(self.ack_batch_sync(ids, results, tokens, remove_on_completes))
     }
-    fn try_ack_batch_plain_sync(&self, ids: Vec<CompactJobId>, tokens: Option<&[Option<&str>]>) -> Option<XResult<BatchAckOutcome>> {
-        Some(self.ack_batch_plain_sync(ids, tokens))
+    fn try_ack_batch_plain_sync(&self, ids: Vec<CompactJobId>, tokens: Option<&[Option<&str>]>, results: Option<&[Option<&[u8]>]>) -> Option<XResult<BatchAckOutcome>> {
+        Some(self.ack_batch_plain_sync(ids, tokens, results))
     }
     fn try_get_state_sync(&self, id: &CompactJobId) -> Option<JobState> {
         Some(self.get_state_impl(id))

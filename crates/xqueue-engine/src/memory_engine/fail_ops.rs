@@ -192,7 +192,7 @@ impl ShardedMemoryEngine {
                 rec.backoff_f64(),
                 rec.extras
                     .as_deref()
-                    .and_then(|e| e.backoff_config.as_ref()),
+                    .and_then(|e| e.backoff_config.as_deref()),
                 rec.attempts as u32,
             ),
         };

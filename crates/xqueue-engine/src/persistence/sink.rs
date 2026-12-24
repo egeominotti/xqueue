@@ -168,6 +168,20 @@ pub trait PersistenceSink: Send + Sync {
         Ok(())
     }
 
+    fn record_metric_bucket_n(
+        &self,
+        queue: &str,
+        metric_type: &str,
+        minute: i64,
+        ts: i64,
+        count: u64,
+    ) -> XResult<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        self.record_metric_bucket(queue, metric_type, minute, ts)
+    }
+
     fn load_job(&self, _job_id: &CompactJobId) -> XResult<Option<Job>> {
         Ok(None)
     }

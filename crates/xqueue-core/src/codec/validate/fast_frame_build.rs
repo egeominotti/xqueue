@@ -34,6 +34,7 @@ pub(super) const K_TIMEOUT: u32 = 1 << 22;
 pub(super) const K_LIFO: u32 = 1 << 23;
 pub(super) const K_DURABLE: u32 = 1 << 24;
 pub(super) const K_WEIGHT: u32 = 1 << 25;
+pub(super) const K_RESULTS: u32 = 1 << 26;
 
 const ALLOW_PING: u32 = K_REQ_ID;
 const ALLOW_GET_STATE: u32 = K_REQ_ID | K_ID;
@@ -43,7 +44,7 @@ const ALLOW_PUSHB: u32 = K_REQ_ID | K_QUEUE | K_JOBS;
 const ALLOW_PUSHF: u32 = K_REQ_ID | K_JOBS;
 const ALLOW_PULLB: u32 = K_REQ_ID | K_QUEUE | K_COUNT | K_OWNER | K_LOCK_TTL | K_TAGS | K_TIMEOUT;
 const ALLOW_ACK: u32 = K_REQ_ID | K_ID | K_TOKEN;
-const ALLOW_ACKB: u32 = K_REQ_ID | K_IDS | K_TOKENS;
+const ALLOW_ACKB: u32 = K_REQ_ID | K_IDS | K_TOKENS | K_RESULTS;
 const ALLOW_RELAY_PUB: u32 = K_REQ_ID | K_NAMESPACE | K_TOPIC | K_DATA | K_RETAIN_MS | K_MAX_SIZE;
 const ALLOW_RELAY_ACK: u32 = K_REQ_ID | K_NAMESPACE | K_NODE_ID | K_UP_TO_SEQ;
 
@@ -65,6 +66,7 @@ pub(super) struct ScannedFastFields<'a> {
     pub flow_jobs: Option<Vec<AtomicFlowJobInput>>,
     pub ids_batch: Option<Vec<CompactJobId>>,
     pub tokens_batch: Option<Vec<Option<&'a str>>>,
+    pub results_batch: Option<Vec<Option<&'a [u8]>>>,
     pub tags: Option<Vec<&'a str>>,
     pub namespace: Option<&'a str>,
     pub topic: Option<&'a str>,
@@ -157,12 +159,15 @@ pub(super) fn build_fast_frame<'a>(f: ScannedFastFields<'a>) -> FastFrame<'a> {
         },
         "ACKB" if (f.seen & !ALLOW_ACKB) == 0 => {
             let Some(ids) = f.ids_batch else { return FastFrame::Fallback };
-            if f.tokens_batch.as_ref().is_some_and(|t| t.len() != ids.len()) {
+            if f.tokens_batch.as_ref().is_some_and(|t| t.len() != ids.len())
+                || f.results_batch.as_ref().is_some_and(|r| r.len() != ids.len())
+            {
                 return FastFrame::Fallback;
             }
             FastFrame::PlainAckBatch {
                 ids,
                 tokens: f.tokens_batch,
+                results: f.results_batch,
                 req_id: f.req_id,
             }
         }

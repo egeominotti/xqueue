@@ -110,10 +110,7 @@ impl ShardedMemoryEngine {
             .extras
             .as_deref()
             .and_then(|e| e.unique_key.as_deref().map(str::to_string));
-        let repeat_cfg = rec.extras.as_deref().and_then(|e| e.repeat.clone());
-        let group_id = rec
-            .group_sym_opt()
-            .and_then(|g| self.interner.resolve(g.0));
+        let repeat_cfg = rec.extras.as_deref().and_then(|e| e.repeat.as_deref().cloned());
         let need_rec = !remove_immediately || repeat_cfg.is_some();
         if need_rec {
             rec.mark_completed_inline(now, &self.interner);
@@ -169,12 +166,25 @@ impl ShardedMemoryEngine {
             .write()
             .mark_completed(id.clone(), has_dependents);
 
-        let result_json = result_msgpack
+        let has_parent = rec
+            .extras
             .as_deref()
-            .map(xqueue_core::codec::msgpack_bytes_to_json);
+            .is_some_and(|e| e.parent_id.is_some());
+        let gsym = rec.group_sym_opt();
+        let need_eager_json = !self.streams.is_empty();
+        let ev_data_msgpack = result_msgpack.clone();
+        let result_json = if need_eager_json {
+            result_msgpack
+                .as_deref()
+                .map(xqueue_core::codec::msgpack_bytes_to_json)
+        } else {
+            None
+        };
 
-        // Retain child completion result for `GetChildrenValues` even on `removeOnComplete: true`!
-        if let Some(ref res) = result_msgpack {
+        // Retain child completion result for `GetChildrenValues` / `GetResult` on removeOnComplete!
+        if (remove_immediately || has_parent || any_rev_deps)
+            && let Some(ref res) = result_msgpack
+        {
             self.dependency_results
                 .write()
                 .insert(id.clone(), res.clone());
@@ -210,21 +220,24 @@ impl ShardedMemoryEngine {
             self.streams.close_stream(
                 &id.to_string_owned(),
                 "completed",
-                result_json.clone(),
+                result_json,
                 None,
             );
         }
         self.notify_wait_job(id);
         self.throughput.inc_complete(1);
         self.events.record_completed_metric(&queue, now);
-        self.emit_event(
-            EventType::Completed,
+        self.emit_compact_one(
             &queue,
-            id,
-            result_json,
-            None,
-            None,
-            group_id,
+            crate::events_compact::CompactEvent {
+                event_type: EventType::Completed,
+                timestamp: now,
+                seq: 0,
+                job_id: id.clone(),
+                name_id: None,
+                group_sym: gsym,
+                data_msgpack: ev_data_msgpack,
+            },
         );
 
         // Wake workers in case a concurrency or group slot just opened up!

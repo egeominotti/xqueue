@@ -275,3 +275,24 @@ fn fast_frame_rejects_cross_command_fields_such_as_push_tags() {
         _ => panic!("expected FastPullBatch with tags"),
     }
 }
+
+#[test]
+fn fast_frame_ackb_with_results_distinguishes_null_and_ext0() {
+    use xqueue_core::codec::{FastFrame, try_scan_fast_frame};
+    let mut frame = Vec::new();
+    let _ = (rmp::encode::write_map_len(&mut frame, 4), rmp::encode::write_str(&mut frame, "cmd"), rmp::encode::write_str(&mut frame, "ACKB"));
+    let _ = (rmp::encode::write_str(&mut frame, "ids"), rmp::encode::write_array_len(&mut frame, 3));
+    for id in ["j1", "j2", "j3"] { let _ = rmp::encode::write_str(&mut frame, id); }
+    let _ = (rmp::encode::write_str(&mut frame, "tokens"), rmp::encode::write_array_len(&mut frame, 3));
+    for t in ["t1", "t2", "t3"] { let _ = rmp::encode::write_str(&mut frame, t); }
+    let _ = (rmp::encode::write_str(&mut frame, "results"), rmp::encode::write_array_len(&mut frame, 3));
+    frame.extend_from_slice(&json_to_msgpack_bytes(&serde_json::json!({"ok": true})).unwrap());
+    frame.extend_from_slice(&[0xc0, 0xd4, 0x00, 0x00]); // null -> Some(&[0xc0]), ext0 -> None
+    match try_scan_fast_frame(&frame) {
+        FastFrame::PlainAckBatch { ids, results: Some(res), .. } => {
+            assert_eq!(ids.len(), 3);
+            assert!(res[0].is_some() && res[1] == Some(&[0xc0][..]) && res[2].is_none());
+        }
+        _ => panic!("expected PlainAckBatch with results"),
+    }
+}

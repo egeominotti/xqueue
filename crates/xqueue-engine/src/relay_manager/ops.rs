@@ -2,7 +2,7 @@
 
 use crate::relay_manager::RelayManager;
 use xqueue_core::error::XResult;
-use xqueue_core::now_ms;
+use xqueue_core::{CompactJobId, CompactStr, now_ms};
 use xqueue_core::relay::{
     DEFAULT_RELAY_MAX_MESSAGE_SIZE, PersistedRelaySnapshot, RelayCounts, RelayHeartbeatResult,
     RelayInboxEntry, RelayNodeInfo, RelayNodeState, RelayPatternEntry, RelayPublishResult,
@@ -146,61 +146,49 @@ impl RelayManager {
         retain_ms: i64,
         max_size: Option<usize>,
     ) -> XResult<RelayPublishResult> {
+        let (mid, nodes, endpoints) =
+            self.publish_fast(namespace, topic, CompactStr::from(data), retain_ms, max_size)?;
+        Ok(RelayPublishResult { mid: mid.to_string_owned(), nodes, endpoints })
+    }
+
+    pub fn publish_fast(
+        &self,
+        namespace: &str,
+        topic: &str,
+        data: CompactStr,
+        retain_ms: i64,
+        max_size: Option<usize>,
+    ) -> XResult<(CompactJobId, usize, usize)> {
         let now = now_ms();
         let cap = max_size.unwrap_or(DEFAULT_RELAY_MAX_MESSAGE_SIZE);
-        // Hold `store.write()` through persistence + broadcast send (strict lock order:
-        // `store -> subscribers`) so concurrent publishers enqueue strictly monotonic `seq`
-        // order into live subscriber broadcast channels with zero out-of-order drops.
         let is_persistent = self.persistence.is_persistent();
-        let persist_data = if is_persistent && retain_ms > 0 {
-            Some(data.clone())
-        } else {
-            None
-        };
+        let persist_data = (is_persistent && retain_ms > 0).then(|| data.as_str().to_string());
         let mut store = self.store.write();
         let subs = self.subscribers.read();
         let ns_trimmed = namespace.trim();
         let has_subs = subs.get(ns_trimmed).is_some_and(|m| !m.is_empty());
-        let (result, events) = store.publish_with_options(
-            namespace,
-            topic,
-            data,
-            retain_ms,
-            cap,
-            now,
-            is_persistent || has_subs,
+        let ((mid, nodes, endpoints), events) = store.publish_compact(
+            namespace, topic, data, retain_ms, cap, now, is_persistent || has_subs,
         )?;
-
         if is_persistent {
             let retained_entry = persist_data.map(|d| RelayRetainedEntry {
-                topic: topic.to_string(),
-                mid: result.mid.clone(),
-                ts: now,
-                expires_at: now.saturating_add(retain_ms),
-                data: d,
+                topic: topic.to_string(), mid: mid.to_string_owned(), ts: now,
+                expires_at: now.saturating_add(retain_ms), data: d,
             });
             let persisted_deliveries: Vec<(String, RelayInboxEntry, u64, usize)> = events
                 .iter()
-                .map(|e| (e.node_id.as_str().to_string(), (*e.entry).clone(), e.dropped, e.backlog))
+                .map(|e| (e.node_id.as_str().to_string(), e.entry.to_inbox_entry(), e.dropped, e.backlog))
                 .collect();
-            self.persistence.persist_relay_publish(
-                ns_trimmed,
-                retained_entry.as_ref(),
-                &persisted_deliveries,
-            )?;
+            self.persistence.persist_relay_publish(ns_trimmed, retained_entry.as_ref(), &persisted_deliveries)?;
         }
-
         if has_subs {
             for ev in events {
-                if let Some(tx) = subs
-                    .get(ev.namespace.as_str())
-                    .and_then(|m| m.get(ev.node_id.as_str()))
-                {
+                if let Some(tx) = subs.get(ev.namespace.as_str()).and_then(|m| m.get(ev.node_id.as_str())) {
                     let _ = tx.send(ev);
                 }
             }
         }
-        Ok(result)
+        Ok((mid, nodes, endpoints))
     }
 
     pub fn read_inbox(

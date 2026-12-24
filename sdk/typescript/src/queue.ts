@@ -15,6 +15,7 @@ import { CommandError, toPushError } from './errors.js';
 import { compact } from './frame.js';
 import { Job } from './job.js';
 import type { Observability } from './observability.js';
+import { markTrustedEnvelope } from './serialization.js';
 import { adminMethods, type QueueAdminApi } from './queue-admin.js';
 import { controlMethods, type ExtendLockEntry, type QueueControlApi } from './queue-control.js';
 import { countMethods, type QueueCountsApi } from './queue-counts.js';
@@ -103,72 +104,100 @@ export class Queue<T = unknown> {
   }
 
   async add(name: string, data: T, opts?: JobOptions): Promise<Job<T>> {
-    const payload = jobPayload(name, data);
-    const wireOpts = wireJobOptions(opts);
     let response: Response;
-    try {
-      response = await this.call({
-        cmd: 'PUSH',
-        queue: this.name,
-        ...payload,
-        ...wireOpts,
-      });
-    } catch (err) {
-      if (err instanceof CommandError) throw toPushError(err.message);
-      throw err;
+    let weight: number | undefined;
+    if (opts === undefined) {
+      try {
+        response = await this.call(
+          data === undefined
+            ? { cmd: 'PUSH', queue: this.name, name }
+            : { cmd: 'PUSH', queue: this.name, name, data }
+        );
+      } catch (err) {
+        if (err instanceof CommandError) throw toPushError(err.message);
+        throw err;
+      }
+    } else {
+      const payload = jobPayload(name, data);
+      const wireOpts = wireJobOptions(opts);
+      weight = wireOpts.weight as number | undefined;
+      try {
+        response = await this.call({
+          cmd: 'PUSH',
+          queue: this.name,
+          ...payload,
+          ...wireOpts,
+        });
+      } catch (err) {
+        if (err instanceof CommandError) throw toPushError(err.message);
+        throw err;
+      }
     }
     if (typeof response.id !== 'string' || response.id.length === 0) {
       throw new CommandError('Invalid PUSH response: missing job id');
     }
     const raw =
-      wireOpts.weight !== undefined
-        ? { id: response.id, queue: this.name, ...payload, weight: wireOpts.weight }
-        : { id: response.id, queue: this.name, ...payload };
+      weight !== undefined
+        ? { id: response.id, queue: this.name, name, data, weight }
+        : { id: response.id, queue: this.name, name, data };
     return new Job<T>(raw, this.connection);
   }
 
   async addBulk(jobs: BulkJobEntry<T>[]): Promise<Job<T>[]> {
-    if (jobs.length === 0) return [];
-    const inputs: Array<Record<string, unknown>> = jobs.map((entry, index) => {
-      const opts = wireJobOptions(entry.opts, `jobs[${index}]: `);
-      if (opts.jobId !== undefined) {
-        opts.customId = opts.jobId;
-        delete opts.jobId;
+    const len = jobs.length;
+    if (len === 0) return [];
+    const inputs = new Array<Record<string, unknown>>(len);
+    let plainOnly = true;
+    for (let i = 0; i < len; i++) {
+      const entry = jobs[i];
+      if (entry.opts === undefined) {
+        inputs[i] = { name: entry.name, data: entry.data };
+      } else {
+        plainOnly = false;
+        const opts = wireJobOptions(entry.opts, `jobs[${i}]: `);
+        if (opts.jobId !== undefined) {
+          opts.customId = opts.jobId;
+          delete opts.jobId;
+        }
+        inputs[i] = compact({ ...jobPayload(entry.name, entry.data), ...opts });
       }
-      return compact({ ...jobPayload(entry.name, entry.data), ...opts });
-    });
+    }
+    const cmd: Record<string, unknown> & { cmd: string } = {
+      cmd: 'PUSHB',
+      queue: this.name,
+      jobs: inputs,
+    };
+    if (plainOnly) markTrustedEnvelope(cmd, 'PUSHB_PLAIN');
     let response: Response;
     try {
-      response = await this.call({ cmd: 'PUSHB', queue: this.name, jobs: inputs });
+      response = await this.call(cmd);
     } catch (err) {
       if (err instanceof CommandError) throw toPushError(err.message);
       throw err;
     }
     const ids = response.ids;
-    if (
-      !Array.isArray(ids) ||
-      ids.length !== inputs.length ||
-      !ids.every((id) => typeof id === 'string' && id.length > 0)
-    ) {
+    if (!Array.isArray(ids) || ids.length !== len) {
       throw new CommandError(
-        `Invalid PUSHB response: expected ${inputs.length} non-empty string job ids`
+        `Invalid PUSHB response: expected ${len} non-empty string job ids`
       );
     }
-    return (ids as string[]).map(
-      (id, i) =>
-        new Job<T>(
-          inputs[i].weight !== undefined
-            ? {
-                id,
-                queue: this.name,
-                name: inputs[i].name,
-                data: jobs[i].data,
-                weight: inputs[i].weight,
-              }
-            : { id, queue: this.name, name: inputs[i].name, data: jobs[i].data },
-          this.connection
-        )
-    );
+    const out = new Array<Job<T>>(len);
+    for (let i = 0; i < len; i++) {
+      const id = ids[i];
+      if (typeof id !== 'string' || id.length === 0) {
+        throw new CommandError(
+          `Invalid PUSHB response: expected ${len} non-empty string job ids`
+        );
+      }
+      const w = plainOnly ? undefined : inputs[i].weight;
+      out[i] = new Job<T>(
+        w !== undefined
+          ? { id, queue: this.name, name: inputs[i].name, data: jobs[i].data, weight: w }
+          : { id, queue: this.name, name: inputs[i].name, data: jobs[i].data },
+        this.connection
+      );
+    }
+    return out;
   }
 
   ping(): Promise<boolean> {

@@ -237,6 +237,7 @@ impl ShardedMemoryEngine {
                     job_id: v.id.clone(),
                     name_id: nid,
                     group_sym: gsym,
+                    data_msgpack: None,
                 });
                 if v.state == Some(JobState::WaitingChildren) {
                     list.push(CompactEvent {
@@ -246,6 +247,7 @@ impl ShardedMemoryEngine {
                         job_id: v.id.clone(),
                         name_id: None,
                         group_sym: gsym,
+                        data_msgpack: None,
                     });
                 }
             }

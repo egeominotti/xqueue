@@ -21,11 +21,10 @@ impl SqliteStore {
         if let Ok(Some(ext_blob)) = patch_extended_options(&conn, &id_str, |ext| {
             ext.processed_by = processed_by.map(ToString::to_string);
             ext.attempts_started = Some(attempts_started);
-        }) {
-            let _ = conn.execute(
-                "UPDATE jobs SET state = 'active', started_at = ?1, last_heartbeat = ?1, extended_options = ?2 WHERE id = ?3",
-                params![started_at, ext_blob, id_str],
-            );
+        }) && let Ok(mut stmt) = conn.prepare_cached(
+            "UPDATE jobs SET state = 'active', started_at = ?1, last_heartbeat = ?1, extended_options = ?2 WHERE id = ?3",
+        ) {
+            let _ = stmt.execute(params![started_at, ext_blob, id_str]);
         }
         Ok(())
     }
@@ -87,59 +86,6 @@ impl SqliteStore {
             );
         }
         Ok(())
-    }
-
-    pub(crate) fn mark_completed_impl(
-        &self,
-        job_id: &CompactJobId,
-        queue: &str,
-        completed_at: i64,
-        result_msgpack: Option<&[u8]>,
-        remove_on_complete: bool,
-        pin_dep_completion: bool,
-    ) -> XResult<()> {
-        let _ = self.flush_buffer_now();
-        let id_str = job_id.to_string_owned();
-        let mut conn = self.conn.lock();
-        let res = (|| -> rusqlite::Result<()> {
-            let tx = conn.transaction()?;
-            if remove_on_complete {
-                tx.execute("DELETE FROM jobs WHERE id = ?1", [&id_str])?;
-                tx.execute("DELETE FROM job_results WHERE job_id = ?1", [&id_str])?;
-                tx.execute(
-                    "INSERT INTO dependency_completions(job_id, queue, completed_at, pinned) VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT(job_id) DO UPDATE SET pinned = MAX(pinned, excluded.pinned)",
-                    params![&id_str, queue, completed_at, i64::from(pin_dep_completion)],
-                )?;
-            } else {
-                tx.execute(
-                    "UPDATE jobs SET state = 'completed', completed_at = ?1, checkpoint_result = NULL WHERE id = ?2",
-                    params![completed_at, &id_str],
-                )?;
-                if let Some(res_bytes) = result_msgpack {
-                    tx.execute(
-                        "INSERT INTO job_results(job_id, result, completed_at) VALUES (?1, ?2, ?3)
-                         ON CONFLICT(job_id) DO UPDATE SET result = excluded.result, completed_at = excluded.completed_at",
-                        params![&id_str, res_bytes, completed_at],
-                    )?;
-                }
-                if pin_dep_completion {
-                    tx.execute(
-                        "INSERT INTO dependency_completions(job_id, queue, completed_at, pinned) VALUES (?1, ?2, ?3, 1)
-                         ON CONFLICT(job_id) DO UPDATE SET pinned = 1",
-                        params![&id_str, queue, completed_at],
-                    )?;
-                }
-            }
-            tx.commit()
-        })();
-        match res {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                self.record_error(&e);
-                Err(XQueueError::Storage(e.to_string()))
-            }
-        }
     }
 
     pub(crate) fn commit_failed_job_impl(

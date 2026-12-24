@@ -1,5 +1,6 @@
 //! TCP `RelaySubscribe` and `RelayUnsubscribe` transport subscription handlers.
 
+use super::sub_relay_encode::{encode_compact_relay_msg_into, encode_relay_msg_into};
 use super::writer::{BoundedFrameWriter, ConnSubscriptions, MAX_SUBS_PER_CONN};
 use crate::tcp_dispatch::{error_reply, json_data, json_error, json_ok, map_get};
 use parking_lot::Mutex;
@@ -68,45 +69,6 @@ pub(super) fn handle_relay_unsubscribe(
         backend.relay().unregister_connection(None, None, conn_id);
     }
     let _ = fw.send_payload(&json_ok(req_id).into_msgpack());
-}
-
-fn encode_relay_msg_into(
-    buf: &mut bytes::BytesMut,
-    ns: &str,
-    nid: &str,
-    e: &xqueue_core::relay::RelayInboxEntry,
-    bl: usize,
-    dr: u64,
-    lag: bool,
-) {
-    use bytes::BufMut;
-    use xqueue_core::codec::{write_js_safe_i64, write_js_safe_u64};
-    buf.reserve(176 + ns.len() + nid.len() + e.topic.len() + e.data.len());
-    let start = buf.len();
-    buf.put_u32(0);
-    {
-        let mut w = buf.writer();
-        let _ = rmp::encode::write_map_len(&mut w, 9);
-        let _ = rmp::encode::write_str(&mut w, "type"); let _ = rmp::encode::write_str(&mut w, "relayMessage");
-        let _ = rmp::encode::write_str(&mut w, "namespace"); let _ = rmp::encode::write_str(&mut w, ns);
-        let _ = rmp::encode::write_str(&mut w, "nodeId"); let _ = rmp::encode::write_str(&mut w, nid);
-        let _ = rmp::encode::write_str(&mut w, "seq"); let _ = write_js_safe_u64(&mut w, e.seq);
-        let _ = rmp::encode::write_str(&mut w, "endpointIds");
-        let _ = rmp::encode::write_array_len(&mut w, e.endpoint_ids.len() as u32);
-        for ep in &e.endpoint_ids { let _ = rmp::encode::write_str(&mut w, ep); }
-        let _ = rmp::encode::write_str(&mut w, "message");
-        let _ = rmp::encode::write_map_len(&mut w, 5);
-        let _ = rmp::encode::write_str(&mut w, "topic"); let _ = rmp::encode::write_str(&mut w, &e.topic);
-        let _ = rmp::encode::write_str(&mut w, "data"); let _ = rmp::encode::write_str(&mut w, &e.data);
-        let _ = rmp::encode::write_str(&mut w, "mid"); let _ = rmp::encode::write_str(&mut w, &e.mid);
-        let _ = rmp::encode::write_str(&mut w, "ts"); let _ = write_js_safe_i64(&mut w, e.ts);
-        let _ = rmp::encode::write_str(&mut w, "retained"); let _ = rmp::encode::write_bool(&mut w, false);
-        let _ = rmp::encode::write_str(&mut w, "backlog"); let _ = write_js_safe_u64(&mut w, bl as u64);
-        let _ = rmp::encode::write_str(&mut w, "dropped"); let _ = write_js_safe_u64(&mut w, dr);
-        let _ = rmp::encode::write_str(&mut w, "lagging"); let _ = rmp::encode::write_bool(&mut w, lag);
-    }
-    let payload_len = (buf.len() - start - 4) as u32;
-    buf[start..start + 4].copy_from_slice(&payload_len.to_be_bytes());
 }
 
 pub(super) async fn handle_relay_subscribe(
@@ -226,11 +188,14 @@ pub(super) async fn handle_relay_subscribe(
     let fw_c = fw.clone();
     let task = tokio::spawn(async move {
         use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+        let mut scratch = bytes::BytesMut::with_capacity(4096);
         loop {
             let mut need_catchup = false;
             match rx.recv().await {
                 Ok(first) => {
-                    let mut batch = bytes::BytesMut::with_capacity(512);
+                    if scratch.capacity() < 512 {
+                        scratch.reserve(4096);
+                    }
                     let mut lag_event: Option<(usize, u64)> = None;
                     let mut closed = false;
                     let mut cur = Some(first);
@@ -240,7 +205,7 @@ pub(super) async fn handle_relay_subscribe(
                             last_seq = ev.entry.seq;
                             activity.store(ev.entry.ts, std::sync::atomic::Ordering::Relaxed);
                             let is_lag = ev.backlog >= threshold || ev.dropped > 0;
-                            encode_relay_msg_into(&mut batch, &ns_owned, &nid_owned, &ev.entry, ev.backlog, ev.dropped, is_lag);
+                            encode_compact_relay_msg_into(&mut scratch, &ns_owned, &nid_owned, &ev.entry, ev.backlog, ev.dropped, is_lag);
                             if is_lag { lag_event = Some((ev.backlog, ev.dropped)); break; }
                         }
                         n += 1;
@@ -252,7 +217,7 @@ pub(super) async fn handle_relay_subscribe(
                             Err(TryRecvError::Closed) => { closed = true; break; }
                         }
                     }
-                    if !batch.is_empty() && !fw_c.send_frame(batch) { break; }
+                    if !scratch.is_empty() && !fw_c.send_frame(scratch.split()) { break; }
                     if let Some((bl, dr)) = lag_event {
                         activity.store(xqueue_core::now_ms(), std::sync::atomic::Ordering::Relaxed);
                         let lag = serde_json::json!({

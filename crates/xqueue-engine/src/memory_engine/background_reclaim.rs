@@ -140,7 +140,7 @@ impl ShardedMemoryEngine {
         } else {
             let delay = xqueue_core::calculate_backoff(
                 rec.backoff_f64(),
-                rec.extras.as_deref().and_then(|e| e.backoff_config.as_ref()),
+                rec.extras.as_deref().and_then(|e| e.backoff_config.as_deref()),
                 rec.attempts as u32,
             );
             rec.run_at = if delay > 0 {

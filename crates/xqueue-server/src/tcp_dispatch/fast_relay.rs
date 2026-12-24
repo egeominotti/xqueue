@@ -66,14 +66,11 @@ pub(super) fn try_dispatch_relay_sync(
             match ctx
                 .backend
                 .relay()
-                .publish(ns, topic, data.to_string(), retain_ms, max_size)
+                .publish_fast(ns, topic, xqueue_core::CompactStr::from_str_slice(data), retain_ms, max_size)
             {
-                Ok(res) => Some(encode_relay_publish_reply(
-                    &res.mid,
-                    res.nodes as u64,
-                    res.endpoints as u64,
-                    req_id,
-                )),
+                Ok((mid, nodes, endpoints)) => Some(mid.with_str(|m| {
+                    encode_relay_publish_reply(m, nodes as u64, endpoints as u64, req_id)
+                })),
                 Err(e) => Some(error_reply(e, req_id)),
             }
         }

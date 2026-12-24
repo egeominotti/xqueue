@@ -213,23 +213,17 @@ pub(super) fn read_plain_job_array(buf: &[u8], pos: &mut usize) -> Option<Vec<Pl
         return None;
     }
     let mut out = Vec::with_capacity(len);
-    for _ in 0..len {
-        out.push(parse_plain_job_map(buf, pos)?);
-    }
+    for _ in 0..len { out.push(parse_plain_job_map(buf, pos)?); }
     Some(out)
 }
 
 pub(super) fn read_compact_id_array(buf: &[u8], pos: &mut usize) -> Option<Vec<CompactJobId>> {
     let len = read_array_len(buf, pos)?;
-    if len > MAX_BATCH_COMMAND_ITEMS {
-        return None;
-    }
+    if len > MAX_BATCH_COMMAND_ITEMS { return None; }
     let mut out = Vec::with_capacity(len);
     for _ in 0..len {
         let s = read_str(buf, pos)?;
-        if s.is_empty() {
-            return None;
-        }
+        if s.is_empty() { return None; }
         out.push(CompactJobId::from_str_smart(s));
     }
     Some(out)
@@ -237,28 +231,49 @@ pub(super) fn read_compact_id_array(buf: &[u8], pos: &mut usize) -> Option<Vec<C
 
 pub(super) fn read_opt_str_array<'a>(buf: &'a [u8], pos: &mut usize) -> Option<Vec<Option<&'a str>>> {
     let len = read_array_len(buf, pos)?;
-    if len > MAX_BATCH_COMMAND_ITEMS {
-        return None;
-    }
+    if len > MAX_BATCH_COMMAND_ITEMS { return None; }
     let mut out = Vec::with_capacity(len);
     for _ in 0..len {
-        if read_nil_or_ext0(buf, pos) {
-            out.push(None);
-        } else {
-            out.push(Some(read_str(buf, pos)?));
-        }
+        out.push(if read_nil_or_ext0(buf, pos) { None } else { Some(read_str(buf, pos)?) });
     }
     Some(out)
 }
 
 pub(super) fn read_str_array<'a>(buf: &'a [u8], pos: &mut usize) -> Option<Vec<&'a str>> {
     let len = read_array_len(buf, pos)?;
-    if len > 64 {
+    if len > 64 { return None; }
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len { out.push(read_str(buf, pos)?); }
+    Some(out)
+}
+
+pub(super) fn read_opt_msgpack_slice_array<'a>(
+    buf: &'a [u8],
+    pos: &mut usize,
+) -> Option<Vec<Option<&'a [u8]>>> {
+    let len = read_array_len(buf, pos)?;
+    if len > MAX_BATCH_COMMAND_ITEMS {
         return None;
     }
-    let mut out = Vec::with_capacity(len);
+    let mut out: Vec<Option<&'a [u8]>> = Vec::with_capacity(len);
     for _ in 0..len {
-        out.push(read_str(buf, pos)?);
+        let tag = *buf.get(*pos)?;
+        if tag == 0xd4 && buf.get(*pos + 1) == Some(&0x00) && *pos + 3 <= buf.len() {
+            *pos += 3;
+            out.push(None);
+        } else if tag == 0xc0 {
+            *pos += 1;
+            out.push(Some(&[0xc0][..]));
+        } else {
+            let start = *pos;
+            let (end, needs_norm) =
+                scan_msgpack_value_flags(buf, start, MAX_MSGPACK_DEPTH - 2).ok()?;
+            if needs_norm || end - start > MAX_FAST_DATA_BYTES {
+                return None;
+            }
+            out.push(Some(&buf[start..end]));
+            *pos = end;
+        }
     }
     Some(out)
 }

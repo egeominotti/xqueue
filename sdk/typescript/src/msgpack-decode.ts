@@ -92,8 +92,26 @@ function readMap(s: State, count: number, depth: number): Record<string, unknown
     else if (vb === 0xc0) ((v = null), s.pos++);
     else if (vb === 0xc2) ((v = false), s.pos++);
     else if (vb === 0xc3) ((v = true), s.pos++);
+    else if (vb === 0x90) ((v = []), s.pos++);
     else if (vb >= 0xe0) ((v = vb - 0x100), s.pos++);
-    else v = readVal(s, depth + 1);
+    else if (vb >= 0xa0 && vb <= 0xbf) {
+      const vlen = vb & 0x1f;
+      s.pos++;
+      if (vlen > end - s.pos) throw new Error('Truncated MessagePack fixstr');
+      v = decodeStrictUtf8(buf, s.pos, vlen);
+      s.pos += vlen;
+    } else if (vb === 0xd9) {
+      if (s.pos + 1 >= end) throw new Error('Truncated MessagePack length');
+      const vlen = buf[s.pos + 1];
+      s.pos += 2;
+      if (vlen > end - s.pos) throw new Error('MessagePack byte/string length exceeds frame bytes');
+      v = decodeStrictUtf8(buf, s.pos, vlen);
+      s.pos += vlen;
+    } else if (vb === 0xcb) {
+      if (s.pos + 9 > end) throw new Error('Truncated MessagePack 64-bit number');
+      v = buf.readDoubleBE(s.pos + 1);
+      s.pos += 9;
+    } else v = readVal(s, depth + 1);
     if (k.length === 9 && k === '__proto__') {
       Object.defineProperty(obj, '__proto__', {
         value: v,

@@ -8,18 +8,19 @@ use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::QueueShard;
 use ahash::{AHashMap, AHashSet};
 use parking_lot::RwLockWriteGuard;
+use smallvec::SmallVec;
 use xqueue_core::codec::{encode_job_into, encode_job_record_into};
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{
-    AtomicFlowJobInput, CompactJobId, EventType, JobEvent, JobLocation, JobRecord, JobState,
-    now_ms,
+    AtomicFlowJobInput, CompactJobId, CompactStr, EventType, JobEvent, JobLocation, JobRecord,
+    JobState, now_ms,
 };
 
 struct PreparedEncodedFlowNode {
     sidx: usize,
-    queue: String,
+    queue: CompactStr,
     rec: JobRecord,
-    unmet: Vec<CompactJobId>,
+    unmet: SmallVec<[CompactJobId; 4]>,
     group_max_size: Option<usize>,
 }
 
@@ -50,13 +51,13 @@ impl ShardedMemoryEngine {
         self.validate_push_flow_graph(jobs)?;
         let now = now_ms();
 
-        let mut shard_indices: Vec<usize> =
+        let mut shard_indices: SmallVec<[usize; 8]> =
             jobs.iter().map(|j| self.queue_shard_idx(&j.queue)).collect();
         shard_indices.sort_unstable();
         shard_indices.dedup();
 
-        let mut locked_shards: Vec<(usize, RwLockWriteGuard<'_, QueueShard>)> =
-            Vec::with_capacity(shard_indices.len());
+        let mut locked_shards: SmallVec<[(usize, RwLockWriteGuard<'_, QueueShard>); 8]> =
+            SmallVec::with_capacity(shard_indices.len());
         for &sidx in &shard_indices {
             locked_shards.push((sidx, self.shards[sidx].write()));
         }
@@ -65,12 +66,19 @@ impl ShardedMemoryEngine {
         let (admitted_inputs, dedup_snapshots, dedup_events) =
             self.resolve_flow_root_dedup(taken, &mut locked_shards, now);
 
-        let mut prepared: Vec<PreparedEncodedFlowNode> = Vec::with_capacity(admitted_inputs.len());
-        let mut completion_pins = Vec::new();
+        let mut prepared: SmallVec<[PreparedEncodedFlowNode; 8]> =
+            SmallVec::with_capacity(admitted_inputs.len());
+        let mut completion_pins: SmallVec<[CompactJobId; 4]> = SmallVec::new();
         if !admitted_inputs.is_empty() {
             self.assert_flow_ids_available(&admitted_inputs)?;
-            let id_set: AHashSet<CompactJobId> =
-                admitted_inputs.iter().map(|n| n.id.clone()).collect();
+            let use_hash = admitted_inputs.len() > 16;
+            let id_set: Option<AHashSet<CompactJobId>> =
+                use_hash.then(|| admitted_inputs.iter().map(|n| n.id.clone()).collect());
+            let small_ids: SmallVec<[CompactJobId; 16]> = if use_hash {
+                SmallVec::new()
+            } else {
+                admitted_inputs.iter().map(|n| n.id.clone()).collect()
+            };
             {
                 let dep_c = self.dep_completions.read();
                 let comp = self.completed_jobs.read();
@@ -78,9 +86,13 @@ impl ShardedMemoryEngine {
                     let sidx = self.queue_shard_idx(&node.queue);
                     let qid = self.interner.intern_queue(&node.queue);
                     let group_max_size = node.input.group_max_size;
-                    let mut unmet = Vec::new();
+                    let mut unmet: SmallVec<[CompactJobId; 4]> = SmallVec::new();
                     for dep in &node.input.depends_on {
-                        if id_set.contains(dep) || (!dep_c.contains(dep) && !comp.contains(dep)) {
+                        let in_flow = match id_set.as_ref() {
+                            Some(set) => set.contains(dep),
+                            None => small_ids.iter().any(|x| x == dep),
+                        };
+                        if in_flow || (!dep_c.contains(dep) && !comp.contains(dep)) {
                             unmet.push(dep.clone());
                         } else {
                             completion_pins.push(dep.clone());
@@ -104,7 +116,7 @@ impl ShardedMemoryEngine {
                     };
                     prepared.push(PreparedEncodedFlowNode {
                         sidx,
-                        queue: node.queue,
+                        queue: CompactStr::from(node.queue),
                         rec,
                         unmet,
                         group_max_size,
@@ -112,7 +124,7 @@ impl ShardedMemoryEngine {
                 }
             }
 
-            let mut group_counts: AHashMap<(String, xqueue_core::GroupSym), usize> =
+            let mut group_counts: AHashMap<(CompactStr, xqueue_core::GroupSym), usize> =
                 AHashMap::new();
             for p in &prepared {
                 if p.rec.state == JobState::WaitingChildren {
@@ -123,7 +135,7 @@ impl ShardedMemoryEngine {
                         locked_shards
                             .iter()
                             .find(|(i, _)| *i == p.sidx)
-                            .and_then(|(_, sh)| sh.queues.get(&p.queue))
+                            .and_then(|(_, sh)| sh.queues.get(p.queue.as_str()))
                             .map(|q| q.groups.group_pending_count(gsym))
                             .unwrap_or(0)
                     });
@@ -151,12 +163,12 @@ impl ShardedMemoryEngine {
         out.reserve(128 + total_jobs * 640);
         write_flow_reply_header(out, total_jobs, req_id);
 
-        let mut notify_queues: AHashMap<String, usize> = AHashMap::new();
-        let mut per_q: AHashMap<String, Vec<CompactEvent>> = AHashMap::new();
+        let mut notify_queues: SmallVec<[(CompactStr, usize); 4]> = SmallVec::new();
+        let mut per_q: SmallVec<[(CompactStr, Vec<CompactEvent>); 4]> = SmallVec::new();
 
         for p in prepared {
             let PreparedEncodedFlowNode { sidx, queue: qname, rec, unmet, .. } = p;
-            let _ = encode_job_record_into(out, &rec, &qname, &self.interner);
+            let _ = encode_job_record_into(out, &rec, qname.as_str(), &self.interner);
 
             let id = rec.id.clone();
             let qid = rec.queue;
@@ -182,14 +194,14 @@ impl ShardedMemoryEngine {
                 .iter_mut()
                 .find(|(i, _)| *i == sidx)
                 .expect("shard locked");
-            let q = shard.get_or_create(&qname, qid);
+            let q = shard.get_or_create(qname.as_str(), qid);
             if let Some(dk) = dedup_key {
                 q.unique_keys.register(dk, id.clone(), dedup_ttl, now);
             }
             let slot = q.slab.insert(rec);
             q.enqueue_slot(slot, now, has_unmet, false);
             for dep in &unmet {
-                self.add_reverse_dep(shard, sidx, dep.clone(), (qname.clone(), id.clone()));
+                self.add_reverse_dep(shard, sidx, dep.clone(), (qname.as_str().to_string(), id.clone()));
             }
             let loc = if has_unmet {
                 JobLocation::waiting_deps(sidx, qid, slot)
@@ -206,28 +218,29 @@ impl ShardedMemoryEngine {
                     .write()
                     .entry(pid)
                     .or_default()
-                    .push((id.clone(), qname.clone()));
+                    .push((id.clone(), qname.as_str().to_string()));
             }
             if ready {
-                *notify_queues.entry(qname.clone()).or_insert(0) += 1;
+                if let Some((_, cnt)) = notify_queues.iter_mut().find(|(k, _)| *k == qname) {
+                    *cnt += 1;
+                } else {
+                    notify_queues.push((qname.clone(), 1));
+                }
             }
-            let list = per_q.entry(qname).or_default();
+            let list = if let Some((_, evs)) = per_q.iter_mut().find(|(k, _)| *k == qname) {
+                evs
+            } else {
+                per_q.push((qname, Vec::with_capacity(4)));
+                &mut per_q.last_mut().unwrap().1
+            };
             list.push(CompactEvent {
-                event_type: EventType::Pushed,
-                timestamp: now,
-                seq: 0,
-                job_id: id.clone(),
-                name_id: Some(name_id),
-                group_sym: gsym,
+                event_type: EventType::Pushed, timestamp: now, seq: 0,
+                job_id: id.clone(), name_id: Some(name_id), group_sym: gsym, data_msgpack: None,
             });
             if is_waiting_children {
                 list.push(CompactEvent {
-                    event_type: EventType::WaitingChildren,
-                    timestamp: now,
-                    seq: 0,
-                    job_id: id,
-                    name_id: None,
-                    group_sym: gsym,
+                    event_type: EventType::WaitingChildren, timestamp: now, seq: 0,
+                    job_id: id, name_id: None, group_sym: gsym, data_msgpack: None,
                 });
             }
         }
@@ -253,10 +266,10 @@ impl ShardedMemoryEngine {
         if admitted_count > 0 {
             self.throughput.inc_push(admitted_count as u64);
             for (qname, evs) in per_q {
-                self.emit_compact_batch(&qname, evs);
+                self.emit_compact_batch(qname.as_str(), evs);
             }
             for (qname, cnt) in notify_queues {
-                self.waiters.notify(&qname, cnt);
+                self.waiters.notify(qname.as_str(), cnt);
             }
         }
         Ok(())
@@ -265,8 +278,7 @@ impl ShardedMemoryEngine {
 
 #[inline]
 fn write_flow_reply_header(out: &mut Vec<u8>, total_jobs: usize, req_id: Option<&str>) {
-    let fields = if req_id.is_some() { 3 } else { 2 };
-    let _ = rmp::encode::write_map_len(out, fields);
+    let _ = rmp::encode::write_map_len(out, if req_id.is_some() { 3 } else { 2 });
     let _ = rmp::encode::write_str(out, "ok");
     let _ = rmp::encode::write_bool(out, true);
     let _ = rmp::encode::write_str(out, "data");

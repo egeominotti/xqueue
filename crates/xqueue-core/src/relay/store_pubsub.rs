@@ -9,9 +9,12 @@ use super::types::{
     RelayRetainedEntry, RelayRetainedPayload,
 };
 use crate::error::{RelayError, RelayErrorCode};
-use crate::id::generate_uuid_v7_string_at;
+use crate::id::{CompactJobId, generate_job_id_at};
 use crate::slab::CompactStr;
 use smallvec::SmallVec;
+
+/// Return payload for zero-alloc compact relay publish: `((mid, nodes, endpoints), deliveries)`.
+pub type CompactPublishOutcome = ((CompactJobId, usize, usize), SmallVec<[RelayDeliveryEvent; 2]>);
 
 impl RelayStore {
     pub fn add_subscription(
@@ -116,20 +119,37 @@ impl RelayStore {
         now: i64,
         emit_events: bool,
     ) -> Result<(RelayPublishResult, SmallVec<[RelayDeliveryEvent; 2]>), RelayError> {
+        let ((mid, nodes, endpoints), evs) = self.publish_compact(
+            namespace, topic, CompactStr::from(data), retain_ms, max_size, now, emit_events,
+        )?;
+        Ok((RelayPublishResult { mid: mid.to_string_owned(), nodes, endpoints }, evs))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_compact(
+        &mut self,
+        namespace: &str,
+        topic: &str,
+        data: CompactStr,
+        retain_ms: i64,
+        max_size: usize,
+        now: i64,
+        emit_events: bool,
+    ) -> Result<CompactPublishOutcome, RelayError> {
         let ns = validate_relay_id_ref(namespace, "namespace")?;
         validate_relay_topic(topic)?;
         let cap = max_size.min(DEFAULT_RELAY_MAX_MESSAGE_SIZE);
-        if data.len() > cap {
+        if data.as_str().len() > cap {
             return Err(RelayError::new(
                 RelayErrorCode::DataTooLarge,
-                format!("payload {} bytes exceeds maximum {cap} bytes", data.len()),
+                format!("payload {} bytes exceeds maximum {cap} bytes", data.as_str().len()),
             ));
         }
 
-        let mid = generate_uuid_v7_string_at(now);
+        let mid = generate_job_id_at(now);
         if !self.namespaces.contains_key(ns) {
             if retain_ms <= 0 {
-                return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, SmallVec::new()));
+                return Ok(((mid, 0, 0), SmallVec::new()));
             }
             self.namespaces.entry(ns.to_string()).or_default();
         }
@@ -140,15 +160,14 @@ impl RelayStore {
                 topic.to_string(),
                 RelayRetainedEntry {
                     topic: topic.to_string(),
-                    mid: mid.clone(),
+                    mid: mid.to_string_owned(),
                     ts: now,
                     expires_at: now.saturating_add(retain_ms),
-                    data: data.clone(),
+                    data: data.as_str().to_string(),
                 },
             );
         }
 
-        // Collect matched live (node_id, endpoint_id) pairs on the stack (zero BTreeMap/BTreeSet!).
         let mut matches: SmallVec<[(CompactStr, CompactStr); 8]> = SmallVec::new();
         if let Some(targets) = bucket.exact_index.get(topic) {
             for (nid, ep) in targets {
@@ -171,25 +190,25 @@ impl RelayStore {
         }
 
         if matches.is_empty() {
-            return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, SmallVec::new()));
+            return Ok(((mid, 0, 0), SmallVec::new()));
         }
         if matches.len() == 1 {
             let (nid, ep) = matches.pop().unwrap();
+            let mut eps = SmallVec::new();
+            eps.push(ep);
             let (delivered, ev_opt) = push_node_inbox(
-                bucket, ns, nid.as_str(), vec![ep.into_string()], &mid, topic, data, now, emit_events,
+                bucket, ns, nid.as_str(), eps, mid.clone(), topic, data, now, emit_events,
             );
             if delivered {
                 let mut evs = SmallVec::new();
                 if let Some(e) = ev_opt { evs.push(e); }
-                return Ok((RelayPublishResult { mid, nodes: 1, endpoints: 1 }, evs));
+                return Ok(((mid, 1, 1), evs));
             }
-            return Ok((RelayPublishResult { mid, nodes: 0, endpoints: 0 }, SmallVec::new()));
+            return Ok(((mid, 0, 0), SmallVec::new()));
         }
 
         matches.sort_unstable_by(|a, b| {
-            a.0.as_str()
-                .cmp(b.0.as_str())
-                .then_with(|| a.1.as_str().cmp(b.1.as_str()))
+            a.0.as_str().cmp(b.0.as_str()).then_with(|| a.1.as_str().cmp(b.1.as_str()))
         });
         matches.dedup_by(|a, b| a.0.as_str() == b.0.as_str() && a.1.as_str() == b.1.as_str());
 
@@ -202,11 +221,11 @@ impl RelayStore {
             while end < matches.len() && matches[end].0.as_str() == matches[idx].0.as_str() {
                 end += 1;
             }
-            let endpoint_ids: Vec<String> =
-                matches[idx..end].iter().map(|(_, ep)| ep.as_str().to_string()).collect();
+            let endpoint_ids: SmallVec<[CompactStr; 2]> =
+                matches[idx..end].iter().map(|(_, ep)| ep.clone()).collect();
             let ep_len = endpoint_ids.len();
             let (delivered, ev_opt) = push_node_inbox(
-                bucket, ns, matches[idx].0.as_str(), endpoint_ids, &mid, topic, data.clone(), now, emit_events,
+                bucket, ns, matches[idx].0.as_str(), endpoint_ids, mid.clone(), topic, data.clone(), now, emit_events,
             );
             if delivered {
                 total_nodes += 1;
@@ -215,8 +234,7 @@ impl RelayStore {
             }
             idx = end;
         }
-
-        Ok((RelayPublishResult { mid, nodes: total_nodes, endpoints: total_endpoints }, events))
+        Ok(((mid, total_nodes, total_endpoints), events))
     }
 
     pub fn read_inbox(
@@ -232,38 +250,21 @@ impl RelayStore {
         let Some(node) = self.namespaces.get(&ns).and_then(|b| b.nodes.get(&nid)) else { return Ok(Vec::new()); };
         if node.inbox.is_empty() { return Ok(Vec::new()); }
         let cap = if limit == 0 { usize::MAX } else { limit };
-        Ok(node.inbox.iter().filter(|e| e.seq > after_seq).take(cap).map(|e| (**e).clone()).collect())
+        Ok(node.inbox.iter().filter(|e| e.seq > after_seq).take(cap).map(|e| e.to_inbox_entry()).collect())
     }
 
-    pub fn ack(
-        &mut self,
-        namespace: &str,
-        node_id: &str,
-        up_to_seq: u64,
-        _now: i64,
-    ) -> Result<usize, RelayError> {
+    pub fn ack(&mut self, namespace: &str, node_id: &str, up_to_seq: u64, _now: i64) -> Result<usize, RelayError> {
         let ns = validate_relay_id_ref(namespace, "namespace")?;
         let nid = validate_relay_id_ref(node_id, "nodeId")?;
-        let Some(node) = self
-            .namespaces
-            .get_mut(ns)
-            .and_then(|b| b.nodes.get_mut(nid))
-        else {
-            return Ok(0);
-        };
+        let Some(node) = self.namespaces.get_mut(ns).and_then(|b| b.nodes.get_mut(nid)) else { return Ok(0); };
         let mut acked = 0usize;
-        while let Some(front) = node.inbox.front() {
-            if front.seq <= up_to_seq {
-                node.inbox.pop_front();
-                acked += 1;
-            } else {
-                break;
-            }
+        while node.inbox.front().is_some_and(|f| f.seq <= up_to_seq) {
+            node.inbox.pop_front();
+            acked += 1;
         }
         Ok(acked)
     }
 
-    /// Delete a retained topic message, returning `(was_unexpired, removed)` matching `relayStore.ts:243-251`.
     pub fn delete_retained_with_status(
         &mut self,
         namespace: &str,
@@ -272,11 +273,7 @@ impl RelayStore {
     ) -> Result<(bool, bool), RelayError> {
         let ns = validate_relay_id(namespace, "namespace")?;
         validate_relay_topic(topic)?;
-        let existing = self
-            .namespaces
-            .get_mut(&ns)
-            .and_then(|b| b.retained.remove(topic));
-        let Some(entry) = existing else {
+        let Some(entry) = self.namespaces.get_mut(&ns).and_then(|b| b.retained.remove(topic)) else {
             return Ok((false, false));
         };
         let was_unexpired = entry.expires_at == 0 || entry.expires_at > now;
@@ -284,12 +281,7 @@ impl RelayStore {
         Ok((was_unexpired, true))
     }
 
-    pub fn delete_retained(
-        &mut self,
-        namespace: &str,
-        topic: &str,
-        now: i64,
-    ) -> Result<bool, RelayError> {
+    pub fn delete_retained(&mut self, namespace: &str, topic: &str, now: i64) -> Result<bool, RelayError> {
         Ok(self.delete_retained_with_status(namespace, topic, now)?.0)
     }
 }

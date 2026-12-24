@@ -74,14 +74,14 @@ impl PersistenceSink for SqliteStore {
         remove_on_complete: bool,
         pin_dep_completion: bool,
     ) -> XResult<()> {
-        self.mark_completed_impl(
-            job_id,
-            queue,
-            completed_at,
-            result_msgpack,
-            remove_on_complete,
-            pin_dep_completion,
-        )
+        self.mark_completed_impl(job_id, queue, completed_at, result_msgpack, remove_on_complete, pin_dep_completion)
+    }
+
+    fn mark_completed_batch(
+        &self,
+        items: &[(CompactJobId, String, i64, Option<Box<[u8]>>, bool, bool)],
+    ) -> XResult<()> {
+        self.mark_completed_batch_impl(items)
     }
 
     fn commit_failed_job(
@@ -166,6 +166,17 @@ impl PersistenceSink for SqliteStore {
         ts: i64,
     ) -> XResult<()> {
         self.record_metric_bucket_impl(queue, metric_type, minute, ts)
+    }
+
+    fn record_metric_bucket_n(
+        &self,
+        queue: &str,
+        metric_type: &str,
+        minute: i64,
+        ts: i64,
+        count: u64,
+    ) -> XResult<()> {
+        self.record_metric_bucket_n_impl(queue, metric_type, minute, ts, count)
     }
 
     fn load_job(&self, job_id: &CompactJobId) -> XResult<Option<Job>> {

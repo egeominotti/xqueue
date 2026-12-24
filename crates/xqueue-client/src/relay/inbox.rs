@@ -75,7 +75,7 @@ impl RelayClient {
                     while let Ok(ev) = live.recv().await {
                         if ev.entry.seq > last_seq {
                             last_seq = ev.entry.seq;
-                            if tx.send((*ev.entry).clone()).is_err() {
+                            if tx.send(ev.entry.to_inbox_entry()).is_err() {
                                 break;
                             }
                         }

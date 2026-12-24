@@ -4,15 +4,15 @@
 
 use super::fast_frame_build::{
     K_ATTEMPTS, K_COUNT, K_DATA, K_DELAY, K_DURABLE, K_ID, K_IDS, K_JOBS, K_LIFO, K_LOCK_TTL,
-    K_MAX_SIZE, K_NAME, K_NAMESPACE, K_NODE_ID, K_OWNER, K_PRIORITY, K_QUEUE, K_REQ_ID,
+    K_MAX_SIZE, K_NAME, K_NAMESPACE, K_NODE_ID, K_OWNER, K_PRIORITY, K_QUEUE, K_REQ_ID, K_RESULTS,
     K_RETAIN_MS, K_TAGS, K_TIMEOUT, K_TOKEN, K_TOKENS, K_TOPIC, K_UP_TO_SEQ, K_WEIGHT,
     ScannedFastFields, build_fast_frame,
 };
 use super::fast_job_input::{read_fast_flow_array, read_fast_job_array};
 use super::fast_readers::{
     MAX_FAST_DATA_BYTES, read_compact_id_array, read_map_len, read_nil_or_ext0, read_number_f64,
-    read_opt_str_array, read_plain_job_array, read_safe_nonneg_i64, read_str, read_str_array,
-    read_str_bytes,
+    read_opt_msgpack_slice_array, read_opt_str_array, read_plain_job_array, read_safe_nonneg_i64,
+    read_str, read_str_array, read_str_bytes,
 };
 use super::scanner::scan_msgpack_value_flags;
 use crate::id::CompactJobId;
@@ -66,6 +66,7 @@ pub enum FastFrame<'a> {
     PlainAckBatch {
         ids: Vec<CompactJobId>,
         tokens: Option<Vec<Option<&'a str>>>,
+        results: Option<Vec<Option<&'a [u8]>>>,
         req_id: Option<&'a str>,
     },
     RelayPublish {
@@ -112,6 +113,7 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
     let mut flow_jobs: Option<Vec<AtomicFlowJobInput>> = None;
     let mut ids_batch: Option<Vec<CompactJobId>> = None;
     let mut tokens_batch: Option<Vec<Option<&'a str>>> = None;
+    let mut results_batch: Option<Vec<Option<&'a [u8]>>> = None;
     let mut tags: Option<Vec<&'a str>> = None;
     let mut namespace: Option<&'a str> = None;
     let mut topic: Option<&'a str> = None;
@@ -131,7 +133,7 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
         let Some(key) = read_str_bytes(buf, &mut pos) else {
             return FastFrame::Fallback;
         };
-        if matches!(key, b"result" | b"results" | b"removeOnCompletes" | b"removeOnComplete") {
+        if matches!(key, b"result" | b"removeOnCompletes" | b"removeOnComplete") {
             return FastFrame::Fallback;
         }
         if read_nil_or_ext0(buf, &mut pos) {
@@ -207,6 +209,7 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
             }
             b"ids" => { seen |= K_IDS; ids_batch = Some(match read_compact_id_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }); }
             b"tokens" => { seen |= K_TOKENS; tokens_batch = Some(match read_opt_str_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }); }
+            b"results" => { seen |= K_RESULTS; results_batch = Some(match read_opt_msgpack_slice_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }); }
             b"tags" => { seen |= K_TAGS; tags = Some(match read_str_array(buf, &mut pos) { Some(v) => v, None => return FastFrame::Fallback }); }
             b"id" => { seen |= K_ID; id = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }); }
             b"token" => { seen |= K_TOKEN; token = Some(match read_str(buf, &mut pos) { Some(s) => s, None => return FastFrame::Fallback }); }
@@ -278,8 +281,8 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
     let Some(cmd) = cmd else { return FastFrame::Fallback };
     build_fast_frame(ScannedFastFields {
         seen, cmd, req_id, queue, id, token, owner, lock_ttl_ms, count, job_name,
-        data_slice, data_str, jobs_batch, rich_jobs_batch, flow_jobs, ids_batch, tokens_batch, tags,
-        namespace, topic, node_id, retain_ms, max_size, up_to_seq,
+        data_slice, data_str, jobs_batch, rich_jobs_batch, flow_jobs, ids_batch, tokens_batch,
+        results_batch, tags, namespace, topic, node_id, retain_ms, max_size, up_to_seq,
         priority, delay, max_attempts, timeout, lifo, durable, weight,
     })
 }

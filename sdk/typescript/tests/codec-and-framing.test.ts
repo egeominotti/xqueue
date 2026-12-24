@@ -10,6 +10,7 @@ import {
   validateMessagePackFrame,
 } from '../src/index.js';
 import { serializeCommand } from '../src/serialization.js';
+import { markTrustedEnvelope } from '../src/serialization-fast.js';
 
 describe('MessagePack codec', () => {
   test('round-trips primitives, nested objects, arrays, dates, and binary values', () => {
@@ -171,5 +172,81 @@ describe('Command serialization & FrameParser', () => {
 
     // Zero-length header rejected
     expect(() => parser.addData(Buffer.from([0, 0, 0, 0]))).toThrow(ConnectionClosedError);
+  });
+
+  test('trusted envelope fast paths match wire contract and still validate user payloads', () => {
+    const pushb = {
+      cmd: 'PUSHB',
+      queue: 'q-fast',
+      jobs: [
+        { name: 'a', data: { ok: 1, nested: [true, null] } },
+        { name: 'b', data: undefined },
+        { name: 'c', data: null },
+      ],
+    };
+    markTrustedEnvelope(pushb, 'PUSHB_PLAIN');
+    const decPush = decodeFrame(serializeCommand(pushb, 'r-p').subarray(4)) as Record<string, unknown>;
+    expect(decPush).toEqual({
+      cmd: 'PUSHB',
+      queue: 'q-fast',
+      jobs: [{ name: 'a', data: { ok: 1, nested: [true, null] } }, { name: 'b' }, { name: 'c', data: null }],
+      reqId: 'r-p',
+    });
+
+    // User payload inside trusted PUSHB_PLAIN is still strictly validated
+    const badPushb = { cmd: 'PUSHB', queue: 'q-fast', jobs: [{ name: 'bad', data: { n: 1n } }] };
+    markTrustedEnvelope(badPushb, 'PUSHB_PLAIN');
+    expect(() => serializeCommand(badPushb, 'r-bad')).toThrow(SerializationError);
+
+    const ackRes = {
+      cmd: 'ACKB',
+      ids: ['id-1', 'id-2', 'id-3'],
+      tokens: ['t-1', 't-2', 't-3'],
+      results: [{ v: 1 }, null, 'done'],
+    };
+    markTrustedEnvelope(ackRes, 'ACKB_RESULTS');
+    const decAck = decodeFrame(serializeCommand(ackRes, 'r-a').subarray(4)) as Record<string, unknown>;
+    expect(decAck).toEqual({
+      cmd: 'ACKB',
+      ids: ['id-1', 'id-2', 'id-3'],
+      tokens: ['t-1', 't-2', 't-3'],
+      results: [{ v: 1 }, null, 'done'],
+      reqId: 'r-a',
+    });
+
+    const badAckRes = { cmd: 'ACKB', ids: ['id-1'], tokens: ['t-1'], results: [undefined] };
+    markTrustedEnvelope(badAckRes, 'ACKB_RESULTS');
+    expect(() => serializeCommand(badAckRes, 'r-a2')).toThrow(SerializationError);
+
+    const relPub = {
+      cmd: 'RelayPublish',
+      namespace: 'ns',
+      topic: 'events.tick',
+      data: '{"i":1}',
+      retainMs: 60_000,
+      maxSize: 65_536,
+    };
+    markTrustedEnvelope(relPub, 'RELAY_PUB');
+    const decRel = decodeFrame(serializeCommand(relPub, 'r-r').subarray(4)) as Record<string, unknown>;
+    expect(decRel).toEqual({ ...relPub, reqId: 'r-r' });
+  });
+
+  test('readMap inline fast paths decode empty arrays, ASCII/UTF-8 fixstr, str8 UUIDs, and float64 timestamps', () => {
+    const sample = {
+      id: '0196a1b2-c3d4-7e5f-8000-00000000abcd', // 36-byte str8 (0xd9)
+      queue: 'orders', // fixstr ASCII
+      utf8Short: 'café🚀', // fixstr UTF-8
+      utf8Str8: '日本語テスト-'.repeat(6), // str8 UTF-8 (>31 bytes)
+      tags: [], // 0x90 empty array
+      createdAt: 1_766_500_000_123, // 0xcb float64
+      startedAt: 1_766_500_000_456,
+    };
+    expect(decodeMessagePackFrame(encodeMessagePack(sample))).toEqual(sample);
+
+    // Invalid UTF-8 inside str8 value of a map must still throw
+    const badMapStr8 = Buffer.concat([
+      Buffer.from([0x81, 0xa1, 0x61, 0xd9, 0x02, 0xff, 0xfe]),
+    ]);
+    expect(() => decodeMessagePackFrame(badMapStr8)).toThrow(/UTF-8/);
   });
 });

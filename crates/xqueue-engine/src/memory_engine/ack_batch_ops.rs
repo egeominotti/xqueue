@@ -43,11 +43,14 @@ impl ShardedMemoryEngine {
             ));
         }
 
-        if results.is_none() && remove_on_completes.is_none() && !self.persistence.is_persistent() {
+        if remove_on_completes.is_none() {
             let tok_refs: Option<Vec<Option<&str>>> = tokens
                 .as_ref()
                 .map(|v| v.iter().map(|o| o.as_deref()).collect());
-            return self.ack_batch_fast_memory(ids, tok_refs.as_deref());
+            let res_refs: Option<Vec<Option<&[u8]>>> = results
+                .as_ref()
+                .map(|v| v.iter().map(|o| o.as_deref()).collect());
+            return self.ack_batch_fast_inner(ids, tok_refs.as_deref(), res_refs.as_deref());
         }
 
         let mut outcome = BatchAckOutcome::default();
@@ -70,11 +73,12 @@ impl ShardedMemoryEngine {
         Ok(outcome)
     }
 
-    /// Zero-String-allocation borrowed-token `ACKB` entry point for `FastFrame::PlainAckBatch`.
+    /// Zero-String-allocation borrowed-token/result `ACKB` entry point for `FastFrame::PlainAckBatch`.
     pub(crate) fn ack_batch_plain_sync(
         &self,
         ids: Vec<CompactJobId>,
         tokens: Option<&[Option<&str>]>,
+        results: Option<&[Option<&[u8]>]>,
     ) -> XResult<BatchAckOutcome> {
         if ids.len() > MAX_BATCH_COMMAND_ITEMS {
             return Err(XQueueError::validation(format!(
@@ -89,21 +93,14 @@ impl ShardedMemoryEngine {
                 "ACKB tokens length must match ids length",
             ));
         }
-        if !self.persistence.is_persistent() {
-            return self.ack_batch_fast_memory(ids, tokens);
+        if let Some(rs) = results
+            && rs.len() != ids.len()
+        {
+            return Err(XQueueError::validation(
+                "ACKB results length must match ids length",
+            ));
         }
-        let mut outcome = BatchAckOutcome::default();
-        for (idx, id) in ids.into_iter().enumerate() {
-            let tok = tokens.and_then(|ts| ts.get(idx).copied().flatten());
-            match self.ack_sync(&id, None, tok, None)? {
-                TransitionOutcome::Applied => {}
-                TransitionOutcome::AlreadyFinalized => {
-                    outcome.ignored_ids.push(id.to_string_owned());
-                    outcome.ignored_indices.push(idx);
-                }
-            }
-        }
-        Ok(outcome)
+        self.ack_batch_fast_inner(ids, tokens, results)
     }
 
     /// Resolve all jobs waiting on `completed_id` across shards and promote those whose deps are all satisfied.

@@ -8,13 +8,25 @@ use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
-use xqueue_core::{CompactJobId, CompactStr, PlainJobInput, shard_index};
+use xqueue_core::{CompactBytes, CompactJobId, CompactStr, PlainJobInput, shard_index};
 
 #[repr(align(64))]
 struct CachePaddedBool(AtomicBool);
 
 #[repr(align(64))]
 struct CachePaddedU64(AtomicU64);
+
+#[repr(align(64))]
+struct ShardHotState {
+    hot: AtomicU32,
+    hits: AtomicU8,
+}
+
+impl ShardHotState {
+    fn new() -> Self {
+        Self { hot: AtomicU32::new(0), hits: AtomicU8::new(0) }
+    }
+}
 
 pub(super) struct PullBatchMsg {
     pub(super) from: usize,
@@ -54,6 +66,7 @@ pub(super) enum CoreMsg {
         generation: u32,
         ids: Vec<CompactJobId>,
         tokens: Option<Vec<Option<CompactStr>>>,
+        results: Option<Vec<Option<CompactBytes>>>,
         req_id: Option<CompactStr>,
     },
     ReplyFrame {
@@ -70,10 +83,8 @@ pub(super) struct CoreMesh {
     has_overflow: Vec<AtomicBool>,
     pending_mask: Box<[CachePaddedU64]>,
     sleeping: Box<[CachePaddedBool]>,
-    shard_hot: [AtomicU32; 64],
-    shard_hits: [AtomicU8; 64],
-    proc_hot: [AtomicU32; 64],
-    proc_hits: [AtomicU8; 64],
+    shard_state: Box<[ShardHotState; 64]>,
+    proc_state: Box<[ShardHotState; 64]>,
     notifiers: Vec<Arc<EventFdNotifier>>,
 }
 
@@ -103,10 +114,8 @@ impl CoreMesh {
             has_overflow,
             pending_mask: pending_mask.into_boxed_slice(),
             sleeping: sleeping.into_boxed_slice(),
-            shard_hot: std::array::from_fn(|_| AtomicU32::new(0)),
-            shard_hits: std::array::from_fn(|_| AtomicU8::new(0)),
-            proc_hot: std::array::from_fn(|_| AtomicU32::new(0)),
-            proc_hits: std::array::from_fn(|_| AtomicU8::new(0)),
+            shard_state: Box::new(std::array::from_fn(|_| ShardHotState::new())),
+            proc_state: Box::new(std::array::from_fn(|_| ShardHotState::new())),
             notifiers,
         }
     }
@@ -138,24 +147,22 @@ impl CoreMesh {
         if target == worker_id || active_conns <= 2 {
             return false;
         }
-        let sidx = shard_index(queue, 64);
-        let rem = self.shard_hot[sidx].load(Ordering::Relaxed);
+        let st = &self.shard_state[shard_index(queue, 64)];
+        let rem = st.hot.load(Ordering::Relaxed);
         if rem > 0 {
-            self.shard_hot[sidx].store(rem - 1, Ordering::Relaxed);
+            st.hot.store(rem - 1, Ordering::Relaxed);
             return true;
         }
         if contended {
-            let hits = self.shard_hits[sidx].fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            let hits = st.hits.fetch_add(1, Ordering::Relaxed).saturating_add(1);
             if hits >= 4 {
-                self.shard_hits[sidx].store(0, Ordering::Relaxed);
-                self.shard_hot[sidx].store(2048, Ordering::Relaxed);
+                st.hits.store(0, Ordering::Relaxed);
+                st.hot.store(2048, Ordering::Relaxed);
                 return true;
             }
         } else {
-            let h = self.shard_hits[sidx].load(Ordering::Relaxed);
-            if h > 0 {
-                self.shard_hits[sidx].store(h - 1, Ordering::Relaxed);
-            }
+            let h = st.hits.load(Ordering::Relaxed);
+            if h > 0 { st.hits.store(h - 1, Ordering::Relaxed); }
         }
         false
     }
@@ -172,24 +179,22 @@ impl CoreMesh {
         if target == worker_id || active_conns <= 2 {
             return false;
         }
-        let pidx = id.shard_for(64);
-        let rem = self.proc_hot[pidx].load(Ordering::Relaxed);
+        let st = &self.proc_state[id.shard_for(64)];
+        let rem = st.hot.load(Ordering::Relaxed);
         if rem > 0 {
-            self.proc_hot[pidx].store(rem - 1, Ordering::Relaxed);
+            st.hot.store(rem - 1, Ordering::Relaxed);
             return true;
         }
         if contended {
-            let hits = self.proc_hits[pidx].fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            let hits = st.hits.fetch_add(1, Ordering::Relaxed).saturating_add(1);
             if hits >= 4 {
-                self.proc_hits[pidx].store(0, Ordering::Relaxed);
-                self.proc_hot[pidx].store(2048, Ordering::Relaxed);
+                st.hits.store(0, Ordering::Relaxed);
+                st.hot.store(2048, Ordering::Relaxed);
                 return true;
             }
         } else {
-            let h = self.proc_hits[pidx].load(Ordering::Relaxed);
-            if h > 0 {
-                self.proc_hits[pidx].store(h - 1, Ordering::Relaxed);
-            }
+            let h = st.hits.load(Ordering::Relaxed);
+            if h > 0 { st.hits.store(h - 1, Ordering::Relaxed); }
         }
         false
     }

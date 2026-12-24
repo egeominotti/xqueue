@@ -14,6 +14,7 @@ mod codec;
 pub mod config;
 mod cron_webhook_ops;
 mod group_commit;
+mod job_complete_ops;
 mod job_state_ops;
 mod job_upsert;
 mod job_write_ops;

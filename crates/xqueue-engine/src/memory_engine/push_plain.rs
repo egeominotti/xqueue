@@ -49,6 +49,7 @@ impl ShardedMemoryEngine {
                 job_id: id.clone(),
                 name_id: Some(name_id),
                 group_sym: None,
+                data_msgpack: None,
             },
         );
         if !is_delayed {
@@ -123,6 +124,7 @@ impl ShardedMemoryEngine {
                     job_id: id.clone(),
                     name_id: Some(name_id),
                     group_sym: None,
+                    data_msgpack: None,
                 });
                 ids.push(id);
             }
@@ -141,6 +143,7 @@ impl ShardedMemoryEngine {
                     job_id: id.clone(),
                     name_id: Some(name_id),
                     group_sym: None,
+                    data_msgpack: None,
                 });
                 ids.push(id);
                 persisted_views.push(rec.to_job_view(&self.interner));

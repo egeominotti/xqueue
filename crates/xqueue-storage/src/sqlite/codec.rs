@@ -219,13 +219,8 @@ pub(crate) fn patch_extended_options(
     id_str: &str,
     mutate: impl FnOnce(&mut ExtendedOptionsBlob),
 ) -> rusqlite::Result<Option<Vec<u8>>> {
-    let existing: Option<Option<Vec<u8>>> = conn
-        .query_row(
-            "SELECT extended_options FROM jobs WHERE id = ?1",
-            [id_str],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let mut stmt = conn.prepare_cached("SELECT extended_options FROM jobs WHERE id = ?1")?;
+    let existing: Option<Option<Vec<u8>>> = stmt.query_row([id_str], |r| r.get(0)).optional()?;
     let Some(raw_opt) = existing else {
         return Ok(None);
     };

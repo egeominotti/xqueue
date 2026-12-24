@@ -1,5 +1,7 @@
+use crate::id::CompactJobId;
 use crate::slab::CompactStr;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 use std::sync::Arc;
 
 pub const MAX_RELAY_ID_LENGTH: usize = 256;
@@ -110,10 +112,44 @@ pub struct RelayPublishResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactRelayEntry {
+    pub seq: u64,
+    pub mid: CompactJobId,
+    pub topic: CompactStr,
+    pub data: CompactStr,
+    pub ts: i64,
+    pub endpoint_ids: SmallVec<[CompactStr; 2]>,
+}
+
+impl CompactRelayEntry {
+    pub fn to_inbox_entry(&self) -> RelayInboxEntry {
+        RelayInboxEntry {
+            seq: self.seq,
+            mid: self.mid.to_string_owned(),
+            topic: self.topic.as_str().to_string(),
+            data: self.data.as_str().to_string(),
+            ts: self.ts,
+            endpoint_ids: self.endpoint_ids.iter().map(|s| s.as_str().to_string()).collect(),
+        }
+    }
+
+    pub fn from_inbox_entry(e: RelayInboxEntry) -> Self {
+        Self {
+            seq: e.seq,
+            mid: CompactJobId::from_str_smart(&e.mid),
+            topic: CompactStr::from(e.topic),
+            data: CompactStr::from(e.data),
+            ts: e.ts,
+            endpoint_ids: e.endpoint_ids.into_iter().map(CompactStr::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayDeliveryEvent {
     pub namespace: CompactStr,
     pub node_id: CompactStr,
-    pub entry: Arc<RelayInboxEntry>,
+    pub entry: Arc<CompactRelayEntry>,
     pub backlog: usize,
     pub dropped: u64,
 }

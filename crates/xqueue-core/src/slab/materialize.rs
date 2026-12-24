@@ -49,7 +49,7 @@ impl JobRecord {
             attempts_started: (attempts_started_val > 0).then_some(attempts_started_val),
             max_attempts: self.max_attempts_u32(),
             backoff: self.backoff_f64(),
-            backoff_config: ex.and_then(|e| e.backoff_config.clone()),
+            backoff_config: ex.and_then(|e| e.backoff_config.as_deref().cloned()),
             ttl: ex.and_then(|e| e.ttl),
             timeout: ex.and_then(|e| e.timeout),
             unique_key: ex.and_then(|e| e.unique_key.as_deref().map(str::to_string)),
@@ -71,7 +71,7 @@ impl JobRecord {
             stacktrace: ex.and_then(|e| e.stacktrace.clone()),
             remove_on_complete: self.remove_on_complete_policy(),
             remove_on_fail: self.remove_on_fail_policy(),
-            repeat: ex.and_then(|e| e.repeat.clone()),
+            repeat: ex.and_then(|e| e.repeat.as_deref().cloned()),
             last_heartbeat: self.last_heartbeat(),
             stall_timeout: ex.and_then(|e| e.stall_timeout),
             stall_count: self.stall_count as u32,
@@ -108,7 +108,7 @@ impl JobRecord {
             processed_by: processed_by.map(|c| c.into_string()),
             checkpoint_result_msgpack: ex.and_then(|e| e.checkpoint_result_msgpack.clone()),
             deferred_failure: ex.and_then(|e| e.deferred_failure.as_deref().map(str::to_string)),
-            telemetry: ex.and_then(|e| e.telemetry.clone()),
+            telemetry: ex.and_then(|e| e.telemetry.as_deref().cloned()),
             timeline,
             state: None,
             returnvalue_msgpack: None,
@@ -182,7 +182,7 @@ impl JobRecord {
             ex.backoff_overflow = Some(backoff_val);
         }
         ex.attempts_started = job.attempts_started.unwrap_or(0);
-        ex.backoff_config = job.backoff_config;
+        ex.backoff_config = job.backoff_config.map(Box::new);
         ex.ttl = job.ttl;
         ex.timeout = job.timeout;
         ex.stall_timeout = job.stall_timeout;
@@ -198,7 +198,7 @@ impl JobRecord {
         }
         ex.progress_message = job.progress_message.map(Into::into);
         ex.stacktrace = job.stacktrace;
-        ex.repeat = job.repeat;
+        ex.repeat = job.repeat.map(Box::new);
         ex.stack_trace_limit = job.stack_trace_limit;
         ex.keep_logs = job.keep_logs;
         ex.size_limit = job.size_limit;
@@ -210,8 +210,8 @@ impl JobRecord {
         ex.processed_by = job.processed_by.map(Into::into);
         ex.checkpoint_result_msgpack = job.checkpoint_result_msgpack;
         ex.deferred_failure = job.deferred_failure.map(Into::into);
-        ex.telemetry = job.telemetry;
-        ex.timeline = smallvec::SmallVec::from_vec(job.timeline);
+        ex.telemetry = job.telemetry.map(Box::new);
+        ex.timeline = job.timeline;
         ex.group_fifo_order = job.group_fifo_order;
         if !matches!(job.remove_on_complete, KeepJobsPolicy::Bool(_)) {
             ex.remove_on_complete_policy = Some(job.remove_on_complete);

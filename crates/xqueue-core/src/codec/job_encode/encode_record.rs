@@ -2,17 +2,60 @@
 //! (eliminates `JobRecord::to_job_view` struct materialization, `data_msgpack` clone,
 //! and per-field `String`/`Vec` allocations on the `PULLB` hot path).
 
-use super::plain_blocks::{is_plain_mid, is_plain_tail, plain_mid_bytes, plain_tail_bytes};
+use super::plain_blocks::{
+    is_plain_mid, is_plain_mid_except_tags_group, is_plain_tail, plain_mid_bytes,
+    plain_mid_post_group_bytes, plain_mid_pre_tags_bytes, plain_tail_bytes,
+};
 use super::writers::{
     write_backoff_config, write_inline_timeline, write_keep_jobs_policy, write_kv_bool,
     write_kv_opt_i64, write_kv_opt_str, write_kv_str, write_kv_u64, write_raw_kv_f64_compact,
     write_raw_kv_i64, write_raw_kv_opt_i64, write_raw_kv_u64, write_str_fast, write_telemetry,
     write_timeline,
 };
-use crate::id::{NameId, SymbolInterner};
+use crate::id::{NameId, SymbolInterner, TagId};
 use crate::slab::{JobFlags, JobRecord, UNLINKED};
 use crate::types::DEFAULT_STACK_TRACE_LIMIT;
 use std::io::Write;
+
+#[inline]
+fn write_tags_and_group<W: Write>(
+    w: &mut W,
+    rec: &JobRecord,
+    interner: &SymbolInterner,
+    tags_hint: Option<(&[TagId], &[&str])>,
+) -> std::io::Result<()> {
+    w.write_all(b"\xa4tags")?;
+    let tags = rec.tags_slice();
+    if tags.is_empty() {
+        w.write_all(&[0x90])?;
+    } else if let Some((hids, hstrs)) = tags_hint
+        && hids == tags
+    {
+        rmp::encode::write_array_len(w, hstrs.len() as u32)?;
+        for &s in hstrs {
+            write_str_fast(w, s)?;
+        }
+    } else {
+        interner.with_resolved_tags(tags, |resolved| -> std::io::Result<()> {
+            rmp::encode::write_array_len(w, resolved.len() as u32)?;
+            for &s in resolved {
+                write_str_fast(w, s)?;
+            }
+            Ok(())
+        })?;
+    }
+    w.write_all(b"\xa7groupId")?;
+    if rec.group_sym == UNLINKED {
+        w.write_all(&[0xc0])
+    } else {
+        interner.with_resolved(rec.group_sym, |opt| -> std::io::Result<()> {
+            match opt {
+                Some(s) => write_str_fast(w, s),
+                None => w.write_all(&[0xc0]),
+            }
+        })
+    }
+}
 
 /// Serialize a `&JobRecord` directly into MessagePack bytes with output bit-for-bit identical
 /// to `encode_job_into(w, &rec.to_job_view(interner), false)`.
@@ -22,7 +65,7 @@ pub fn encode_job_record_into<W: Write>(
     queue: &str,
     interner: &SymbolInterner,
 ) -> std::io::Result<()> {
-    encode_job_record_with_hints_into(w, rec, queue, interner, None, None)
+    encode_job_record_with_batch_hints_into(w, rec, queue, interner, None, None, None)
 }
 
 /// Batch-optimized variant accepting pre-resolved `(NameId, &str)` and `(worker_sym, &str)`
@@ -34,6 +77,20 @@ pub fn encode_job_record_with_hints_into<W: Write>(
     interner: &SymbolInterner,
     name_hint: Option<(NameId, &str)>,
     worker_hint: Option<(u32, &str)>,
+) -> std::io::Result<()> {
+    encode_job_record_with_batch_hints_into(w, rec, queue, interner, name_hint, worker_hint, None)
+}
+
+/// Extended batch-optimized variant also accepting pre-resolved `tags` hint (`w10` hot path).
+#[allow(clippy::too_many_arguments)]
+pub fn encode_job_record_with_batch_hints_into<W: Write>(
+    w: &mut W,
+    rec: &JobRecord,
+    queue: &str,
+    interner: &SymbolInterner,
+    name_hint: Option<(NameId, &str)>,
+    worker_hint: Option<(u32, &str)>,
+    tags_hint: Option<(&[TagId], &[&str])>,
 ) -> std::io::Result<()> {
     let ex = rec.extras.as_deref();
     let att_started_val = rec.attempts_started_u32();
@@ -48,7 +105,7 @@ pub fn encode_job_record_with_hints_into<W: Write>(
         rec.processed_by_sym != UNLINKED || ex.is_some_and(|e| e.processed_by.is_some());
     let checkpoint = ex.and_then(|e| e.checkpoint_result_msgpack.as_deref());
     let deferred_failure = ex.and_then(|e| e.deferred_failure.as_deref());
-    let telemetry = ex.and_then(|e| e.telemetry.as_ref());
+    let telemetry = ex.and_then(|e| e.telemetry.as_deref());
 
     let mut map_len: u32 = 47;
     if attempts_started.is_some() { map_len += 1; }
@@ -98,11 +155,15 @@ pub fn encode_job_record_with_hints_into<W: Write>(
     write_raw_kv_u64(w, b"\xabmaxAttempts", rec.max_attempts_u32() as u64)?;
     write_raw_kv_f64_compact(w, b"\xa7backoff", rec.backoff_f64())?;
 
-    // 14..30 (fast static memcpy for plain jobs!)
+    // 14..30 (fast static memcpy for plain AND grouped/tagged jobs!)
     if is_plain_mid(rec, ex) {
         w.write_all(plain_mid_bytes())?;
+    } else if is_plain_mid_except_tags_group(rec, ex) {
+        w.write_all(plain_mid_pre_tags_bytes())?;
+        write_tags_and_group(w, rec, interner, tags_hint)?;
+        w.write_all(plain_mid_post_group_bytes())?;
     } else {
-        write_backoff_config(w, ex.and_then(|e| e.backoff_config.as_ref()))?;
+        write_backoff_config(w, ex.and_then(|e| e.backoff_config.as_deref()))?;
         write_kv_opt_i64(w, "ttl", ex.and_then(|e| e.ttl))?;
         write_kv_opt_i64(w, "timeout", ex.and_then(|e| e.timeout))?;
         write_kv_opt_str(w, "uniqueKey", ex.and_then(|e| e.unique_key.as_deref()))?;
@@ -121,27 +182,7 @@ pub fn encode_job_record_with_hints_into<W: Write>(
         rmp::encode::write_array_len(w, children.len() as u32)?;
         for c in children { c.with_str(|s| rmp::encode::write_str(w, s))?; }
         write_kv_u64(w, "childrenCompleted", ex.map(|e| e.children_completed).unwrap_or(0) as u64)?;
-        w.write_all(b"\xa4tags")?;
-        let tags = rec.tags_slice();
-        if tags.is_empty() {
-            w.write_all(&[0x90])?;
-        } else {
-            interner.with_resolved_tags(tags, |resolved| -> std::io::Result<()> {
-                rmp::encode::write_array_len(w, resolved.len() as u32)?;
-                for &s in resolved {
-                    write_str_fast(w, s)?;
-                }
-                Ok(())
-            })?;
-        }
-        w.write_all(b"\xa7groupId")?;
-        if rec.group_sym == UNLINKED {
-            w.write_all(&[0xc0])?;
-        } else {
-            interner.with_resolved(rec.group_sym, |opt| -> std::io::Result<()> {
-                match opt { Some(s) => write_str_fast(w, s), None => w.write_all(&[0xc0]) }
-            })?;
-        }
+        write_tags_and_group(w, rec, interner, tags_hint)?;
         write_kv_u64(w, "progress", rec.progress as u64)?;
         write_kv_opt_str(w, "progressMessage", ex.and_then(|e| e.progress_message.as_deref()))?;
         rmp::encode::write_str(w, "stacktrace")?;
@@ -155,7 +196,7 @@ pub fn encode_job_record_with_hints_into<W: Write>(
         write_keep_jobs_policy(w, "removeOnComplete", &rec.remove_on_complete_policy())?;
         write_keep_jobs_policy(w, "removeOnFail", &rec.remove_on_fail_policy())?;
         rmp::encode::write_str(w, "repeat")?;
-        match ex.and_then(|e| e.repeat.as_ref()) {
+        match ex.and_then(|e| e.repeat.as_deref()) {
             Some(rep) => {
                 let j = serde_json::to_value(rep).unwrap_or(serde_json::Value::Null);
                 let rmpv_val = crate::codec::js_safe::json_to_rmpv(&j);

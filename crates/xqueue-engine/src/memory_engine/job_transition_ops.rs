@@ -252,6 +252,6 @@ pub(crate) fn apply_fields_to_record(rec: &mut JobRecord, f: FieldsToUpdate) {
         rec.set_backoff(b);
     }
     if let Some(bc) = f.backoff_config {
-        rec.extras_mut().backoff_config = Some(bc);
+        rec.extras_mut().backoff_config = Some(Box::new(bc));
     }
 }

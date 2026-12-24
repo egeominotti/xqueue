@@ -6,7 +6,7 @@ use crate::events_compact::CompactEvent;
 use crate::memory_engine::ShardedMemoryEngine;
 use crate::shard::{ActiveJobEntry, ProcessingShard};
 use std::sync::atomic::Ordering;
-use xqueue_core::codec::encode_job_record_with_hints_into;
+use xqueue_core::codec::encode_job_record_with_batch_hints_into;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::slab::UNLINKED;
 use xqueue_core::{
@@ -172,6 +172,11 @@ impl ShardedMemoryEngine {
             .and_then(|(r, _)| self.interner.resolve(r.processed_by_sym).map(|s| (r.processed_by_sym, s)));
         let worker_hint_ref = worker_sym_hint.as_ref().map(|(s, n)| (*s, n.as_str()));
         let mut name_cache: Option<(NameId, String)> = None;
+        type CachedTags = (
+            smallvec::SmallVec<[xqueue_core::TagId; 4]>,
+            smallvec::SmallVec<[String; 4]>,
+        );
+        let mut tags_cache: Option<CachedTags> = None;
         let mut local_pshard = (count > 0).then(|| self.processing_shards[sidx].write());
         let mut local_jidx = (count > 0).then(|| self.job_index.shard_write(sidx));
 
@@ -181,7 +186,18 @@ impl ShardedMemoryEngine {
                 name_cache = Some((rec.name, s));
             }
             let nh = name_cache.as_ref().map(|(nid, s)| (*nid, s.as_str()));
-            let _ = encode_job_record_with_hints_into(out, &rec, queue, &self.interner, nh, worker_hint_ref);
+            let rec_tags = rec.tags_slice();
+            if !rec_tags.is_empty() && tags_cache.as_ref().is_none_or(|(ids, _)| ids.as_slice() != rec_tags) {
+                let resolved: smallvec::SmallVec<[String; 4]> =
+                    rec_tags.iter().filter_map(|t| self.interner.resolve(t.0)).collect();
+                tags_cache = Some((rec_tags.iter().copied().collect(), resolved));
+            }
+            let tag_refs: smallvec::SmallVec<[&str; 4]> = tags_cache
+                .as_ref()
+                .map(|(_, strs)| strs.iter().map(String::as_str).collect())
+                .unwrap_or_default();
+            let th = tags_cache.as_ref().map(|(ids, _)| (ids.as_slice(), tag_refs.as_slice()));
+            let _ = encode_job_record_with_batch_hints_into(out, &rec, queue, &self.interner, nh, worker_hint_ref, th);
             let id = rec.id.clone();
             let pidx = self.proc_shard_idx(&id);
             if is_persistent {
@@ -220,7 +236,7 @@ impl ShardedMemoryEngine {
             if client_id_compact.is_some() { tracked_ids.push(id.clone()); }
             events.push(CompactEvent {
                 event_type: EventType::Pulled, timestamp: now, seq: 0,
-                job_id: id, name_id: None, group_sym: gsym_opt,
+                job_id: id, name_id: None, group_sym: gsym_opt, data_msgpack: None,
             });
         }
         drop(local_jidx);

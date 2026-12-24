@@ -12,7 +12,7 @@ use crate::tcp_dispatch::{error_reply, json_data, json_error};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use xqueue_core::codec::{FastFrame, try_scan_fast_frame};
-use xqueue_core::{CompactJobId, CompactStr, PullOptions, TransitionOutcome};
+use xqueue_core::{CompactBytes, CompactJobId, CompactStr, PullOptions, TransitionOutcome};
 
 impl UringConn {
     #[allow(clippy::too_many_arguments)]
@@ -204,7 +204,7 @@ impl UringConn {
                 }
                 false
             }
-            FastFrame::PlainAckBatch { ids, tokens, req_id } => {
+            FastFrame::PlainAckBatch { ids, tokens, results, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 let active = shared.active_conns.load(Ordering::Relaxed);
                 let uniform_target = ids.first().and_then(|first| {
@@ -214,28 +214,19 @@ impl UringConn {
                         && ids.iter().all(|id| mesh.owner_for_id(id) == t))
                     .then_some(t)
                 });
-                let ids = if let Some(target) = uniform_target
-                    && self.in_flight < MAX_IN_FLIGHT_PER_CONN
-                {
-                    let owned_toks = tokens.as_ref().map(|v| {
-                        v.iter().map(|o| o.map(CompactStr::from_str_slice)).collect()
-                    });
-                    match mesh.try_send(
-                        worker_id,
-                        target,
-                        CoreMsg::AckBatch {
-                            from: worker_id, slot, generation: self.generation,
-                            ids, tokens: owned_toks, req_id: req_id.map(CompactStr::from_str_slice),
-                        },
-                    ) {
+                let ids = if let Some(target) = uniform_target && self.in_flight < MAX_IN_FLIGHT_PER_CONN {
+                    let owned_toks = tokens.as_ref().map(|v| v.iter().map(|o| o.map(CompactStr::from_str_slice)).collect());
+                    let owned_res = results.as_ref().map(|v| v.iter().map(|o| o.map(CompactBytes::from_slice)).collect());
+                    match mesh.try_send(worker_id, target, CoreMsg::AckBatch {
+                        from: worker_id, slot, generation: self.generation,
+                        ids, tokens: owned_toks, results: owned_res, req_id: req_id.map(CompactStr::from_str_slice),
+                    }) {
                         Ok(()) => { self.in_flight += 1; return true; }
                         Err(CoreMsg::AckBatch { ids, .. }) => ids,
                         Err(_) => return false,
                     }
-                } else {
-                    ids
-                };
-                if let Some(res) = shared.backend.try_ack_batch_plain_sync(ids, tokens.as_deref()) {
+                } else { ids };
+                if let Some(res) = shared.backend.try_ack_batch_plain_sync(ids, tokens.as_deref(), results.as_deref()) {
                     match res {
                         Ok(out) if out.ignored_ids.is_empty() => { self.queue_ok_direct(req_id); }
                         Ok(out) => {
@@ -256,8 +247,10 @@ impl UringConn {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
                     return true;
                 }
-                match shared.backend.relay().publish(namespace, topic, data.to_string(), retain_ms, max_size) {
-                    Ok(res) => { self.queue_relay_publish_direct(&res.mid, res.nodes as u64, res.endpoints as u64, req_id); }
+                match shared.backend.relay().publish_fast(namespace, topic, CompactStr::from_str_slice(data), retain_ms, max_size) {
+                    Ok((mid, nodes, endpoints)) => {
+                        mid.with_str(|m| { self.queue_relay_publish_direct(m, nodes as u64, endpoints as u64, req_id); });
+                    }
                     Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                 }
                 true

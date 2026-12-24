@@ -87,18 +87,37 @@ impl SqliteStore {
         minute: i64,
         ts: i64,
     ) -> XResult<()> {
-        let conn = self.conn.lock();
-        let _ = conn.execute(
-            "INSERT INTO queue_metric_buckets(queue, type, minute, count) VALUES (?1, ?2, ?3, 1)
-             ON CONFLICT(queue, type, minute) DO UPDATE SET count = count + 1",
-            params![queue, metric_type, minute],
-        );
-        let _ = conn.execute(
-            "INSERT INTO queue_metrics_meta(queue, type, total_count, prev_ts, prev_count)
-             VALUES (?1, ?2, 1, ?3, 1)
-             ON CONFLICT(queue, type) DO UPDATE SET total_count = total_count + 1, prev_ts = excluded.prev_ts, prev_count = total_count + 1",
-            params![queue, metric_type, ts],
-        );
+        self.record_metric_bucket_n_impl(queue, metric_type, minute, ts, 1)
+    }
+
+    pub(crate) fn record_metric_bucket_n_impl(
+        &self,
+        queue: &str,
+        metric_type: &str,
+        minute: i64,
+        ts: i64,
+        count: u64,
+    ) -> XResult<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        let cnt = count as i64;
+        let mut conn = self.conn.lock();
+        let _ = (|| -> rusqlite::Result<()> {
+            let tx = conn.transaction()?;
+            tx.prepare_cached(
+                "INSERT INTO queue_metric_buckets(queue, type, minute, count) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(queue, type, minute) DO UPDATE SET count = count + excluded.count",
+            )?
+            .execute(params![queue, metric_type, minute, cnt])?;
+            tx.prepare_cached(
+                "INSERT INTO queue_metrics_meta(queue, type, total_count, prev_ts, prev_count)
+                 VALUES (?1, ?2, ?3, ?4, ?3)
+                 ON CONFLICT(queue, type) DO UPDATE SET total_count = total_count + excluded.total_count, prev_ts = excluded.prev_ts, prev_count = total_count + excluded.total_count",
+            )?
+            .execute(params![queue, metric_type, cnt, ts])?;
+            tx.commit()
+        })();
         Ok(())
     }
 }

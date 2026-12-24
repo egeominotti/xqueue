@@ -11,13 +11,14 @@ use crate::types::{DEFAULT_STACK_TRACE_LIMIT, KeepJobsPolicy};
 use std::sync::OnceLock;
 
 static PLAIN_MID_14_TO_30: OnceLock<Vec<u8>> = OnceLock::new();
+static PLAIN_MID_PRE_TAGS: OnceLock<Vec<u8>> = OnceLock::new();
+static PLAIN_MID_POST_GROUP: OnceLock<Vec<u8>> = OnceLock::new();
 static PLAIN_TAIL_32_TO_46: OnceLock<Vec<u8>> = OnceLock::new();
 
-/// True when fields 14..=30 (`backoffConfig`..=`repeat`) all hold their default plain values.
+/// True when fields 14..=22 and 25..=30 hold plain defaults (allowing non-empty `tags`/`groupId`).
 #[inline]
-pub(super) fn is_plain_mid(rec: &JobRecord, ex: Option<&JobExtras>) -> bool {
-    rec.group_sym == UNLINKED
-        && rec.progress == 0
+pub(super) fn is_plain_mid_except_tags_group(rec: &JobRecord, ex: Option<&JobExtras>) -> bool {
+    rec.progress == 0
         && !rec.flags.has(JobFlags::REMOVE_ON_COMPLETE | JobFlags::REMOVE_ON_FAIL)
         && ex.is_none_or(|e| {
             e.backoff_config.is_none()
@@ -29,13 +30,20 @@ pub(super) fn is_plain_mid(rec: &JobRecord, ex: Option<&JobExtras>) -> bool {
                 && e.parent_id.is_none()
                 && e.children_ids.is_empty()
                 && e.children_completed == 0
-                && e.tags.is_empty()
                 && e.progress_message.is_none()
                 && e.stacktrace.is_none()
                 && e.remove_on_complete_policy.is_none()
                 && e.remove_on_fail_policy.is_none()
                 && e.repeat.is_none()
         })
+}
+
+/// True when fields 14..=30 (`backoffConfig`..=`repeat`) all hold their default plain values.
+#[inline]
+pub(super) fn is_plain_mid(rec: &JobRecord, ex: Option<&JobExtras>) -> bool {
+    rec.group_sym == UNLINKED
+        && ex.is_none_or(|e| e.tags.is_empty())
+        && is_plain_mid_except_tags_group(rec, ex)
 }
 
 /// True when fields 32..=46 (`stallTimeout`..=`durable`) all hold their default plain values.
@@ -63,10 +71,10 @@ pub(super) fn is_plain_tail(rec: &JobRecord, ex: Option<&JobExtras>) -> bool {
 }
 
 #[inline]
-pub(super) fn plain_mid_bytes() -> &'static [u8] {
-    PLAIN_MID_14_TO_30
+pub(super) fn plain_mid_pre_tags_bytes() -> &'static [u8] {
+    PLAIN_MID_PRE_TAGS
         .get_or_init(|| {
-            let mut w = Vec::with_capacity(256);
+            let mut w = Vec::with_capacity(144);
             let _ = write_backoff_config(&mut w, None);
             let _ = write_kv_opt_i64(&mut w, "ttl", None);
             let _ = write_kv_opt_i64(&mut w, "timeout", None);
@@ -79,10 +87,16 @@ pub(super) fn plain_mid_bytes() -> &'static [u8] {
             let _ = rmp::encode::write_str(&mut w, "childrenIds");
             let _ = rmp::encode::write_array_len(&mut w, 0);
             let _ = write_kv_u64(&mut w, "childrenCompleted", 0);
-            let _ = rmp::encode::write_str(&mut w, "tags");
-            let _ = rmp::encode::write_array_len(&mut w, 0);
-            let _ = rmp::encode::write_str(&mut w, "groupId");
-            let _ = rmp::encode::write_nil(&mut w);
+            w
+        })
+        .as_slice()
+}
+
+#[inline]
+pub(super) fn plain_mid_post_group_bytes() -> &'static [u8] {
+    PLAIN_MID_POST_GROUP
+        .get_or_init(|| {
+            let mut w = Vec::with_capacity(112);
             let _ = write_kv_u64(&mut w, "progress", 0);
             let _ = write_kv_opt_str(&mut w, "progressMessage", None);
             let _ = rmp::encode::write_str(&mut w, "stacktrace");
@@ -91,6 +105,22 @@ pub(super) fn plain_mid_bytes() -> &'static [u8] {
             let _ = write_keep_jobs_policy(&mut w, "removeOnFail", &KeepJobsPolicy::Bool(false));
             let _ = rmp::encode::write_str(&mut w, "repeat");
             let _ = rmp::encode::write_nil(&mut w);
+            w
+        })
+        .as_slice()
+}
+
+#[inline]
+pub(super) fn plain_mid_bytes() -> &'static [u8] {
+    PLAIN_MID_14_TO_30
+        .get_or_init(|| {
+            let mut w = Vec::with_capacity(256);
+            w.extend_from_slice(plain_mid_pre_tags_bytes());
+            let _ = rmp::encode::write_str(&mut w, "tags");
+            let _ = rmp::encode::write_array_len(&mut w, 0);
+            let _ = rmp::encode::write_str(&mut w, "groupId");
+            let _ = rmp::encode::write_nil(&mut w);
+            w.extend_from_slice(plain_mid_post_group_bytes());
             w
         })
         .as_slice()

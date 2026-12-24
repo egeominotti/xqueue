@@ -1,8 +1,10 @@
 //! Queue job push, pull, bulk push, batch pull, and job listing HTTP routes.
 
+use super::fast_batch::{try_fast_http_bulk_push, try_fast_http_pull_batch};
 use super::fast_push::handle_post_queue_job;
 use super::helpers::{
-    cmd_json_resp, err_resp, json_resp, parse_query_multi, pct_decode, read_json_body, run_cmd,
+    cmd_json_resp, err_resp, json_resp, parse_query_multi, pct_decode, read_json_body_bytes,
+    run_cmd,
 };
 use super::server::HttpState;
 use axum::body::Body;
@@ -108,9 +110,17 @@ pub(super) async fn handle_queue_jobs_route(
                 Ok(q) => q,
                 Err(e) => return err_resp(StatusCode::BAD_REQUEST, e, &state.cors, req_origin),
             };
-            let body = match read_json_body(req, false).await {
+            let bytes = match read_json_body_bytes(req, false).await {
                 Ok(b) => b,
                 Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
+            };
+            if let Some(resp) = try_fast_http_bulk_push(state, &queue, &bytes, req_origin) {
+                return resp;
+            }
+            let body = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Ok(serde_json::Value::Object(m)) => m,
+                Ok(_) => return err_resp(StatusCode::BAD_REQUEST, "Invalid JSON body (expected object)", &state.cors, req_origin),
+                Err(_) => return err_resp(StatusCode::BAD_REQUEST, "Invalid JSON body", &state.cors, req_origin),
             };
             let jobs = match body.get("jobs") {
                 None => Vec::new(),
@@ -164,9 +174,21 @@ pub(super) async fn handle_queue_jobs_route(
                 Ok(q) => q,
                 Err(e) => return err_resp(StatusCode::BAD_REQUEST, e, &state.cors, req_origin),
             };
-            let mut body = match read_json_body(req, true).await {
+            let bytes = match read_json_body_bytes(req, true).await {
                 Ok(b) => b,
                 Err((st, e)) => return err_resp(st, e, &state.cors, req_origin),
+            };
+            if let Some(resp) = try_fast_http_pull_batch(state, &queue, &bytes, req_origin) {
+                return resp;
+            }
+            let mut body = if bytes.is_empty() {
+                serde_json::Map::new()
+            } else {
+                match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    Ok(serde_json::Value::Object(m)) => m,
+                    Ok(_) => return err_resp(StatusCode::BAD_REQUEST, "Invalid JSON body (expected object)", &state.cors, req_origin),
+                    Err(_) => return err_resp(StatusCode::BAD_REQUEST, "Invalid JSON body", &state.cors, req_origin),
+                }
             };
             body.insert("cmd".into(), serde_json::json!("PULLB"));
             body.insert("queue".into(), serde_json::json!(queue));

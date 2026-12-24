@@ -7,7 +7,7 @@ use std::time::Instant;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::{
     CompactJobId, EventType, JobEvent, JobInput, JobLocation, JobRecord, MAX_BATCH_COMMAND_ITEMS,
-    generate_job_id_for_shard, now_ms,
+    generate_job_id_from_ts_seq, generate_uuid_v7_batch_u128, now_ms,
 };
 
 impl ShardedMemoryEngine {
@@ -70,12 +70,13 @@ impl ShardedMemoryEngine {
                 None
             };
 
-            for inp in inputs {
+            let (start_ts, start_seq) = generate_uuid_v7_batch_u128(inputs.len(), now);
+            for (i, inp) in inputs.into_iter().enumerate() {
                 if inp.deferred_failure.is_some() {
                     self.has_deferred_failure
                         .store(true, std::sync::atomic::Ordering::Release);
                 }
-                let id = generate_job_id_for_shard(sidx);
+                let id = generate_job_id_from_ts_seq(start_ts, start_seq, i, sidx);
                 ids.push(id.clone());
                 let rec = JobRecord::from_input(id.clone(), qid, inp, now, &self.interner);
                 compact_events.push(CompactEvent {
@@ -85,6 +86,7 @@ impl ShardedMemoryEngine {
                     job_id: id,
                     name_id: Some(rec.name),
                     group_sym: rec.group_sym_opt(),
+                    data_msgpack: None,
                 });
                 if let Some(ref mut pv) = persisted_views {
                     pv.push(rec.to_job_view(&self.interner));
@@ -100,13 +102,15 @@ impl ShardedMemoryEngine {
             {
                 let mut shard = self.shards[sidx].write();
                 let q = shard.get_or_create(queue, qid);
+                q.slab.reserve(records.len());
+                let mut jidx = self.job_index.shard_write(sidx);
+                jidx.reserve(records.len());
                 for rec in records {
                     let id = rec.id.clone();
                     let ready = rec.run_at <= now;
                     let slot = q.slab.insert(rec);
                     q.enqueue_slot(slot, now, false, false);
-                    self.job_index
-                        .insert(id, JobLocation::queue(sidx, qid, slot));
+                    jidx.insert(id, JobLocation::queue(sidx, qid, slot));
                     if ready {
                         notify_count += 1;
                     }

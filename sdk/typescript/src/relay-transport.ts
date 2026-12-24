@@ -3,6 +3,7 @@
 import { Connection } from './connection.js';
 import type { Command, ConnectionOptions } from './connection-types.js';
 import { reconstructRelayError, TcpRelayStream } from './relay-stream.js';
+import { markTrustedEnvelope } from './serialization.js';
 import type {
   RelayCounts,
   RelayHeartbeatResult,
@@ -117,14 +118,16 @@ export class TcpRelayTransport {
     data: string,
     opts: RelayPublishOptions
   ): Promise<RelayPublishResult> {
-    return this.rpc({
+    const cmd: Command = {
       cmd: 'RelayPublish',
       namespace,
       topic,
       data,
       retainMs: opts.retainMs,
       maxSize: opts.maxSize,
-    });
+    };
+    markTrustedEnvelope(cmd, 'RELAY_PUB');
+    return this.rpc(cmd);
   }
 
   async readInbox(

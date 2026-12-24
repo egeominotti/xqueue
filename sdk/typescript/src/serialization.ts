@@ -10,6 +10,9 @@ import {
   writeContainerHeader,
 } from './msgpack-encode.js';
 import { ensure, type Slab, writeBin, writeDate, writeNum, writeStr } from './msgpack-slab.js';
+import { tryWriteTrustedCommand } from './serialization-fast.js';
+
+export { markTrustedEnvelope } from './serialization-fast.js';
 
 const MAX_WIRE_NODES = 500_000;
 const MAX_WIRE_BYTES = MAX_FRAME_SIZE;
@@ -199,6 +202,15 @@ function writeValidatedCommand(s: Slab, command: Command, reqId: string): void {
   }
   state.ancestorStack.push(command);
   try {
+    if (
+      tryWriteTrustedCommand(s, command, reqId, {
+        chargeNode: (bytes = 0) => chargeNode(state, bytes),
+        writeValidatedValue: (slab, value, depth) => writeValidatedValue(slab, value, depth, state),
+        invalid,
+      })
+    ) {
+      return;
+    }
     if (Object.getOwnPropertySymbols(command).length > 0) {
       invalid('symbol command keys are unsupported');
     }

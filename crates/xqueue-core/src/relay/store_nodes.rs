@@ -1,6 +1,6 @@
 use super::matcher::validate_relay_id;
 use super::types::{
-    PersistedRelaySnapshot, RelayHeartbeatResult, RelayInboxEntry, RelayNodeInfo, RelayNodeState,
+    CompactRelayEntry, PersistedRelaySnapshot, RelayHeartbeatResult, RelayNodeInfo, RelayNodeState,
     RelayRetainedEntry,
 };
 use crate::error::{RelayError, RelayErrorCode};
@@ -17,7 +17,7 @@ pub(super) struct RelayNodeRecord {
     pub(super) inbox_max_length: usize,
     pub(super) dropped: u64,
     pub(super) next_seq: u64,
-    pub(super) inbox: VecDeque<Arc<RelayInboxEntry>>,
+    pub(super) inbox: VecDeque<Arc<CompactRelayEntry>>,
     /// `(endpoint_id, pattern)` subscriptions owned by this node.
     pub(super) subscriptions: BTreeSet<(String, String)>,
 }
@@ -249,7 +249,7 @@ impl RelayStore {
                 continue;
             };
             node.next_seq = node.next_seq.max(entry.seq.saturating_add(1));
-            node.inbox.push_back(Arc::new(entry));
+            node.inbox.push_back(Arc::new(CompactRelayEntry::from_inbox_entry(entry)));
             while node.inbox.len() > node.inbox_max_length {
                 node.inbox.pop_front();
             }

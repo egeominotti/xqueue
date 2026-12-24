@@ -1,8 +1,10 @@
 //! Node inbox delivery helper for `RelayStore` (keeps `store_pubsub.rs` compact <= 300 LOC).
 
 use super::store_nodes::RelayNamespaceBucket;
-use super::types::{RelayDeliveryEvent, RelayInboxEntry};
+use super::types::{CompactRelayEntry, RelayDeliveryEvent};
+use crate::id::CompactJobId;
 use crate::slab::CompactStr;
+use smallvec::SmallVec;
 use std::sync::Arc;
 
 #[allow(clippy::too_many_arguments)]
@@ -10,10 +12,10 @@ pub(super) fn push_node_inbox(
     bucket: &mut RelayNamespaceBucket,
     ns: &str,
     nid: &str,
-    endpoint_ids: Vec<String>,
-    mid: &str,
+    endpoint_ids: SmallVec<[CompactStr; 2]>,
+    mid: CompactJobId,
     topic: &str,
-    data: String,
+    data: CompactStr,
     now: i64,
     emit_events: bool,
 ) -> (bool, Option<RelayDeliveryEvent>) {
@@ -25,10 +27,10 @@ pub(super) fn push_node_inbox(
     }
     let seq = node.next_seq;
     node.next_seq += 1;
-    let entry = Arc::new(RelayInboxEntry {
+    let entry = Arc::new(CompactRelayEntry {
         seq,
-        mid: mid.to_string(),
-        topic: topic.to_string(),
+        mid,
+        topic: CompactStr::from_str_slice(topic),
         data,
         ts: now,
         endpoint_ids,
