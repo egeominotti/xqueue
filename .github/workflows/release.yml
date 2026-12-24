@@ -127,7 +127,7 @@ jobs:
 
   build-darwin:
     name: Build darwin (arm64 + x64)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - name: Checkout repository (SHA-256)
         shell: bash
@@ -161,7 +161,8 @@ jobs:
             cp "target/$target/release/xqueue" "stage/xqueue-$suffix"
             cp "target/$target/release/xqueue-mcp" "stage/xqueue-mcp-$suffix"
             chmod 0755 "stage/xqueue-$suffix" "stage/xqueue-mcp-$suffix"
-            if [ "$suffix" = "darwin-arm64" ]; then
+            file "stage/xqueue-$suffix" "stage/xqueue-mcp-$suffix"
+            if [ "$suffix" = "darwin-x64" ]; then
               "stage/xqueue-$suffix" version
               "stage/xqueue-mcp-$suffix" --version
             fi
