@@ -44,12 +44,12 @@ jobs:
             asset_suffix: linux-arm64-musl
             ext: tar.gz
             use_zigbuild: true
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             asset_suffix: darwin-arm64
             ext: tar.gz
             use_zigbuild: false
-          - os: macos-14
+          - os: macos-15
             target: x86_64-apple-darwin
             asset_suffix: darwin-x64
             ext: tar.gz
@@ -66,7 +66,14 @@ jobs:
             use_zigbuild: false
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ github.sha }}" || git fetch --depth=1 origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -130,7 +137,14 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ github.sha }}" || git fetch --depth=1 origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
 
       - uses: actions/download-artifact@v4
         with:

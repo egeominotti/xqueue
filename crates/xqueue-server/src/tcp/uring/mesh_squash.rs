@@ -222,7 +222,7 @@ fn execute_single_remote(
                 client_id: Some(client_id.into_string()),
                 ..PullOptions::default()
             };
-            let mut frame = Vec::with_capacity(64 + count.min(64) * 640);
+            let mut frame = Vec::with_capacity(64 + count.min(64) * 768);
             match shared.backend.try_pull_batch_encoded_sync(
                 queue.as_str(),
                 count,

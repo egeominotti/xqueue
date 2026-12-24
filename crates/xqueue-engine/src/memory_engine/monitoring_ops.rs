@@ -220,5 +220,7 @@ impl ShardedMemoryEngine {
         }
         self.job_index.shrink_if_oversized();
         self.removed_results.lock().evict_expired(now_ms());
+        xqueue_core::bump_gc_epoch();
+        xqueue_core::trigger_allocator_gc(true);
     }
 }

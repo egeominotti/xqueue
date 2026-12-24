@@ -112,6 +112,7 @@ pub(super) fn run_worker(
 
     let mut cqes: Vec<(u64, i32, u32)> = Vec::with_capacity(256);
     let mut did_work = false;
+    let mut last_gc_epoch = xqueue_core::gc_epoch();
     while !st.shared.stop_flag.load(Ordering::Acquire) {
         let mut ready_now =
             !ring.completion().is_empty() || st.mesh.has_pending(worker_id) || st.bridge.has_pending();
@@ -147,6 +148,13 @@ pub(super) fn run_worker(
             }
         }
         if !ready_now {
+            let cur_gc = xqueue_core::gc_epoch();
+            if cur_gc != last_gc_epoch {
+                last_gc_epoch = cur_gc;
+                xqueue_core::trigger_allocator_gc(true);
+            } else if did_work {
+                xqueue_core::trigger_allocator_gc(false);
+            }
             st.mesh.set_sleeping(worker_id, true);
             if st.mesh.has_pending(worker_id)
                 || st.bridge.has_pending()

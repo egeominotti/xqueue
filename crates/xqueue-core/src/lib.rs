@@ -27,3 +27,34 @@ pub use slab::{
     JobSlab,
 };
 pub use types::*;
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ALLOC_GC_HOOK: OnceLock<fn(bool)> = OnceLock::new();
+static ALLOC_GC_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Register a binary-provided allocator purge callback (e.g. `mimalloc::mi_collect`).
+pub fn set_allocator_gc_hook(hook: fn(bool)) {
+    let _ = ALLOC_GC_HOOK.set(hook);
+}
+
+/// Invoke the registered allocator purge callback on the calling thread, if any.
+#[inline]
+pub fn trigger_allocator_gc(force: bool) {
+    if let Some(hook) = ALLOC_GC_HOOK.get() {
+        hook(force);
+    }
+}
+
+/// Increment global GC epoch so worker threads run forced heap collection on next idle/tick.
+#[inline]
+pub fn bump_gc_epoch() -> u64 {
+    ALLOC_GC_EPOCH.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+/// Read current global GC epoch.
+#[inline]
+pub fn gc_epoch() -> u64 {
+    ALLOC_GC_EPOCH.load(Ordering::Acquire)
+}

@@ -16,6 +16,14 @@ mod prof_alloc;
 #[global_allocator]
 static GLOBAL: prof_alloc::CountingMiMalloc = prof_alloc::CountingMiMalloc;
 
+unsafe extern "C" {
+    fn mi_collect(force: bool);
+}
+
+fn mimalloc_gc_hook(force: bool) {
+    unsafe { mi_collect(force) };
+}
+
 mod admin_cmds;
 mod args;
 mod backup_cmd;
@@ -30,6 +38,7 @@ use client_cmds::{PushParams, send_cli_cmd};
 use xqueue_server::config::CliConfigOverrides;
 
 fn main() {
+    xqueue_core::set_allocator_gc_hook(mimalloc_gc_hook);
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(2);
