@@ -1,0 +1,54 @@
+---
+title: SDKs
+description: Use xqueue from TypeScript or Rust.
+---
+
+import Sample from '@components/Sample.astro';
+import tsInstall from '@examples/sdks-typescript.sh?raw';
+import tsApp from '@examples/quickstart.ts?raw';
+import rustToml from '@examples/sdks-rust.toml?raw';
+import rustApp from '@crates/xqueue-client/examples/quickstart.rs?raw';
+
+Two clients talk to a broker: the `xqueue-client` package for TypeScript and the `xqueue-client` crate for Rust.
+
+Neither client is on npm or crates.io yet. Clone the repository at the release tag, then add the client from that folder.
+
+## TypeScript
+
+<Sample code={tsInstall} lang="sh" title="Terminal" />
+
+The client has no runtime dependencies. It runs on Node.js 20 or later, Bun, and Deno. This program adds one job to the `emails` queue, and a worker processes it:
+
+<Sample code={tsApp} lang="ts" title="quickstart.ts" />
+
+## Rust
+
+Use the same clone and add a path dependency. A Cargo Git dependency does not work: the repository uses SHA-256 object IDs, and Cargo cannot fetch them.
+
+<Sample code={rustToml} lang="toml" title="Cargo.toml" />
+
+The same job in Rust:
+
+<Sample code={rustApp} lang="rust" title="src/main.rs" />
+
+Both programs expect a broker on `127.0.0.1:6789`. Start one with `xqueue start`, as in the [Quickstart](/quickstart/).
+
+## Compare
+
+Both clients connect over TCP, TLS, or a Unix socket, and send a `token` when the broker requires one.
+
+| Feature | Available in |
+| :--- | :--- |
+| `Queue`, `Worker`, `FlowProducer`, `QueueEvents`, `RelayClient` | TypeScript and Rust. |
+| `XQueue` simple mode, `BrokerAdmin`, `ConnectionPool` | TypeScript. |
+| An embedded broker in the same process | Rust. |
+| `Forwarder`, a local SQLite outbox for edge devices | Rust. |
+| Workflows and sagas | Rust, in the `xqueue-workflow` crate. |
+
+Choose TypeScript for web services and scripts. Choose Rust to embed the broker in your own binary or to run [workflows](/workflows/).
+
+## Next
+
+- [Queues](/queues/): job options, priority, delay, and groups.
+- [Workers](/workers/): concurrency, retries, and the dead letter queue.
+- [Protocol](/protocol/): write your own client.

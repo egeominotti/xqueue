@@ -1,0 +1,58 @@
+---
+/**
+ * The logo mark drawn as the product diagram. Same geometry as src/assets/mark-*.svg:
+ * jobs enter at the gray arc (waiting), run around the bright arc (active), and
+ * leave along the tail of the Q (completed).
+ *
+ * Jobs are diamonds moved with CSS `offset-path` along `JOB_PATH`. The path is cut
+ * into 8 equal slots; every 3 s each job advances one slot. `slot` is where a job
+ * rests when motion is reduced, and its phase when motion is on.
+ */
+import './ring.css';
+
+const JOB_PATH = 'M -128 0 L -64 0 A 64 64 0 1 1 45.25 45.25 L 102 102';
+const jobs = [
+  { slot: 1, state: 'wait' },
+  { slot: 2, state: 'wait' },
+  { slot: 4, state: 'run' },
+  { slot: 5, state: 'run' },
+  { slot: 7, state: 'done' },
+];
+const description = "Jobs wait at the ring's opening, run around it, and leave completed through the tail.";
+---
+
+<svg
+  class="xq-ring"
+  viewBox="-134 -76 252 202"
+  role="img"
+  aria-labelledby="xq-ring-title"
+  style={`--xq-job-path: path('${JOB_PATH}')`}
+>
+  <title id="xq-ring-title">{description}</title>
+  <g class="xq-ring-guides" stroke-width="1">
+    <line x1="-128" y1="0" x2="-64" y2="0" vector-effect="non-scaling-stroke" />
+    <line x1="45.25" y1="45.25" x2="102" y2="102" vector-effect="non-scaling-stroke" />
+  </g>
+  <circle class="xq-ring-wait" r="64" stroke-width="10" />
+  <path class="xq-ring-run" d="M -45.25 -45.25 A 64 64 0 1 1 -45.25 45.25" stroke-width="10" />
+  <line class="xq-ring-tail" x1="-26" y1="-26" x2="54" y2="54" stroke-width="11" />
+  <line class="xq-ring-cross" x1="26" y1="-26" x2="-26" y2="26" stroke-width="11" />
+  <path class="xq-ring-core" d="M 0 -7.07 L 7.07 0 L 0 7.07 L -7.07 0 Z" />
+  <g class="xq-ring-jobs">
+    {
+      jobs.map(({ slot, state }) => (
+        <path
+          class="xq-job"
+          data-state={state}
+          style={`--slot: ${slot}`}
+          d="M 0 -7.07 L 7.07 0 L 0 7.07 L -7.07 0 Z"
+        />
+      ))
+    }
+  </g>
+  <g class="xq-ring-labels" aria-hidden="true">
+    <text x="-128" y="-13">waiting</text>
+    <text x="58" y="-58">active</text>
+    <text x="117" y="122" text-anchor="end">completed</text>
+  </g>
+</svg>

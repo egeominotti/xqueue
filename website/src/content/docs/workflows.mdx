@@ -1,0 +1,65 @@
+---
+title: Workflows
+description: Run durable multi-step sagas that undo themselves on failure.
+---
+
+import Sample from '@components/Sample.astro';
+import saga from '@crates/xqueue-workflow/examples/order_saga.rs?raw';
+
+A workflow is a list of steps that the engine runs in order, saves after each step, and undoes in reverse when a step fails.
+
+The workflow engine is a Rust library, `xqueue-workflow`. It runs inside your program, not in the broker, and has no TypeScript API.
+
+## Undo a failed order
+
+`reserve` succeeds and has a `compensate` function. `charge` fails, so the engine runs the compensation of `reserve`.
+
+<Sample code={saga} lang="rust" title="order_saga.rs" />
+
+```text title="Output"
+compensated: reserve
+state: failed, rollback: Some(Completed)
+```
+
+`path` is the SQLite file that keeps the runs. Run the example from the repository with `cargo run -p xqueue-workflow --example order_saga`. The crate is not on crates.io. Clone the repository next to your project, as [SDKs](/sdks/#rust) shows, and add it by path:
+
+```toml title="Cargo.toml"
+[dependencies]
+xqueue-workflow = { path = "../xqueue/crates/xqueue-workflow" }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+```
+
+## How a run ends
+
+`engine.start(name, input)` runs until the workflow completes, fails, or waits. Each step output is saved in the store, `SqliteWorkflowStore` or `PostgresWorkflowStore`. A step can retry with `StepOptions { retry, timeout_ms, backoff, .. }`.
+
+When a step fails, the engine runs the `compensate` function of each step that ran, the failed one included, in reverse order. After a `pivot`, nothing is undone: the run has committed. The result has a `state` and a `rollback_status` of `Completed`, `NotApplicable`, or `Stuck`. `Stuck` means a compensation failed: retry it with `engine.resume_compensation(id)`.
+
+The engine has no timer of its own. Register your workflows, then call `engine.recover()` when your program starts and again on a schedule. It resumes interrupted runs and runs whose sleep is over. `engine.signal(id, event, payload)` resumes a run that waits for that event.
+
+:::caution[Steps can run twice]
+`recover()` also picks up runs that this engine is still executing, and runs their current step again. Call it when no run is executing, or make your steps safe to repeat.
+:::
+
+## Nodes
+
+| Builder method | Effect |
+| :--- | :--- |
+| `step` | Runs an async function. Can retry, time out, and compensate. |
+| `parallel` | Runs several functions at the same time. |
+| `branch` | Picks one list of nodes by a key computed from the context. |
+| `wait_for` | Waits for a signal, with an optional timeout. |
+| `sleep` | Waits a number of milliseconds. |
+| `sleep_until` | Waits until a timestamp. |
+| `map` | Computes a value from the context. |
+| `for_each` | Runs a list of nodes once per item, up to 1,000 items. `for_each_with_max` changes the limit. |
+| `do_until` | Repeats a list of nodes until a condition is true. |
+| `do_while` | Repeats a list of nodes while a condition is true. |
+| `sub_workflow` | Runs another registered workflow. It must finish without waiting: do not use `sleep`, `sleep_until`, or `wait_for` in it. |
+| `pivot` | Marks the point after which nothing is undone. |
+
+## Next
+
+- [Relay](/relay/): publish events between services.
+- [Flows & Cron](/flows-and-cron/): parent and child jobs in the broker.

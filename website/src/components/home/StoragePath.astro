@@ -1,0 +1,38 @@
+---
+/** The three storage engines. Variables checked in crates/xqueue-server/src/config/{env,types}.rs. */
+const engines = [
+  {
+    name: 'Memory',
+    text: 'The default, and the fastest. Jobs are lost when the broker stops.',
+    setting: 'XQUEUE_STORAGE_DRIVER=memory',
+  },
+  {
+    name: 'SQLite',
+    text: 'Jobs survive restarts. Backups to S3 are optional.',
+    setting: 'XQUEUE_DATA_PATH=./data/xqueue.db',
+  },
+  {
+    name: 'PostgreSQL',
+    text: 'Several brokers share one database, so one can fail without stopping work.',
+    setting: 'XQUEUE_POSTGRES_URL=postgres://…',
+  },
+];
+---
+
+<section class="xq-section" aria-labelledby="xq-storage-title">
+  <h2 id="xq-storage-title">Choose where jobs are stored</h2>
+  <div>
+    <ul class="xq-rows">
+      {
+        engines.map(({ name, text, setting }) => (
+          <li>
+            <h3>{name}</h3>
+            <p>{text}</p>
+            <code>{setting}</code>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="xq-note"><a href="/storage/">Compare the storage drivers</a></p>
+  </div>
+</section>

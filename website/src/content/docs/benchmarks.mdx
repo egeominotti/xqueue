@@ -1,0 +1,60 @@
+---
+title: Benchmarks
+description: Measured throughput, latency, and memory.
+---
+
+import benchmarks from '../../data/benchmarks.json';
+
+export const withCode = (text) =>
+  text.split('`').map((part, index) => (index % 2 === 1 ? <code>{part}</code> : part));
+
+These are the throughput, latency, and memory numbers of one `xqueue` broker on one test machine.
+
+## Results
+
+Test machine: {benchmarks.environment}.
+
+<table>
+  <thead>
+    <tr>
+      <th>Benchmark</th>
+      <th>Result</th>
+    </tr>
+  </thead>
+  <tbody>
+    {benchmarks.rows.map((row) => (
+      <tr>
+        <td>{row.benchmark}</td>
+        <td>{withCode(row.result)}</td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+`benches/bench.ts` produces the memory and SQLite rows. The HTTP, relay, and PostgreSQL rows were measured on the same machine with other workloads.
+
+## Reading the table
+
+- **x48, 32x16, x100:** requests in flight per connection, connections times requests, and jobs per bulk request.
+- **p50, p99:** half, and 99 of 100, requests finished within this time.
+- **`io_uring`, `tokio`:** the two network engines. `io_uring` is Linux only and serves plain TCP. The broker falls back to `tokio` for TLS, Unix sockets, and other systems.
+- **PGO:** the release binary was built with profile-guided optimization by `scripts/build-pgo.sh`, for `x86-64-v3` CPUs. The install script and a plain `cargo build` do not give you this build, so expect different numbers.
+
+## Run them yourself
+
+Your numbers depend on your CPU, disk, and payload size, so measure on your own hardware before you plan capacity.
+
+`benches/bench.ts` starts a broker, runs the memory workloads, then the durable SQLite workload, and prints a JSON summary. It needs Linux, because it reads memory use from `/proc`, and [Bun](https://bun.sh). Run it from the repository root:
+
+```sh
+cargo build --release --bin xqueue
+XQUEUE_BIN=./target/release/xqueue bun benches/bench.ts
+```
+
+The script binds the broker to `127.0.0.1`, turns authentication off, and raises the rate limit to 10,000,000 requests, so the default limit does not slow it down. Set `XQUEUE_TCP_IO_ENGINE=tokio` to measure the `tokio` network engine instead of `io_uring`.
+
+## Next
+
+- [Storage](/storage/): what each driver trades for speed.
+- [Configuration](/configuration/): rate limits and the network engine.
+- [Protocol](/protocol/): bulk and pipelined commands.

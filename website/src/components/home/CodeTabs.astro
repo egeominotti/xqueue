@@ -1,0 +1,93 @@
+---
+/**
+ * One task, push a job and process it, in four clients. Every panel is a tested sample.
+ * Without JavaScript all panels show in sequence. The inline script runs before first paint,
+ * so turning them into ARIA tabs shifts nothing.
+ */
+import rust from '@crates/xqueue-client/examples/quickstart.rs?raw';
+import http from '@examples/http.sh?raw';
+import cli from '@examples/quickstart.sh?raw';
+import ts from '@examples/quickstart.ts?raw';
+import Sample from '../Sample.astro';
+
+const panels = [
+  { id: 'ts', label: 'TypeScript', file: 'quickstart.ts', lang: 'ts', code: ts },
+  { id: 'rust', label: 'Rust', file: 'quickstart.rs', lang: 'rust', code: rust },
+  { id: 'http', label: 'HTTP', file: 'http.sh', lang: 'sh', code: http },
+  { id: 'cli', label: 'CLI', file: 'quickstart.sh', lang: 'sh', code: cli },
+];
+---
+
+<section class="xq-section" aria-labelledby="xq-code-title">
+  <div class="xq-intro">
+    <h2 id="xq-code-title">Push a job and process it</h2>
+    <p>
+      Start a broker with <code>xqueue start</code>, then run one of these. The clients are not on npm or
+      crates.io yet: <a href="/sdks/">set up an SDK</a> first.
+    </p>
+  </div>
+  <div class="xq-tabs">
+    <div class="xq-tablist" role="tablist" aria-label="Client">
+      {
+        panels.map(({ id, label }, index) => (
+          <button
+            type="button"
+            role="tab"
+            id={`xq-tab-${id}`}
+            aria-controls={`xq-panel-${id}`}
+            aria-selected={index === 0 ? 'true' : 'false'}
+            tabindex={index === 0 ? 0 : -1}
+          >
+            {label}
+          </button>
+        ))
+      }
+    </div>
+    <div class="xq-panels">
+      {
+        panels.map(({ id, label, file, lang, code }, index) => (
+          <div
+            class="xq-panel"
+            role="tabpanel"
+            id={`xq-panel-${id}`}
+            aria-labelledby={`xq-tab-${id}`}
+            data-inactive={index === 0 ? undefined : ''}
+          >
+            <p class="xq-panel-caption">
+              <span class="xq-panel-label">{label}</span>
+              <span>{file}</span>
+            </p>
+            <Sample code={code} lang={lang} />
+          </div>
+        ))
+      }
+    </div>
+  </div>
+  <script is:inline>
+    (() => {
+      const root = document.currentScript.previousElementSibling;
+      const tabs = [...root.querySelectorAll('[role="tab"]')];
+      const panels = [...root.querySelectorAll('[role="tabpanel"]')];
+      const select = (index, focus) => {
+        tabs.forEach((tab, i) => {
+          tab.setAttribute('aria-selected', String(i === index));
+          tab.tabIndex = i === index ? 0 : -1;
+          panels[i].toggleAttribute('data-inactive', i !== index);
+        });
+        if (focus) tabs[index].focus();
+      };
+      root.addEventListener('click', (event) => {
+        const index = tabs.indexOf(event.target.closest('[role="tab"]'));
+        if (index >= 0) select(index, false);
+      });
+      root.addEventListener('keydown', (event) => {
+        const index = tabs.indexOf(event.target.closest('[role="tab"]'));
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (index < 0 || next === undefined) return;
+        event.preventDefault();
+        select((next + tabs.length) % tabs.length, true);
+      });
+      root.dataset.enhanced = '';
+    })();
+  </script>
+</section>

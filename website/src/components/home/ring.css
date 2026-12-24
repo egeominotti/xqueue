@@ -1,0 +1,50 @@
+/* The ring diagram. Geometry is in the markup; colors follow the theme, as in the mark. */
+.xq-ring {
+  grid-area: ring;
+  justify-self: center;
+  width: 100%;
+  max-width: 32rem;
+  fill: none;
+}
+.xq-ring-wait { stroke: var(--sl-color-gray-5); }
+.xq-ring-run, .xq-ring-tail { stroke: var(--xq-fg); }
+.xq-ring-guides, .xq-ring-cross { stroke: var(--xq-stroke); }
+.xq-ring-core { fill: var(--xq-bg); }
+.xq-ring-labels {
+  fill: var(--xq-quiet);
+  font: 400 9.5px var(--xq-mono);
+}
+.xq-ring .xq-job {
+  offset-path: var(--xq-job-path);
+  offset-rotate: 0deg;
+  offset-distance: calc(var(--slot) * 12.5%);
+  fill: var(--xq-quiet);
+}
+.xq-ring .xq-job[data-state='run'] { fill: var(--xq-bg); }
+.xq-ring .xq-job[data-state='done'] { fill: var(--xq-fg); }
+/* Every 3 s each job moves one slot in 1.2 s, then rests. xq-state switches color without
+   blending, as a job crosses onto or off the bright arc (28.9% and 79.8% of the path). */
+@media (prefers-reduced-motion: no-preference) {
+  .xq-ring .xq-job {
+    animation:
+      xq-move 24s cubic-bezier(0.65, 0, 0.35, 1) infinite,
+      xq-state 24s step-end infinite;
+    animation-delay: calc(var(--slot) * -3s);
+  }
+}
+@keyframes xq-move {
+  0%, 7.5% { offset-distance: 0%; opacity: 0; }
+  12.5%, 20% { offset-distance: 12.5%; opacity: 1; }
+  25%, 32.5% { offset-distance: 25%; }
+  37.5%, 45% { offset-distance: 37.5%; }
+  50%, 57.5% { offset-distance: 50%; }
+  62.5%, 70% { offset-distance: 62.5%; }
+  75%, 82.5% { offset-distance: 75%; }
+  87.5%, 95% { offset-distance: 87.5%; opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+@keyframes xq-state {
+  0% { fill: var(--xq-quiet); }
+  34.65% { fill: var(--xq-bg); }
+  84.8% { fill: var(--xq-fg); }
+}

@@ -1,0 +1,77 @@
+---
+title: Configuration
+description: Set ports, authentication, TLS, and limits.
+---
+
+import Sample from '@components/Sample.astro';
+import configuration from '@examples/configuration.sh?raw';
+
+A broker reads its settings from environment variables, an optional config file, and `xqueue start` flags.
+
+:::caution[Open by default]
+A broker started with no settings listens on all interfaces (`0.0.0.0`) with authentication off. Its startup line says `TCP=0.0.0.0:6789 ... auth=open`. Anyone who can reach the ports can push, read, and delete jobs. Set `XQUEUE_HOST=127.0.0.1` to keep it on this machine, and set `AUTH_TOKENS` before you open it to a network.
+:::
+
+## Example
+
+This script starts a broker that listens on loopback and requires a token, then calls it without and with that token. It prints `without token: 401` and `with token: 200`.
+
+<Sample code={configuration} lang="sh" title="configuration.sh" />
+
+HTTP clients send `Authorization: Bearer <token>`. The CLI sends `--token`, or reads `XQUEUE_TOKEN` or the first entry of `AUTH_TOKENS`. `GET /health`, `/healthz`, `/live`, and `/ready` never need a token. `GET /prometheus` is open too, unless you set `METRICS_AUTH=true`.
+
+## Settings
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `XQUEUE_HOST` | `0.0.0.0` | Address to listen on. |
+| `XQUEUE_TCP_PORT` | `6789` | Port of the binary [protocol](/protocol/). |
+| `XQUEUE_HTTP_PORT` | `6790` | Port of HTTP, SSE, and WebSocket. |
+| `XQUEUE_TCP_SOCKET_PATH` | none | Unix socket that replaces the TCP port. |
+| `XQUEUE_HTTP_SOCKET_PATH` | none | Unix socket that replaces the HTTP port. |
+| `AUTH_TOKENS` | none, auth off | Comma-separated tokens. Any one of them is accepted. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | none | PEM certificate and key. Set both to serve TCP and HTTP over TLS. |
+| `CORS_ALLOW_ORIGIN` | none | Comma-separated browser origins allowed to write, or `*`. |
+| `RATE_LIMIT_MAX_REQUESTS` | `10000` | Requests allowed per client in each window. |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | Window length. `0` turns rate limiting off. |
+| `TCP_MAX_CONNECTIONS` | `1000` | Open TCP connections. |
+| `XQUEUE_TCP_IO_ENGINE` | `auto` | Network engine: `auto`, `io_uring` (Linux only), or `tokio`. |
+| `METRICS_AUTH` | `false` | Require one of the `AUTH_TOKENS` for `GET /prometheus`. |
+| `TRUST_PROXY` | `false` | Take the client address from `X-Forwarded-For` behind a proxy. |
+| `SHUTDOWN_TIMEOUT_MS` | `30000` | How long a stopping broker waits for active jobs. |
+| `LOG_LEVEL` | `info` | Log filter, such as `debug` or `warn`. `RUST_LOG` wins when set. |
+| `LOG_FORMAT` | `pretty` | `json` for one JSON object per line. |
+
+[Storage](/storage/) lists the storage variables. `HOST`, `TCP_PORT`, and `HTTP_PORT` work as short forms of the first three.
+
+### TLS
+
+Set `TLS_CERT_FILE` and `TLS_KEY_FILE` to serve both ports over TLS. To renew the certificate, replace the two files and send `SIGHUP`. The broker loads the new pair for new connections, without a restart. If the new files are invalid, it logs an error and keeps the old pair.
+
+```sh
+kill -HUP "$(pgrep -x xqueue)"
+```
+
+The `xqueue` CLI cannot connect to a broker that uses TLS, and `healthcheck` and `doctor` fail too. Use an SDK, or check it with `curl https://<host>:6790/health`.
+
+### CORS
+
+Without `CORS_ALLOW_ORIGIN`, any web page may read from the broker, but browser writes and WebSocket connections are accepted only from the broker's own origin. List the origins of your web apps to let them write.
+
+### Rate limits
+
+The limit counts requests per client IP on HTTP and per connection on TCP. Before a TCP client authenticates, the count is per IP. Acknowledgements, failures, and heartbeats from authenticated clients are not counted, so workers can always finish jobs they hold.
+
+## Config file and flags
+
+`xqueue start --config xqueue.toml` reads a TOML or JSON file with camelCase keys, such as `tcpPort`, `authTokens`, or `tlsCertFile`.
+
+Two names differ from their variables: `requireAuthForMetrics` (`METRICS_AUTH`) and `corsOrigins` (`CORS_ALLOW_ORIGIN`). Unknown keys are ignored without a warning. Set S3 backups and the PostgreSQL pool size in the environment.
+
+Flags win over the file, and the file wins over the environment. `xqueue start` takes `--host`, `--port`, `--http-port`, `--token`, `--socket`, `--data-path`, `--storage-driver`, `--postgres-url`, `--tls-cert`, and `--tls-key`.
+
+## Next
+
+- [Storage](/storage/): choose where jobs live.
+- [CLI](/cli/): control a running broker.
+- [Protocol](/protocol/): what the ports speak.

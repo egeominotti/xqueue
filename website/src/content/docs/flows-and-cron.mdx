@@ -1,0 +1,60 @@
+---
+title: Flows & Cron
+description: Run jobs that depend on other jobs, or on a schedule.
+---
+
+import Sample from '@components/Sample.astro';
+import flows from '@examples/flows.ts?raw';
+import cron from '@examples/cron.sh?raw';
+
+A flow is a parent job that runs only after its child jobs complete, and a cron adds a job on a schedule.
+
+## Flows
+
+`FlowProducer.add` stores the parent and its children in one step. The children can be in other queues. The parent waits in the `waiting-children` state, then runs and reads the child results with `job.getChildrenValues()`.
+
+<Sample code={flows} lang="ts" title="flows.ts" />
+
+```text title="Output"
+report built from 2 children
+```
+
+Children can have children of their own. `getChildrenValues()` returns an object keyed by child, with each child's return value.
+
+## When a child fails
+
+A child fails for good when it has no attempts left. Set one of these job options on the child to choose what happens to its parent.
+
+| Child option | Parent |
+| :--- | :--- |
+| none (default) | Keeps waiting in `waiting-children` and does not run. |
+| `failParentOnFailure` | Fails too, and passes the failure on to its own parent. |
+| `continueParentOnFailure` | Runs at once, without waiting for the other children. `queue.getFailedChildrenValues(parentId)` returns the errors. |
+| `ignoreDependencyOnFailure` | Runs when the other children complete. `queue.getIgnoredChildrenFailures(parentId)` returns the errors. |
+| `removeDependencyOnFailure` | Runs when the other children complete. The failure is not recorded. |
+
+Set only one per child. A flow with a child that sets more is rejected.
+
+## Cron
+
+This sample adds a cron named `nightly`, lists all crons, and deletes it.
+
+<Sample code={cron} lang="sh" title="cron.sh" />
+
+The broker adds a job to the `reports` queue each time the schedule comes due. A worker on that queue processes it like any other job. From TypeScript, use `queue.upsertJobScheduler(name, repeat, template)`.
+
+| `repeat` option | CLI | Effect |
+| :--- | :--- | :--- |
+| `pattern` | `--schedule` | Cron expression with 5 fields, or 6 with seconds first. `@hourly`, `@daily`, `@weekly`, `@monthly`, and `@yearly` also work. |
+| `every` | `--every` | Fixed interval in milliseconds. |
+| `tz` | TypeScript only | Time zone, as an IANA name such as `Europe/Rome`. Default UTC. |
+| `limit` | TypeScript only | Deletes the cron after this many jobs. |
+| `preventOverlap` | TypeScript only | On by default: adds no new job while the previous one has not finished. Set `false` to add one every time. |
+| `skipIfNoWorker` | TypeScript only | Skips a run when no worker listens on the queue. |
+
+The job comes from `template`: `{ name, data, opts }`. `opts` accepts `priority`, `attempts`, `backoff`, `delay`, `timeout`, `stallTimeout`, `deduplication`, `removeOnComplete`, and `removeOnFail`; other options are ignored or rejected. The CLI always adds a job named `default` with empty data.
+
+## Next
+
+- [Workflows](/workflows/): multi-step sagas that undo completed steps on failure.
+- [Workers](/workers/): retries, stalls, and the dead letter queue.

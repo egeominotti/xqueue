@@ -1,0 +1,230 @@
+/* Home page. The ring is the one loud element; everything else is type and hairlines. */
+[data-has-hero] :is(.sl-markdown-content, .sl-markdown-content + footer) { display: none; }
+
+.xq-home {
+  --xq-fg: var(--sl-color-white);
+  --xq-quiet: var(--sl-color-gray-3);
+  --xq-line: var(--sl-color-hairline);
+  --xq-bg: var(--sl-color-black);
+  --xq-mono: var(--__sl-font-mono);
+  /* Sections are `--xq-space` apart, blocks inside them `--xq-step`. */
+  --xq-space: clamp(3rem, 2rem + 4vw, 5.5rem);
+  --xq-step: clamp(1.5rem, 1.125rem + 1.25vw, 2rem);
+  color: var(--sl-color-gray-2);
+}
+.xq-home :is(h1, h2, h3) {
+  color: var(--xq-fg);
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.xq-home p { text-wrap: pretty; }
+.xq-home :is(code, dd) { font-family: var(--xq-mono); }
+.xq-home :is(p, .xq-foot) a:not(.xq-start) {
+  color: var(--xq-fg);
+  text-decoration: underline;
+  text-decoration-color: var(--xq-stroke);
+  text-underline-offset: 0.2em;
+}
+.xq-home a:not(.xq-start):hover { text-decoration-color: currentColor; }
+
+/* Hero. Phone: one column, ring last. Tablet: headline spans, ring beside the install
+   command. Desktop: the ring holds the right half. */
+.xq-hero {
+  display: grid;
+  grid-template-areas: 'head' 'act' 'ring';
+  gap: var(--xq-step) clamp(2rem, 5vw, 4.5rem);
+  padding-block: calc(var(--xq-space) * 0.6) var(--xq-space);
+}
+.xq-hero-head { grid-area: head; }
+.xq-hero-act {
+  grid-area: act;
+  display: grid;
+  gap: var(--xq-step);
+  justify-items: start;
+  min-width: 0;
+}
+.xq-home h1 {
+  font-size: clamp(2.125rem, 1.2rem + 4.6vw, 4.25rem);
+  line-height: 1.04;
+}
+.xq-tagline {
+  margin-top: clamp(1rem, 0.75rem + 1vw, 1.5rem);
+  max-width: 34rem;
+  font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+  line-height: 1.5;
+}
+.xq-install {
+  justify-self: stretch;
+  margin: 0;
+  min-width: 0;
+  max-width: 36rem;
+}
+.xq-install :is(figcaption, .xq-install-other),
+.xq-note {
+  color: var(--xq-quiet);
+  font-size: var(--sl-text-sm);
+}
+/* The command scrolls inside its box; the button never leaves the right edge. */
+.xq-cmd {
+  display: flex;
+  margin-block: 0.5rem 0.625rem;
+  border: 1px solid var(--xq-line);
+}
+.xq-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  line-height: 1.5rem;
+  white-space: pre;
+  scrollbar-width: none;
+}
+.xq-cmd code::before {
+  content: '$ ';
+  color: var(--xq-quiet);
+}
+.xq-copy {
+  flex: none;
+  min-width: 6rem;
+  min-height: 3rem;
+  border: 0;
+  border-inline-start: 1px solid var(--xq-line);
+  background: none;
+  color: var(--xq-fg);
+  font: 500 0.8125rem var(--xq-mono);
+  cursor: pointer;
+}
+.xq-copy:hover { background: var(--sl-color-gray-6); }
+.xq-install:not([data-enhanced]) .xq-copy { display: none; }
+.xq-start {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  padding-inline: 1.25rem;
+  background: var(--xq-fg);
+  color: var(--xq-bg);
+  font-weight: 600;
+  text-decoration: none;
+}
+.xq-start:hover { background: var(--sl-color-gray-2); }
+
+/* Sections: a hairline, then heading and content; side by side on wide screens. */
+.xq-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--xq-step) clamp(2rem, 5vw, 4.5rem);
+  padding-block: var(--xq-space);
+  border-top: 1px solid var(--xq-line);
+}
+.xq-section h2 { font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); }
+.xq-intro p { margin-top: 0.75rem; max-width: 36rem; }
+.xq-intro code { font-size: 0.875em; }
+.xq-note { margin-top: 1.25rem; }
+
+/* Rows: a name, one sentence, and sometimes a setting. */
+.xq-home .xq-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.xq-rows li {
+  position: relative;
+  display: grid;
+  gap: 0.375rem 1.5rem;
+  padding-block: 1.125rem;
+  border-bottom: 1px solid var(--xq-line);
+}
+.xq-rows li:first-child { padding-top: 0; }
+.xq-rows li:last-child { padding-bottom: 0; border: 0; }
+.xq-rows h3 { font-size: var(--sl-text-lg); line-height: 1.5; }
+.xq-rows code {
+  color: var(--xq-quiet);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.xq-links a { color: inherit; text-decoration: none; }
+.xq-links a::after { content: ''; position: absolute; inset: 0; }
+.xq-links li:hover a { text-decoration: underline; text-underline-offset: 0.2em; }
+
+/* Metrics: large numbers, two by two; four across on tablets. */
+.xq-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--xq-step) 1rem;
+  margin: 0;
+}
+.xq-metrics > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 0.25rem; }
+.xq-metrics dd {
+  margin: 0;
+  color: var(--xq-fg);
+  font-size: clamp(1.375rem, 0.9rem + 2vw, 2.75rem);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.xq-metrics dt { color: var(--xq-quiet); font-size: var(--sl-text-sm); }
+
+/* Code tabs. */
+.xq-tablist { display: flex; border-bottom: 1px solid var(--xq-line); }
+.xq-tabs:not([data-enhanced]) .xq-tablist { display: none; }
+.xq-tablist [role='tab'] {
+  min-height: 2.75rem;
+  margin-bottom: -1px;
+  padding-inline: clamp(0.75rem, 0.5rem + 1vw, 1.125rem);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--xq-quiet);
+  font: 500 var(--sl-text-sm) var(--__sl-font);
+  cursor: pointer;
+}
+.xq-tablist [aria-selected='true'] { border-bottom-color: var(--xq-fg); color: var(--xq-fg); }
+.xq-panel + .xq-panel { margin-top: var(--xq-step); }
+[data-enhanced] .xq-panel { margin: 0; }
+[data-enhanced] :is(.xq-panel[data-inactive], .xq-panel-label) { display: none; }
+.xq-panel-caption {
+  display: flex;
+  justify-content: space-between;
+  padding-block: 0.75rem;
+  color: var(--xq-quiet);
+  font: 400 var(--sl-text-xs) var(--xq-mono);
+}
+.xq-panel-label { color: var(--xq-fg); }
+
+.xq-foot {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 2rem;
+  padding-block: 1rem;
+  border-top: 1px solid var(--xq-line);
+  color: var(--xq-quiet);
+  font-size: var(--sl-text-sm);
+}
+.xq-foot > * { display: inline-flex; align-items: center; min-height: 2.75rem; }
+
+@media (min-width: 45em) {
+  .xq-hero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: 'head head' 'act ring';
+    align-items: center;
+  }
+  .xq-home h1 { max-width: 16ch; }
+  .xq-rows li { grid-template-columns: 9rem minmax(0, 1fr); }
+  .xq-rows code { grid-column: 2; }
+  .xq-metrics { grid-template-columns: repeat(4, auto); justify-content: space-between; }
+  .xq-metrics dd { font-size: 1.75rem; }
+}
+@media (min-width: 72em) {
+  .xq-hero {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas: 'head ring' 'act ring';
+  }
+  .xq-home h1 { max-width: 12ch; }
+  .xq-section { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .xq-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .xq-metrics dd { font-size: 2.75rem; }
+}

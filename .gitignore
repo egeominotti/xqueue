@@ -9,3 +9,7 @@ graphify-out/
 profiling-out/
 node_modules/
 sdk/typescript/dist/
+
+website/dist/
+website/.astro/
+website/.examples-tmp/

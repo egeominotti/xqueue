@@ -1,0 +1,75 @@
+/* Design tokens. The only colors are the seven found in assets/xqueue-logo*.svg. */
+:root,
+::backdrop {
+  --sl-color-white: #fafafa;
+  --sl-color-gray-1: #e4e4e7;
+  --sl-color-gray-2: #e4e4e7;
+  --sl-color-gray-3: #a1a1aa;
+  --sl-color-gray-4: #71717a;
+  --sl-color-gray-5: #27272a;
+  --sl-color-gray-6: #1f1f23;
+  --sl-color-black: #09090b;
+  --sl-color-accent-low: #1f1f23;
+  --sl-color-accent: #fafafa;
+  --sl-color-accent-high: #fafafa;
+  --sl-color-text-accent: #fafafa;
+  --sl-color-text-invert: #09090b;
+  --sl-color-bg-nav: #09090b;
+  --sl-color-bg-sidebar: #09090b;
+  --sl-color-bg-inline-code: #1f1f23;
+  --sl-color-hairline: #27272a;
+  --sl-color-hairline-light: #27272a;
+  --sl-color-hairline-shade: #27272a;
+  --sl-color-backdrop-overlay: rgb(9 9 11 / 0.8);
+
+  /* Decorative strokes, never text. */
+  --xq-stroke: #71717a;
+  --xq-stroke-quiet: #27272a;
+
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+
+  --sl-font: 'Inter';
+  --sl-font-mono: 'IBM Plex Mono';
+  --sl-content-width: 44rem;
+  --sl-sidebar-width: 15.5rem;
+  --sl-line-height: 1.65;
+  --sl-menu-button-size: 2.75rem;
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+  --sl-color-white: #09090b;
+  --sl-color-gray-1: #27272a;
+  --sl-color-gray-2: #27272a;
+  --sl-color-gray-3: #71717a;
+  --sl-color-gray-4: #71717a;
+  --sl-color-gray-5: #e4e4e7;
+  --sl-color-gray-6: #e4e4e7;
+  --sl-color-gray-7: #fafafa;
+  --sl-color-black: #fafafa;
+  --sl-color-accent-low: #e4e4e7;
+  --sl-color-accent: #09090b;
+  --sl-color-accent-high: #09090b;
+  --sl-color-text-accent: #09090b;
+  --sl-color-text-invert: #fafafa;
+  --sl-color-bg-nav: #fafafa;
+  --sl-color-bg-sidebar: #fafafa;
+  --sl-color-bg-inline-code: #e4e4e7;
+  --sl-color-hairline: #e4e4e7;
+  --sl-color-hairline-light: #e4e4e7;
+  --sl-color-hairline-shade: #e4e4e7;
+  --sl-color-backdrop-overlay: rgb(39 39 42 / 0.6);
+  --xq-stroke: #a1a1aa;
+  --xq-stroke-quiet: #e4e4e7;
+}
+
+@media (min-width: 50em) {
+  :root {
+    --sl-text-h1: 2.75rem;
+    --sl-text-h2: 1.625rem;
+    --sl-text-h3: 1.25rem;
+    --sl-text-h4: 1.0625rem;
+  }
+}
