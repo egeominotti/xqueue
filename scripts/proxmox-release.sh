@@ -13,7 +13,7 @@ CORES="${PROXMOX_CORES:-32}"
 MEM_MB="${PROXMOX_MEM_MB:-32768}"
 DISK_GB="${PROXMOX_DISK_GB:-40}"
 START_VMID="${PROXMOX_START_VMID:-246}"
-VERSION="${1:-0.1.6}"
+VERSION="${1:-0.1.7}"
 OUT_DIR="${XQUEUE_RELEASE_OUT:-/Users/kernelvoid/.gemini/antigravity-cli/brain/b7a7ad69-7d93-4866-be79-79d3ba8dbded/scratch/release-v${VERSION}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
