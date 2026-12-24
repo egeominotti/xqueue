@@ -47,12 +47,12 @@ jobs:
             asset_suffix: linux-arm64-musl
             ext: tar.gz
             use_zigbuild: true
-          - os: macos-15
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             asset_suffix: darwin-arm64
             ext: tar.gz
             use_zigbuild: false
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             asset_suffix: darwin-x64
             ext: tar.gz
@@ -106,6 +106,7 @@ jobs:
         if: ${{ !matrix.use_zigbuild && matrix.ext != 'zip' }}
         env:
           RUSTFLAGS: "-C force-unwind-tables=no"
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
 
       - name: Build release binaries (Windows)
