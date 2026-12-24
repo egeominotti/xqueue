@@ -239,7 +239,11 @@ pub fn requires_confirmation(
         return false;
     }
     if spec.name == "xqueue_retry_completed"
-        && (args.get("jobId").is_some() || args.get("id").is_some())
+        && args
+            .get("jobId")
+            .or_else(|| args.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.is_empty())
     {
         return false;
     }

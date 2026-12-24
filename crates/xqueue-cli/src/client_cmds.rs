@@ -45,10 +45,34 @@ pub async fn send_cli_cmd(cli: &Cli, cmd: serde_json::Value) -> i32 {
 }
 
 pub async fn run_healthcheck(cli: &Cli) -> i32 {
-    let host = cli.host.clone().unwrap_or_else(|| "127.0.0.1".into());
+    let raw_host = cli
+        .host
+        .clone()
+        .or_else(|| std::env::var("XQUEUE_HOST").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| "127.0.0.1".into());
+    let bare = raw_host
+        .trim()
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host.trim());
+    let host_part = if bare.contains(':') {
+        format!("[{bare}]")
+    } else {
+        bare.to_string()
+    };
     let port = resolve_http_port(cli);
-    let url = format!("http://{host}:{port}/health");
-    match reqwest::get(&url).await {
+    let url = format!("http://{host_part}:{port}/health");
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Healthcheck client error: {e}");
+            return 1;
+        }
+    };
+    match client.get(&url).send().await {
         Ok(r) if r.status().is_success() => {
             if let Ok(txt) = r.text().await {
                 println!("{txt}");

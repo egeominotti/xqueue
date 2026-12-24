@@ -55,6 +55,7 @@ fn encode_empty_pull_frame(has_owner: bool, req_id: Option<&str>, out: &mut Vec<
 struct EncodedClaimSummary {
     count: usize,
     frame_too_large: Option<usize>,
+    rollback_records: Vec<(JobRecord, Option<GroupSym>)>,
     active_updates: Vec<(CompactJobId, i64, Option<String>, u32)>,
     events: Vec<CompactEvent>,
 }
@@ -81,48 +82,29 @@ impl ShardedMemoryEngine {
             return None;
         }
         let t0 = std::time::Instant::now();
-        if let Err(e) = xqueue_core::validation::validate_queue_name(queue) {
-            return Some(Err(e));
-        }
+        if let Some(e) = xqueue_core::validation::validate_queue_name(queue).err() { return Some(Err(e)); }
         if count == 0 || count > MAX_PULLB_COUNT {
-            return Some(Err(XQueueError::validation(format!(
-                "PULLB count must be in 1..={MAX_PULLB_COUNT}"
-            ))));
+            return Some(Err(XQueueError::validation(format!("PULLB count must be in 1..={MAX_PULLB_COUNT}"))));
         }
-        let mut required_tags: smallvec::SmallVec<[xqueue_core::TagId; 4]> =
-            smallvec::SmallVec::new();
+        let mut required_tags: smallvec::SmallVec<[xqueue_core::TagId; 4]> = smallvec::SmallVec::new();
         if !opts.tags.is_empty() {
-            if let Err(e) = xqueue_core::validation::validate_and_dedup_tags_in_place(&mut opts.tags)
-            {
+            if let Err(e) = xqueue_core::validation::validate_and_dedup_tags_in_place(&mut opts.tags) {
                 return Some(Err(e));
             }
             for t in &opts.tags {
                 match self.interner.lookup(t) {
                     Some(sym) => required_tags.push(xqueue_core::TagId(sym)),
-                    None => {
-                        encode_empty_pull_frame(has_owner, req_id, out);
-                        return Some(Ok(()));
-                    }
+                    None => { encode_empty_pull_frame(has_owner, req_id, out); return Some(Ok(())); }
                 }
             }
         }
-        let now = now_ms();
-        let is_persistent = self.persistence.is_persistent();
-
-        let (summary, _) = self.try_claim_batch_with(
-            queue,
-            count,
-            &opts,
-            &required_tags,
-            now,
-            |sidx, qid, claimed| {
-                self.publish_and_encode_claimed(
-                    queue, sidx, qid, &opts, now, has_owner, req_id, is_persistent, claimed, out,
-                )
-            },
-        );
+        let (now, is_persistent) = (now_ms(), self.persistence.is_persistent());
+        let (summary, _) = self.try_claim_batch_with(queue, count, &opts, &required_tags, now, |sidx, qid, claimed| {
+            self.publish_and_encode_claimed(queue, sidx, qid, &opts, now, has_owner, req_id, is_persistent, claimed, out)
+        });
 
         if let Some(requested) = summary.frame_too_large {
+            self.rollback_encoded_claim(queue, now, summary.rollback_records);
             return Some(Err(XQueueError::FrameTooLarge { requested, max: MAX_FRAME_SIZE }));
         }
         if summary.count > 0 {
@@ -141,6 +123,25 @@ impl ShardedMemoryEngine {
         Some(Ok(()))
     }
 
+    fn rollback_encoded_claim(&self, queue: &str, now: i64, records: Vec<(JobRecord, Option<GroupSym>)>) {
+        if records.is_empty() { return; }
+        let (sidx, qid) = (self.queue_shard_idx(queue), self.interner.intern_queue(queue));
+        let mut shard = self.shards[sidx].write();
+        let q = shard.get_or_create(queue, qid);
+        for (mut rec, gsym_opt) in records {
+            let id = rec.id.clone();
+            q.concurrency.release(&id);
+            if let Some(gsym) = gsym_opt {
+                q.group_limiters.release_slot(gsym, &id);
+                q.active_group_holders.remove(&id);
+            }
+            rec.revert_pulled_inline(now, gsym_opt.is_none());
+            let slot = q.slab.insert(rec);
+            q.enqueue_slot(slot, now, false, false);
+            self.job_index.insert(id, JobLocation::queue(sidx, qid, slot));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn publish_and_encode_claimed(
         &self, queue: &str, sidx: usize, qid: QueueId, opts: &PullOptions, now: i64,
@@ -157,30 +158,27 @@ impl ShardedMemoryEngine {
         let _ = rmp::encode::write_bool(out, true);
         let _ = rmp::encode::write_str(out, "jobs");
         let _ = rmp::encode::write_array_len(out, count as u32);
-        let lock_ttl = opts.lock_ttl_ms.filter(|&t| t > 0)
-            .unwrap_or(self.config.default_lock_ttl_ms.max(DEFAULT_LOCK_TTL_MS));
-        let client_id_compact = (!opts.detach).then(|| opts.client_id.as_deref().map(CompactStr::from_str_slice)).flatten();
-        let queue_compact = CompactStr::from_str_slice(queue);
-        let mut tokens: Vec<Option<CompactJobId>> = if has_owner { Vec::with_capacity(count) } else { Vec::new() };
-        let mut active_updates = if is_persistent { Vec::with_capacity(count) } else { Vec::new() };
-        let mut events = Vec::with_capacity(count);
-        let mut tracked_ids = if client_id_compact.is_some() { Vec::with_capacity(count) } else { Vec::new() };
+
         let owner_compact = opts.owner.as_deref().map(CompactStr::from_str_slice);
         let tok_batch = (owner_compact.is_some() && count > 0).then(|| generate_uuid_v7_batch_u128(count, now));
+        let tokens: Vec<Option<CompactJobId>> = if has_owner {
+            (0..count)
+                .map(|idx| tok_batch.map(|(ts, seq)| generate_job_id_from_ts_seq(ts, seq, idx, sidx)))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let worker_sym_hint: Option<(u32, String)> = claimed_records.first()
             .filter(|(r, _)| r.processed_by_sym != UNLINKED)
             .and_then(|(r, _)| self.interner.resolve(r.processed_by_sym).map(|s| (r.processed_by_sym, s)));
         let worker_hint_ref = worker_sym_hint.as_ref().map(|(s, n)| (*s, n.as_str()));
         let mut name_cache: Option<(NameId, String)> = None;
-        type CachedTags = (
-            smallvec::SmallVec<[xqueue_core::TagId; 4]>,
-            smallvec::SmallVec<[String; 4]>,
-        );
+        type CachedTags = (smallvec::SmallVec<[xqueue_core::TagId; 4]>, smallvec::SmallVec<[String; 4]>);
         let mut tags_cache: Option<CachedTags> = None;
-        let mut local_pshard = (count > 0).then(|| self.processing_shards[sidx].write());
-        let mut local_jidx = (count > 0).then(|| self.job_index.shard_write(sidx));
 
-        for (idx, (rec, gsym_opt)) in claimed_records.into_iter().enumerate() {
+        // Phase 1: Encode entire wire frame BEFORE mutating active/job_index/client_jobs so
+        // `FrameTooLarge` aborts cleanly without leaving orphaned active records!
+        for (rec, _) in &claimed_records {
             if name_cache.as_ref().is_none_or(|(nid, _)| *nid != rec.name) {
                 let s = self.interner.resolve(rec.name.0).unwrap_or_else(|| "default".to_string());
                 name_cache = Some((rec.name, s));
@@ -188,8 +186,7 @@ impl ShardedMemoryEngine {
             let nh = name_cache.as_ref().map(|(nid, s)| (*nid, s.as_str()));
             let rec_tags = rec.tags_slice();
             if !rec_tags.is_empty() && tags_cache.as_ref().is_none_or(|(ids, _)| ids.as_slice() != rec_tags) {
-                let resolved: smallvec::SmallVec<[String; 4]> =
-                    rec_tags.iter().filter_map(|t| self.interner.resolve(t.0)).collect();
+                let resolved = rec_tags.iter().filter_map(|t| self.interner.resolve(t.0)).collect();
                 tags_cache = Some((rec_tags.iter().copied().collect(), resolved));
             }
             let tag_refs: smallvec::SmallVec<[&str; 4]> = tags_cache
@@ -197,7 +194,49 @@ impl ShardedMemoryEngine {
                 .map(|(_, strs)| strs.iter().map(String::as_str).collect())
                 .unwrap_or_default();
             let th = tags_cache.as_ref().map(|(ids, _)| (ids.as_slice(), tag_refs.as_slice()));
-            let _ = encode_job_record_with_batch_hints_into(out, &rec, queue, &self.interner, nh, worker_hint_ref, th);
+            let _ = encode_job_record_with_batch_hints_into(out, rec, queue, &self.interner, nh, worker_hint_ref, th);
+        }
+        if has_owner {
+            out.extend_from_slice(b"\xa6tokens");
+            let _ = rmp::encode::write_array_len(out, tokens.len() as u32);
+            for tok in &tokens {
+                match tok {
+                    Some(tid) => tid.with_str(|s| {
+                        let b = s.as_bytes();
+                        if b.len() < 32 { out.push(0xa0 | (b.len() as u8)); out.extend_from_slice(b); }
+                        else if b.len() <= 255 { out.push(0xd9); out.push(b.len() as u8); out.extend_from_slice(b); }
+                        else { let _ = rmp::encode::write_str(out, s); }
+                    }),
+                    None => out.push(0xc0),
+                }
+            }
+        }
+        if let Some(rid) = req_id {
+            let _ = rmp::encode::write_str(out, "reqId");
+            let _ = rmp::encode::write_str(out, rid);
+        }
+        let payload_len = out.len() - frame_start - 4;
+        if payload_len > MAX_FRAME_SIZE {
+            out.truncate(frame_start);
+            return EncodedClaimSummary {
+                count: 0, frame_too_large: Some(payload_len), rollback_records: claimed_records,
+                active_updates: Vec::new(), events: Vec::new(),
+            };
+        }
+        out[frame_start..frame_start + 4].copy_from_slice(&(payload_len as u32).to_be_bytes());
+
+        // Phase 2: Frame fits — publish claimed records into processing_shards & job_index!
+        let lock_ttl = opts.lock_ttl_ms.filter(|&t| t > 0)
+            .unwrap_or(self.config.default_lock_ttl_ms.max(DEFAULT_LOCK_TTL_MS));
+        let client_id_compact = (!opts.detach).then(|| opts.client_id.as_deref().map(CompactStr::from_str_slice)).flatten();
+        let queue_compact = CompactStr::from_str_slice(queue);
+        let mut active_updates = if is_persistent { Vec::with_capacity(count) } else { Vec::new() };
+        let mut events = Vec::with_capacity(count);
+        let mut tracked_ids = if client_id_compact.is_some() { Vec::with_capacity(count) } else { Vec::new() };
+        let mut local_pshard = (count > 0).then(|| self.processing_shards[sidx].write());
+        let mut local_jidx = (count > 0).then(|| self.job_index.shard_write(sidx));
+
+        for (idx, (rec, gsym_opt)) in claimed_records.into_iter().enumerate() {
             let id = rec.id.clone();
             let pidx = self.proc_shard_idx(&id);
             if is_persistent {
@@ -205,19 +244,17 @@ impl ShardedMemoryEngine {
                 let pb = rec.resolved_processed_by(&self.interner).map(CompactStr::into_string);
                 active_updates.push((id.clone(), started_at, pb, rec.attempts_started_u32().max(1)));
             }
-            let (lock, tok_id_opt) = if let Some(ref owner_c) = owner_compact {
-                let (ts, seq) = tok_batch.unwrap();
-                let tok_id = generate_job_id_from_ts_seq(ts, seq, idx, sidx);
-                let lk = JobLock {
-                    job_id: id.clone(), token: tok_id.clone(), owner: owner_c.clone(),
+            let lock = owner_compact.as_ref().map(|owner_c| {
+                let tok_id = tokens.get(idx).and_then(|o| o.clone()).unwrap_or_else(|| {
+                    let (ts, seq) = tok_batch.unwrap();
+                    generate_job_id_from_ts_seq(ts, seq, idx, sidx)
+                });
+                JobLock {
+                    job_id: id.clone(), token: tok_id, owner: owner_c.clone(),
                     created_at: now, expires_at: now.saturating_add(lock_ttl),
                     last_renewal_at: now, renewal_count: 0, ttl: lock_ttl,
-                };
-                (Some(lk), Some(tok_id))
-            } else {
-                (None, None)
-            };
-            if has_owner { tokens.push(tok_id_opt); }
+                }
+            });
             let entry = ActiveJobEntry {
                 record: rec, queue_name: queue_compact.clone(), lock, delivery_gen: 0,
                 client_id: client_id_compact.clone(), group_sym: gsym_opt,
@@ -241,48 +278,9 @@ impl ShardedMemoryEngine {
         }
         drop(local_jidx);
         drop(local_pshard);
-
         if let Some(cid) = client_id_compact && !tracked_ids.is_empty() {
             self.client_jobs.insert_batch(cid, tracked_ids);
         }
-        if has_owner {
-            out.extend_from_slice(b"\xa6tokens");
-            let _ = rmp::encode::write_array_len(out, tokens.len() as u32);
-            for tok in &tokens {
-                match tok {
-                    Some(tid) => {
-                        tid.with_str(|s| {
-                            let b = s.as_bytes();
-                            let len = b.len();
-                            if len < 32 {
-                                out.push(0xa0 | (len as u8));
-                                out.extend_from_slice(b);
-                            } else if len <= 255 {
-                                out.push(0xd9);
-                                out.push(len as u8);
-                                out.extend_from_slice(b);
-                            } else {
-                                let _ = rmp::encode::write_str(out, s);
-                            }
-                        });
-                    }
-                    None => out.push(0xc0),
-                }
-            }
-        }
-        if let Some(rid) = req_id {
-            let _ = rmp::encode::write_str(out, "reqId");
-            let _ = rmp::encode::write_str(out, rid);
-        }
-        let payload_len = out.len() - frame_start - 4;
-        if payload_len > MAX_FRAME_SIZE {
-            out.truncate(frame_start);
-            return EncodedClaimSummary {
-                count: 0, frame_too_large: Some(payload_len),
-                active_updates: Vec::new(), events: Vec::new(),
-            };
-        }
-        out[frame_start..frame_start + 4].copy_from_slice(&(payload_len as u32).to_be_bytes());
-        EncodedClaimSummary { count, frame_too_large: None, active_updates, events }
+        EncodedClaimSummary { count, frame_too_large: None, rollback_records: Vec::new(), active_updates, events }
     }
 }

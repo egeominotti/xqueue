@@ -180,8 +180,8 @@ pub async fn boot_server(cfg: ServerConfig, print_banner: bool) -> XResult<Serve
     // Optional S3 periodic backup scheduler
     let mut s3_backup = None;
     let mut s3_stop = None;
-    if let Some(s3_cfg) = cfg.s3_backup.clone() {
-        if s3_cfg.enabled {
+    if let Some(s3_cfg) = cfg.s3_backup.clone()
+        && s3_cfg.enabled {
             let interval_ms = s3_cfg.interval_ms.max(60_000);
             let mgr = Arc::new(S3BackupManager::new(s3_cfg, sqlite_sink)?);
             {
@@ -210,7 +210,6 @@ pub async fn boot_server(cfg: ServerConfig, print_banner: bool) -> XResult<Serve
             s3_backup = Some(mgr);
             s3_stop = Some(tx);
         }
-    }
 
     // Optional CloudAgent
     let cloud_agent = cfg.cloud.clone().map(|cc| {

@@ -45,6 +45,7 @@ use xqueue_engine::persistence::PersistenceSink;
 pub struct SqliteStore {
     pub(crate) path: PathBuf,
     pub(crate) conn: Arc<Mutex<Connection>>,
+    pub(crate) flush_mu: Arc<Mutex<()>>,
     pub(crate) group_commit: DurableGroupCommit,
     pub(crate) buffer: Arc<(Mutex<WriteBufferState>, Condvar)>,
     pub(crate) buffer_non_empty: Arc<AtomicBool>,
@@ -111,6 +112,7 @@ impl SqliteStore {
         schema::init_schema_v41(&conn)?;
 
         let conn_arc = Arc::new(Mutex::new(conn));
+        let flush_mu = Arc::new(Mutex::new(()));
         let buffer = Arc::new((
             Mutex::new(WriteBufferState {
                 pending: VecDeque::with_capacity(config.write_buffer_size * 2),
@@ -125,6 +127,7 @@ impl SqliteStore {
         let flusher = spawn_flusher_thread(
             Arc::clone(&buffer),
             Arc::clone(&buffer_non_empty),
+            Arc::clone(&flush_mu),
             Arc::clone(&conn_arc),
             Arc::clone(&health),
             flush_ms,
@@ -133,6 +136,7 @@ impl SqliteStore {
         Ok(Arc::new(Self {
             path: config.path,
             conn: conn_arc,
+            flush_mu,
             group_commit: DurableGroupCommit::default(),
             buffer,
             buffer_non_empty,

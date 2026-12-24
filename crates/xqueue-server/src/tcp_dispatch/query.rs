@@ -27,11 +27,10 @@ pub(super) async fn handle(
                     if job.state.is_none() {
                         job.state = b.get_state(&jid).await.ok();
                     }
-                    if job.returnvalue_msgpack.is_none() {
-                        if let Ok(Some(res)) = b.get_result(&jid).await {
+                    if job.returnvalue_msgpack.is_none()
+                        && let Ok(Some(res)) = b.get_result(&jid).await {
                             job.returnvalue_msgpack = Some(res);
                         }
-                    }
                     encode_single_job_view_reply(&job, req_id)
                 }
                 Ok(None) => json_error("Job not found", req_id),

@@ -31,14 +31,13 @@ pub fn progress_payload(event: &Value, max_bytes: usize) -> AgentResult<String> 
         }
         "progress" => {
             out.insert("type".into(), Value::String("progress".into()));
-            if let Some(msg) = obj.get("message") {
-                if !msg.is_null() {
+            if let Some(msg) = obj.get("message")
+                && !msg.is_null() {
                     let s = msg.as_str().ok_or_else(|| {
                         AgentJournalError::Validation("progress.message must be a string".into())
                     })?;
                     out.insert("message".into(), Value::String(s.to_string()));
                 }
-            }
         }
         "tool" => {
             let name = obj.get("name").and_then(Value::as_str).ok_or_else(|| {
@@ -56,21 +55,20 @@ pub fn progress_payload(event: &Value, max_bytes: usize) -> AgentResult<String> 
             }
             out.insert("type".into(), Value::String("tool".into()));
             out.insert("name".into(), Value::String(name.to_string()));
-            if let Some(cid) = obj.get("callId") {
-                if !cid.is_null() {
+            if let Some(cid) = obj.get("callId")
+                && !cid.is_null() {
                     let s = cid.as_str().ok_or_else(|| {
                         AgentJournalError::Validation("tool.callId must be a string".into())
                     })?;
                     out.insert("callId".into(), Value::String(s.to_string()));
                 }
-            }
             out.insert("status".into(), Value::String(status.to_string()));
         }
         "usage" => {
             out.insert("type".into(), Value::String("usage".into()));
             for field in ["inputTokens", "outputTokens"] {
-                if let Some(v) = obj.get(field) {
-                    if !v.is_null() {
+                if let Some(v) = obj.get(field)
+                    && !v.is_null() {
                         if !v.is_number() {
                             return Err(AgentJournalError::Validation(format!(
                                 "usage.{field} must be a number"
@@ -78,7 +76,6 @@ pub fn progress_payload(event: &Value, max_bytes: usize) -> AgentResult<String> 
                         }
                         out.insert(field.into(), v.clone());
                     }
-                }
             }
         }
         "success" => {
@@ -87,14 +84,13 @@ pub fn progress_payload(event: &Value, max_bytes: usize) -> AgentResult<String> 
         }
         "failure" | "cancelled" | "needs_input" => {
             out.insert("type".into(), Value::String(ev_type.into()));
-            if let Some(code) = obj.get("code") {
-                if !code.is_null() {
+            if let Some(code) = obj.get("code")
+                && !code.is_null() {
                     let s = code.as_str().ok_or_else(|| {
                         AgentJournalError::Validation(format!("{ev_type}.code must be a string"))
                     })?;
                     out.insert("code".into(), Value::String(s.to_string()));
                 }
-            }
         }
         _ => {
             return Err(AgentJournalError::Validation(

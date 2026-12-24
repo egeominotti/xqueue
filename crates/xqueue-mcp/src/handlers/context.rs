@@ -68,8 +68,13 @@ impl McpContext {
             return tool_error("Workflow tools require XQUEUE_MCP_WORKFLOW_DB to be configured");
         }
 
-        if let Some(meta_res) = self.call_dynamic_meta_tool(name, args, session_toolsets).await {
-            return meta_res;
+        if is_dynamic_meta_tool(name) {
+            if !self.config.dynamic_toolsets {
+                return tool_error(format!("Unknown MCP tool: '{name}'"));
+            }
+            if let Some(meta_res) = self.call_dynamic_meta_tool(name, args, session_toolsets).await {
+                return meta_res;
+            }
         }
 
         // Enforce `session_toolsets` allowlist (`toolsets.ts:212-222`)

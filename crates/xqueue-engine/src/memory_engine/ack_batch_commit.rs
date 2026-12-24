@@ -45,7 +45,14 @@ impl ShardedMemoryEngine {
                     has_dep,
                 ));
             }
-            self.persistence.mark_completed_batch(&persist_items)?;
+            if let Err(err) = self.persistence.mark_completed_batch(&persist_items) {
+                for item in items {
+                    let id = item.entry.record.id.clone();
+                    let pidx = self.proc_shard_idx(&id);
+                    self.processing_shards[pidx].write().active.insert(id, item.entry);
+                }
+                return Err(err);
+            }
         }
 
         let has_streams = !self.streams.is_empty();

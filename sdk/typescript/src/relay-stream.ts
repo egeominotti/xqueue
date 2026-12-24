@@ -34,6 +34,8 @@ export class TcpRelayStream {
   private generation = 0;
   private lastDeliveredSeq = 0;
   private closed = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAttempt = 0;
 
   constructor(private readonly connOpts: ConnectionOptions) {}
 
@@ -92,17 +94,43 @@ export class TcpRelayStream {
     };
 
     let subscribedOnce = false;
-    client.on('disconnect', () => {
+    const clearRetry = (): void => {
+      if (this.retryTimer !== null) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
+    };
+    const attemptReconnect = (): void => {
       if (!subscribedOnce || this.closed || gen !== this.generation) return;
-      void subscribe().catch((err: unknown) => {
-        if (this.closed || gen !== this.generation) return;
-        const reconstructed = reconstructRelayError(err);
-        if (reconstructed instanceof RelayError && reconstructed.code === RelayErrorCode.NodeNotRegistered) {
-          callbacks.onNodeNotRegistered();
-          return;
-        }
-        callbacks.onError(reconstructed);
-      });
+      clearRetry();
+      void subscribe()
+        .then(() => {
+          if (gen === this.generation) this.retryAttempt = 0;
+        })
+        .catch((err: unknown) => {
+          if (this.closed || gen !== this.generation) return;
+          const reconstructed = reconstructRelayError(err);
+          if (
+            reconstructed instanceof RelayError &&
+            reconstructed.code === RelayErrorCode.NodeNotRegistered
+          ) {
+            callbacks.onNodeNotRegistered();
+            return;
+          }
+          callbacks.onError(reconstructed);
+          const delayMs = Math.min(100 * 2 ** this.retryAttempt, 5_000);
+          this.retryAttempt++;
+          this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            attemptReconnect();
+          }, delayMs);
+          if (typeof (this.retryTimer as { unref?: () => void }).unref === 'function') {
+            (this.retryTimer as { unref: () => void }).unref();
+          }
+        });
+    };
+    client.on('disconnect', () => {
+      attemptReconnect();
     });
 
     try {
@@ -131,6 +159,11 @@ export class TcpRelayStream {
   }
 
   private async stopInternal(): Promise<void> {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.retryAttempt = 0;
     const client = this.client;
     this.client = null;
     if (!client) return;

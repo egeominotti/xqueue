@@ -40,11 +40,10 @@ fn build_done_payload(
     let mut m = serde_json::Map::new();
     m.insert("jobId".into(), serde_json::json!(job_id));
     m.insert("state".into(), serde_json::json!(state));
-    if let Some(res) = result {
-        if !res.is_null() {
+    if let Some(res) = result
+        && !res.is_null() {
             m.insert("result".into(), res);
         }
-    }
     if let Some(err) = error {
         m.insert("error".into(), serde_json::json!(err));
     }
@@ -129,7 +128,11 @@ pub(super) async fn build_job_stream_sse_response(
 
         let mut live_rx = rx_opt.expect("checked is_some above");
         loop {
-            match live_rx.recv().await {
+            let msg = tokio::select! {
+                _ = tx.closed() => break,
+                res = live_rx.recv() => res,
+            };
+            match msg {
                 Ok(xqueue_engine::streams::JobStreamMessage::Chunk { chunk, .. }) => {
                     if chunk.seq > last_seq {
                         last_seq = chunk.seq;

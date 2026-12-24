@@ -103,6 +103,10 @@ impl ShardedMemoryEngine {
         let queue_name = job.queue.clone();
         let unique_key = job.unique_key.clone();
         let dedup_ttl = job.deduplication_ttl;
+        if job.deferred_failure.is_some() {
+            self.has_deferred_failure
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let rec = JobRecord::from_job(job, &self.interner);
 
         let key = {

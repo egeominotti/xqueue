@@ -8,7 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn open_read_nofollow(path: &Path) -> std::io::Result<File> {
     #[cfg(unix)]
@@ -18,7 +18,24 @@ fn open_read_nofollow(path: &Path) -> std::io::Result<File> {
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Refusing to follow reparse point for agent journal",
+            ));
+        }
+        Ok(file)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
             return Err(std::io::Error::new(
@@ -96,7 +113,9 @@ pub(super) fn validate_header_and_wal(path: &Path) -> AgentResult<()> {
     }
 
     // Validate WAL committed page-1 frames if `{path}-wal` exists
-    let wal_path = Path::new(&format!("{}-wal", path.display())).to_path_buf();
+    let mut wal_os = path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_path = PathBuf::from(wal_os);
     let wal_file = match open_read_nofollow(&wal_path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -156,11 +175,10 @@ fn validate_wal_file(mut wal: File) -> AgentResult<()> {
                 u32::from_be_bytes([page_hdr[60], page_hdr[61], page_hdr[62], page_hdr[63]]);
             pending = Some((owner, version));
         }
-        if db_size_after != 0 {
-            if let Some(p) = pending.take() {
+        if db_size_after != 0
+            && let Some(p) = pending.take() {
                 committed = Some(p);
             }
-        }
         offset += 24 + page_size;
     }
 

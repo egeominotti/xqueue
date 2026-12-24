@@ -56,6 +56,11 @@ impl ShardedMemoryEngine {
         shard_indices.sort_unstable();
         shard_indices.dedup();
 
+        // Strict global lock order: dep_completions -> completed_jobs -> job_results -> shards[0..N].
+        let mut dep_c = self.dep_completions.write();
+        let comp = self.completed_jobs.read();
+        let res = self.job_results.read();
+
         let mut locked_shards: SmallVec<[(usize, RwLockWriteGuard<'_, QueueShard>); 8]> =
             SmallVec::with_capacity(shard_indices.len());
         for &sidx in &shard_indices {
@@ -70,7 +75,7 @@ impl ShardedMemoryEngine {
             SmallVec::with_capacity(admitted_inputs.len());
         let mut completion_pins: SmallVec<[CompactJobId; 4]> = SmallVec::new();
         if !admitted_inputs.is_empty() {
-            self.assert_flow_ids_available(&admitted_inputs)?;
+            self.assert_flow_ids_available_locked(&admitted_inputs, &dep_c, &comp, &res)?;
             let use_hash = admitted_inputs.len() > 16;
             let id_set: Option<AHashSet<CompactJobId>> =
                 use_hash.then(|| admitted_inputs.iter().map(|n| n.id.clone()).collect());
@@ -79,49 +84,38 @@ impl ShardedMemoryEngine {
             } else {
                 admitted_inputs.iter().map(|n| n.id.clone()).collect()
             };
-            {
-                let dep_c = self.dep_completions.read();
-                let comp = self.completed_jobs.read();
-                for node in admitted_inputs {
-                    let sidx = self.queue_shard_idx(&node.queue);
-                    let qid = self.interner.intern_queue(&node.queue);
-                    let group_max_size = node.input.group_max_size;
-                    let mut unmet: SmallVec<[CompactJobId; 4]> = SmallVec::new();
-                    for dep in &node.input.depends_on {
-                        let in_flow = match id_set.as_ref() {
-                            Some(set) => set.contains(dep),
-                            None => small_ids.iter().any(|x| x == dep),
-                        };
-                        if in_flow || (!dep_c.contains(dep) && !comp.contains(dep)) {
-                            unmet.push(dep.clone());
-                        } else {
-                            completion_pins.push(dep.clone());
-                        }
-                    }
-                    let mut rec = JobRecord::from_input(
-                        node.id.clone(),
-                        qid,
-                        node.input,
-                        now,
-                        &self.interner,
-                    );
-                    rec.state = if !unmet.is_empty() {
-                        JobState::WaitingChildren
-                    } else if rec.run_at > now {
-                        JobState::Delayed
-                    } else if rec.priority > 0.0 && rec.group_sym_opt().is_none() {
-                        JobState::Prioritized
-                    } else {
-                        JobState::Waiting
-                    };
-                    prepared.push(PreparedEncodedFlowNode {
-                        sidx,
-                        queue: CompactStr::from(node.queue),
-                        rec,
-                        unmet,
-                        group_max_size,
-                    });
+            for node in admitted_inputs {
+                let sidx = self.queue_shard_idx(&node.queue);
+                let qid = self.interner.intern_queue(&node.queue);
+                let group_max_size = node.input.group_max_size;
+                if node.input.deferred_failure.is_some() {
+                    self.has_deferred_failure.store(true, std::sync::atomic::Ordering::Release);
                 }
+                let mut unmet: SmallVec<[CompactJobId; 4]> = SmallVec::new();
+                for dep in &node.input.depends_on {
+                    let in_flow = match id_set.as_ref() {
+                        Some(set) => set.contains(dep),
+                        None => small_ids.iter().any(|x| x == dep),
+                    };
+                    if in_flow || (!dep_c.contains(dep) && !comp.contains(dep)) {
+                        unmet.push(dep.clone());
+                    } else {
+                        completion_pins.push(dep.clone());
+                    }
+                }
+                let mut rec = JobRecord::from_input(node.id.clone(), qid, node.input, now, &self.interner);
+                rec.state = if !unmet.is_empty() {
+                    JobState::WaitingChildren
+                } else if rec.run_at > now {
+                    JobState::Delayed
+                } else if rec.priority > 0.0 && rec.group_sym_opt().is_none() {
+                    JobState::Prioritized
+                } else {
+                    JobState::Waiting
+                };
+                prepared.push(PreparedEncodedFlowNode {
+                    sidx, queue: CompactStr::from(node.queue), rec, unmet, group_max_size,
+                });
             }
 
             let mut group_counts: AHashMap<(CompactStr, xqueue_core::GroupSym), usize> =
@@ -150,13 +144,13 @@ impl ShardedMemoryEngine {
                 }
             }
 
-            if !completion_pins.is_empty() {
-                let mut dep_c = self.dep_completions.write();
-                for p in completion_pins {
-                    dep_c.pin(p);
-                }
+            for p in completion_pins {
+                dep_c.pin(p);
             }
         }
+        drop(res);
+        drop(comp);
+        drop(dep_c);
 
         let admitted_count = prepared.len();
         let total_jobs = admitted_count + dedup_snapshots.len();

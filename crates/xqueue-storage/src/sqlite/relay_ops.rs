@@ -137,6 +137,22 @@ impl SqliteStore {
                     "UPDATE relay_nodes SET next_seq = MAX(next_seq, ?1), dropped = ?2 WHERE namespace = ?3 AND id = ?4",
                     params![(entry.seq + 1) as i64, *dropped as i64, ns, node_id],
                 )?;
+                if *dropped > 0 {
+                    tx.execute(
+                        "DELETE FROM relay_inbox
+                         WHERE namespace = ?1 AND node_id = ?2
+                           AND seq <= (
+                             SELECT seq FROM relay_inbox
+                             WHERE namespace = ?1 AND node_id = ?2
+                             ORDER BY seq DESC
+                             LIMIT 1 OFFSET (
+                               SELECT MAX(inbox_max_length, 1) FROM relay_nodes
+                               WHERE namespace = ?1 AND id = ?2
+                             )
+                           )",
+                        params![ns, node_id],
+                    )?;
+                }
             }
             tx.commit()
         })();

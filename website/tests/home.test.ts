@@ -33,10 +33,11 @@ test('the page has one h1, the headline, and its own browser title', () => {
   expect(html).toContain('<title>xqueue: job queue, workflows, and relay in Rust</title>');
 });
 
-test('install command is labelled Linux and links to the source build', () => {
+test('install command covers Linux/macOS and links to Windows and source build', () => {
   const installBlock = html.match(/<figure[^>]*data-install[\s\S]*?<\/figure>/)?.[0] ?? '';
   expect(installBlock).toContain('/install.sh');
-  expect(installBlock).toContain('Linux');
+  expect(installBlock).toContain('Linux or macOS');
+  expect(installBlock).toContain('href="/installation/#windows"');
   expect(installBlock).toContain('href="/installation/#build-from-source"');
 });
 

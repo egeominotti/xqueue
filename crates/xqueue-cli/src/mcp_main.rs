@@ -57,20 +57,35 @@ async fn main() {
         }
     };
     if let Some(t) = args.transport {
-        cfg.transport = if t.eq_ignore_ascii_case("http") {
-            McpTransport::Http
-        } else {
-            McpTransport::Stdio
-        };
+        match t.trim().to_ascii_lowercase().as_str() {
+            "stdio" => cfg.transport = McpTransport::Stdio,
+            "http" => cfg.transport = McpTransport::Http,
+            other => {
+                eprintln!("xqueue-mcp error: invalid --transport '{other}' (expected stdio|http)");
+                std::process::exit(2);
+            }
+        }
     }
     if let Some(h) = args.host {
-        cfg.host = h;
+        let trimmed = h.trim();
+        cfg.host = trimmed
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(trimmed)
+            .to_string();
     }
     if let Some(p) = args.port {
         cfg.port = p;
     }
     if let Some(path) = args.path {
-        cfg.path = path;
+        let trimmed = path.trim();
+        let with_slash = if trimmed.starts_with('/') {
+            trimmed.to_string()
+        } else {
+            format!("/{trimmed}")
+        };
+        let normalized = with_slash.trim_end_matches('/');
+        cfg.path = if normalized.is_empty() { "/".to_string() } else { normalized.to_string() };
     }
 
     if args.doctor {
@@ -135,8 +150,24 @@ async fn main() {
                 "xqueue-mcp listening on http://{}{}",
                 handle.local_addr, cfg.path
             );
-            let _ = tokio::signal::ctrl_c().await;
+            wait_for_shutdown_signal().await;
             handle.stop();
         }
+    }
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm = signal(SignalKind::terminate()).expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }

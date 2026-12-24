@@ -15,7 +15,7 @@ use xqueue_core::error::{ErrorCode, RelayError, RelayErrorCode, XQueueError, XRe
 /// Pipelined, auto-reconnecting Protocol v3 TCP/TLS/Unix client.
 pub struct TcpClient {
     options: ConnectionOptions,
-    outbound: mpsc::UnboundedSender<BytesMut>,
+    outbound: mpsc::UnboundedSender<(String, BytesMut)>,
     pending: Arc<Mutex<AHashMap<String, oneshot::Sender<XResult<serde_json::Value>>>>>,
     unsolicited_tx: broadcast::Sender<UnsolicitedFrame>,
     next_req_id: AtomicU64,
@@ -25,7 +25,7 @@ pub struct TcpClient {
 
 impl TcpClient {
     pub async fn connect(options: ConnectionOptions) -> XResult<Arc<Self>> {
-        let (outbound, outbound_rx) = mpsc::unbounded_channel::<BytesMut>();
+        let (outbound, outbound_rx) = mpsc::unbounded_channel::<(String, BytesMut)>();
         let pending: Arc<Mutex<AHashMap<String, oneshot::Sender<XResult<serde_json::Value>>>>> =
             Arc::new(Mutex::new(AHashMap::new()));
         let (unsolicited_tx, _) = broadcast::channel(4_096);
@@ -88,7 +88,7 @@ impl TcpClient {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().insert(req_id.clone(), tx);
 
-        if self.outbound.send(frame).is_err() {
+        if self.outbound.send((req_id.clone(), frame)).is_err() {
             self.pending.lock().remove(&req_id);
             return Err(XQueueError::Internal("Client disconnected".into()));
         }

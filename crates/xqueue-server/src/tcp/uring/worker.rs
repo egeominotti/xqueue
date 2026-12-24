@@ -10,7 +10,7 @@ use io_uring::types;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::net::TcpListener as StdTcpListener;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -62,7 +62,6 @@ pub(super) struct WorkerState {
 pub(super) fn run_worker(
     worker_id: usize,
     listener: StdTcpListener,
-    efd: OwnedFd,
     inbox: Arc<Mutex<VecDeque<BridgeEvent>>>,
     notifier: Arc<EventFdNotifier>,
     mesh: Arc<CoreMesh>,
@@ -98,7 +97,7 @@ pub(super) fn run_worker(
         timeout_spec: Box::new(types::Timespec::new().nsec(200_000_000)),
         timeout_inflight: false,
         listener_fd: listener.as_raw_fd(),
-        efd_fd: efd.as_raw_fd(),
+        efd_fd: notifier.as_raw_fd(),
         shared,
         bridge: WorkerBridge {
             inbox,
@@ -220,5 +219,4 @@ pub(super) fn run_worker(
         }
     }
     drop(listener);
-    drop(efd);
 }

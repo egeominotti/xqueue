@@ -76,8 +76,8 @@ impl RelayClient {
                                 .await
                                 .map(|_| ()),
                         };
-                        if let Err(XQueueError::Relay(re)) = res {
-                            if re.code == RelayErrorCode::NodeNotRegistered {
+                        if let Err(XQueueError::Relay(re)) = res
+                            && re.code == RelayErrorCode::NodeNotRegistered {
                                 let _ = register_node_once(
                                     &tr_hb,
                                     &ns_hb,
@@ -88,7 +88,6 @@ impl RelayClient {
                                 )
                                 .await;
                             }
-                        }
                     }
                 }
             }
@@ -213,6 +212,13 @@ impl RelayClient {
                     .await;
             }
         }
+    }
+}
+
+impl Drop for RelayClient {
+    fn drop(&mut self) {
+        let _ = self.stop_tx.send(true);
+        self.hb_task.abort();
     }
 }
 

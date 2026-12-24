@@ -90,4 +90,4 @@ XQUEUE_STORAGE_DRIVER=postgres \
 
 ## Status
 
-`v0.1.7`, MIT License.
+`v0.1.8`, MIT License.

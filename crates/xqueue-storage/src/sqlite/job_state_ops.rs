@@ -15,7 +15,7 @@ impl SqliteStore {
         processed_by: Option<&str>,
         attempts_started: u32,
     ) -> XResult<()> {
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let id_str = job_id.to_string_owned();
         let conn = self.conn.lock();
         if let Ok(Some(ext_blob)) = patch_extended_options(&conn, &id_str, |ext| {
@@ -36,7 +36,7 @@ impl SqliteStore {
         if updates.is_empty() {
             return Ok(());
         }
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let mut conn = self.conn.lock();
         let _ = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;
@@ -60,7 +60,7 @@ impl SqliteStore {
     }
 
     pub(crate) fn mark_released_impl(&self, job_id: &CompactJobId) -> XResult<()> {
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let conn = self.conn.lock();
         let _ = conn.execute(
             "UPDATE jobs SET state = 'waiting', started_at = NULL WHERE id = ?1",
@@ -74,7 +74,7 @@ impl SqliteStore {
         job_id: &CompactJobId,
         manually_parked: bool,
     ) -> XResult<()> {
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let id_str = job_id.to_string_owned();
         let conn = self.conn.lock();
         if let Ok(Some(ext_blob)) = patch_extended_options(&conn, &id_str, |ext| {
@@ -95,7 +95,7 @@ impl SqliteStore {
         dlq_entry: Option<&DlqEntry>,
         flow_failure: Option<&FlowFailureRecord>,
     ) -> XResult<()> {
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let id_str = job_id.to_string_owned();
         let mut conn = self.conn.lock();
         let res = (|| -> rusqlite::Result<()> {
@@ -134,7 +134,7 @@ impl SqliteStore {
     }
 
     pub(crate) fn update_for_retry_impl(&self, job: &Job) -> XResult<()> {
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let conn = self.conn.lock();
         let mut stmt = conn
             .prepare_cached(UPSERT_JOB_SQL)
@@ -166,6 +166,7 @@ impl SqliteStore {
         job_id: &CompactJobId,
         keep_dep_completion_queue: Option<&str>,
     ) -> XResult<()> {
+        let _fg = self.flush_mu.lock();
         self.remove_from_buffer(job_id);
         let id_str = job_id.to_string_owned();
         let mut conn = self.conn.lock();
@@ -185,8 +186,13 @@ impl SqliteStore {
     }
 
     pub(crate) fn delete_jobs_by_queue_impl(&self, queue: &str) -> XResult<()> {
+        let _fg = self.flush_mu.lock();
         {
-            self.buffer.0.lock().pending.retain(|j| j.queue != queue);
+            let mut st = self.buffer.0.lock();
+            st.pending.retain(|j| j.queue != queue);
+            if st.pending.is_empty() {
+                self.buffer_non_empty.store(false, std::sync::atomic::Ordering::Release);
+            }
         }
         let conn = self.conn.lock();
         let _ = conn.execute("DELETE FROM jobs WHERE queue = ?1", [queue]);

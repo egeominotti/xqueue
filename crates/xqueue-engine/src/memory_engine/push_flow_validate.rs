@@ -185,11 +185,15 @@ impl ShardedMemoryEngine {
         validate_flow_data_metadata(jobs, &by_id)
     }
 
-    /// Verify all admitted flow job IDs and custom IDs are currently unoccupied.
-    pub(crate) fn assert_flow_ids_available(&self, jobs: &[AtomicFlowJobInput]) -> XResult<()> {
-        let comp = self.completed_jobs.read();
-        let dep_c = self.dep_completions.read();
-        let res = self.job_results.read();
+    /// Verify all admitted flow job IDs and custom IDs are currently unoccupied
+    /// using already-held outer guards (preserving global lock order before `shards[0..N]`).
+    pub(crate) fn assert_flow_ids_available_locked(
+        &self,
+        jobs: &[AtomicFlowJobInput],
+        dep_c: &xqueue_core::dedup::DependencyCompletionTracker,
+        comp: &xqueue_core::dedup::BoundedFifoSet<CompactJobId>,
+        res: &xqueue_core::dedup::LruMap<CompactJobId, Box<[u8]>>,
+    ) -> XResult<()> {
         let cids = self.custom_id_map.read();
         let is_persistent = self.persistence.is_persistent();
         for node in jobs {

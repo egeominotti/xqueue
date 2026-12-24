@@ -101,13 +101,12 @@ impl ShardedMemoryEngine {
 
         // `duration_ms == Some(0)`: heartbeat ONLY, NEVER renew lock TTL.
         if duration_ms == Some(0) {
-            if let Some(tok) = token {
-                if let Some(ref lock) = entry.lock
+            if let Some(tok) = token
+                && let Some(ref lock) = entry.lock
                     && (tok.is_empty() || !lock.token.eq_str(tok) || now >= lock.expires_at)
                 {
                     return Ok(false);
                 }
-            }
             entry.record.set_last_heartbeat(now);
             pshard.stalled_candidates.remove(id);
             return Ok(true);

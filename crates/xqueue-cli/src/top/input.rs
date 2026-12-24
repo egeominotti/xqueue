@@ -11,8 +11,8 @@ pub(super) enum InputAction {
 }
 
 pub(super) fn poll_input(ui: &mut TopUiState) -> InputAction {
-    if event::poll(Duration::from_millis(100)).unwrap_or(false) {
-        if let Ok(Event::Key(k)) = event::read() {
+    if event::poll(Duration::from_millis(100)).unwrap_or(false)
+        && let Ok(Event::Key(k)) = event::read() {
             if ui.search_mode {
                 match k.code {
                     KeyCode::Esc | KeyCode::Enter => ui.search_mode = false,
@@ -38,6 +38,5 @@ pub(super) fn poll_input(ui: &mut TopUiState) -> InputAction {
                 }
             }
         }
-    }
     InputAction::Continue
 }

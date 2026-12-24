@@ -194,8 +194,8 @@ impl WorkflowEngine {
 
     /// Resolve exact definition for an execution (checks primary + legacy revisions by hash).
     pub(super) fn resolve_workflow(&self, exec: &WorkflowExecution) -> Option<Workflow> {
-        if !exec.definition_hash.is_empty() {
-            if let Some(exact) = self
+        if !exec.definition_hash.is_empty()
+            && let Some(exact) = self
                 .versions
                 .read()
                 .get(&exec.workflow_name)
@@ -204,7 +204,6 @@ impl WorkflowEngine {
             {
                 return Some(exact);
             }
-        }
         self.workflows.read().get(&exec.workflow_name).cloned()
     }
 

@@ -6,9 +6,11 @@ import {
   encodeMessagePack,
   frame,
   FrameParser,
+  Queue,
   SerializationError,
   validateMessagePackFrame,
 } from '../src/index.js';
+import type { ConnectionLike } from '../src/connection-types.js';
 import { serializeCommand } from '../src/serialization.js';
 import { markTrustedEnvelope } from '../src/serialization-fast.js';
 
@@ -248,5 +250,30 @@ describe('Command serialization & FrameParser', () => {
       Buffer.from([0x81, 0xa1, 0x61, 0xd9, 0x02, 0xff, 0xfe]),
     ]);
     expect(() => decodeMessagePackFrame(badMapStr8)).toThrow(/UTF-8/);
+  });
+
+  test('Queue.addBulk serializes mixed batches with data: undefined without SerializationError', async () => {
+    let captured: Record<string, unknown> | undefined;
+    const fakeConn: ConnectionLike = {
+      connect: async () => {},
+      ping: async () => true,
+      close: () => {},
+      call: async <R>(cmd: Record<string, unknown> & { cmd: string }) => {
+        // Run the real wire serializer so nested `data: undefined` throws if present!
+        const framed = serializeCommand(cmd, 'req-bulk');
+        captured = decodeFrame(framed.subarray(4)) as Record<string, unknown>;
+        return { ok: true, ids: ['id-1', 'id-2'] } as unknown as R;
+      },
+    };
+    const q = new Queue('mixed-q', { connection: fakeConn });
+    const jobs = await q.addBulk([
+      { name: 'plain-undef', data: undefined },
+      { name: 'with-opts', data: { ok: 1 }, opts: { priority: 5 } },
+    ]);
+    expect(jobs).toHaveLength(2);
+    expect(captured?.jobs).toEqual([
+      { name: 'plain-undef' },
+      { name: 'with-opts', data: { ok: 1 }, priority: 5 },
+    ]);
   });
 });

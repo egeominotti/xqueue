@@ -73,6 +73,7 @@ DECLARE
     v_now BIGINT;
     v_paused BOOLEAN;
     v_rate_limit BIGINT;
+    v_rate_exp BIGINT;
     v_conc_limit INTEGER;
     v_conc_exp BIGINT;
     v_eligible BIGINT;
@@ -82,9 +83,9 @@ BEGIN
     WHERE namespace = p_namespace AND broker_id = p_broker_id
     FOR KEY SHARE;
 
-    SELECT qs.paused, qs.rate_limit, qs.concurrency_limit, qs.concurrency_expires_at,
+    SELECT qs.paused, qs.rate_limit, qs.rate_expires_at, qs.concurrency_limit, qs.concurrency_expires_at,
            floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-    INTO v_paused, v_rate_limit, v_conc_limit, v_conc_exp, v_now
+    INTO v_paused, v_rate_limit, v_rate_exp, v_conc_limit, v_conc_exp, v_now
     FROM xqueue_queue_state AS qs
     WHERE qs.namespace = p_namespace AND qs.queue = p_queue
     FOR SHARE;
@@ -92,9 +93,9 @@ BEGIN
     IF NOT FOUND THEN
         INSERT INTO xqueue_queue_state(namespace, queue)
         VALUES (p_namespace, p_queue) ON CONFLICT DO NOTHING;
-        SELECT qs.paused, qs.rate_limit, qs.concurrency_limit, qs.concurrency_expires_at,
+        SELECT qs.paused, qs.rate_limit, qs.rate_expires_at, qs.concurrency_limit, qs.concurrency_expires_at,
                floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-        INTO v_paused, v_rate_limit, v_conc_limit, v_conc_exp, v_now
+        INTO v_paused, v_rate_limit, v_rate_exp, v_conc_limit, v_conc_exp, v_now
         FROM xqueue_queue_state AS qs
         WHERE qs.namespace = p_namespace AND qs.queue = p_queue
         FOR SHARE;
@@ -105,7 +106,7 @@ BEGIN
         RETURN;
     END IF;
 
-    IF v_rate_limit IS NOT NULL
+    IF (v_rate_limit IS NOT NULL AND (v_rate_exp IS NULL OR v_rate_exp > v_now))
        OR (v_conc_limit IS NOT NULL AND (v_conc_exp IS NULL OR v_conc_exp > v_now)) THEN
         RETURN QUERY SELECT 'fallback'::TEXT, v_now, NULL::TEXT, NULL::BYTEA, NULL::BIGINT, NULL::BIGINT;
         RETURN;

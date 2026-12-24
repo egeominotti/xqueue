@@ -43,17 +43,18 @@ impl RelayStore {
         bucket.add_pattern_target(pattern.to_string(), nid, ep);
 
         // Exact-topic subscription returns unexpired retained message if present.
-        if !pattern.contains('*') && !pattern.contains('>') {
-            if let Some(ret) = bucket.retained.get(pattern) {
-                if ret.expires_at == 0 || ret.expires_at > now {
-                    return Ok(Some(RelayRetainedPayload {
-                        mid: ret.mid.clone(),
-                        ts: ret.ts,
-                        data: ret.data.clone(),
-                    }));
-                } else {
-                    bucket.retained.remove(pattern);
-                }
+        if !pattern.contains('*')
+            && !pattern.contains('>')
+            && let Some(ret) = bucket.retained.get(pattern)
+        {
+            if ret.expires_at == 0 || ret.expires_at > now {
+                return Ok(Some(RelayRetainedPayload {
+                    mid: ret.mid.clone(),
+                    ts: ret.ts,
+                    data: ret.data.clone(),
+                }));
+            } else {
+                bucket.retained.remove(pattern);
             }
         }
         Ok(None)

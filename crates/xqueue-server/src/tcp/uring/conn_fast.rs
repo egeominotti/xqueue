@@ -14,6 +14,12 @@ use std::sync::atomic::Ordering;
 use xqueue_core::codec::{FastFrame, try_scan_fast_frame};
 use xqueue_core::{CompactBytes, CompactJobId, CompactStr, PullOptions, TransitionOutcome};
 
+pub(super) enum FastOutcome {
+    Handled,
+    FallbackUncharged,
+    FallbackCharged,
+}
+
 impl UringConn {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn try_handle_fast_frame(
@@ -26,26 +32,24 @@ impl UringConn {
         shared: &Arc<UringShared>,
         bridge: &WorkerBridge,
         now: i64,
-    ) -> bool {
+    ) -> FastOutcome {
         match try_scan_fast_frame(payload) {
             FastFrame::PlainPush { queue, req_id, input } => {
                 if input.durable && shared.active_conns.load(Ordering::Relaxed) > 2 {
                     self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                     if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                         self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                        return true;
+                        return FastOutcome::Handled;
                     }
                     self.in_flight += 1;
                     shared.durable_writer.enqueue(DurablePushReq {
-                        slot,
-                        generation: self.generation,
-                        queue: CompactStr::from_str_slice(queue),
-                        input,
+                        slot, generation: self.generation,
+                        queue: CompactStr::from_str_slice(queue), input,
                         req_id: req_id.map(CompactStr::from_str_slice),
                         bridge: bridge.clone(),
                         _permit: Arc::clone(&self.in_flight_sem).try_acquire_owned().ok(),
                     });
-                    return true;
+                    return FastOutcome::Handled;
                 }
                 let max_batch = MAX_IN_FLIGHT_PER_CONN.saturating_sub(self.in_flight).max(1);
                 let same_q = pending_plain.first().is_none_or(|p| p.queue.as_str() == queue)
@@ -54,17 +58,16 @@ impl UringConn {
                     self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 }
                 pending_plain.push(PendingPlainPush {
-                    queue: CompactStr::from_str_slice(queue),
-                    input,
+                    queue: CompactStr::from_str_slice(queue), input,
                     req_id: req_id.map(CompactStr::from_str_slice),
                 });
-                true
+                FastOutcome::Handled
             }
             FastFrame::PlainPushBatch { queue, req_id, inputs } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                    return FastOutcome::Handled;
                 }
                 let target = mesh.owner_for_queue(queue);
                 let active = shared.active_conns.load(Ordering::Relaxed);
@@ -72,118 +75,103 @@ impl UringConn {
                 let inputs = if mesh.should_route_remote(worker_id, target, active, queue, contended)
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
                 {
-                    match mesh.try_send(
-                        worker_id,
-                        target,
-                        CoreMsg::PushPlainBatch {
-                            from: worker_id,
-                            slot,
-                            generation: self.generation,
-                            queue: CompactStr::from_str_slice(queue),
-                            inputs,
-                            req_id: req_id.map(CompactStr::from_str_slice),
-                        },
-                    ) {
-                        Ok(()) => {
-                            self.in_flight += 1;
-                            return true;
-                        }
+                    match mesh.try_send(worker_id, target, CoreMsg::PushPlainBatch {
+                        from: worker_id, slot, generation: self.generation,
+                        queue: CompactStr::from_str_slice(queue), inputs,
+                        req_id: req_id.map(CompactStr::from_str_slice),
+                    }) {
+                        Ok(()) => { self.in_flight += 1; return FastOutcome::Handled; }
                         Err(CoreMsg::PushPlainBatch { inputs, .. }) => inputs,
-                        Err(_) => return false,
+                        Err(_) => return FastOutcome::FallbackCharged,
                     }
-                } else {
-                    inputs
-                };
+                } else { inputs };
                 if let Some(res) = shared.backend.try_push_plain_batch_sync(queue, inputs) {
                     match res {
                         Ok(ids) => { self.queue_ok_ids_direct(&ids, req_id); }
                         Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                     }
-                    return true;
+                    return FastOutcome::Handled;
                 }
-                false
+                FastOutcome::FallbackCharged
             }
             FastFrame::FastPushBatch { queue, req_id, inputs } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                    return FastOutcome::Handled;
                 }
-                let Some(res) = shared.backend.try_push_batch_sync(queue, inputs) else { return false; };
+                let Some(res) = shared.backend.try_push_batch_sync(queue, inputs) else {
+                    return FastOutcome::FallbackCharged;
+                };
                 match res {
                     Ok(ids) => { self.queue_ok_ids_direct(&ids, req_id); }
                     Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                 }
-                true
+                FastOutcome::Handled
             }
             FastFrame::FastPushFlow { jobs, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                    return FastOutcome::Handled;
                 }
                 let mut buf = std::mem::take(&mut self.pull_scratch);
                 buf.clear();
-                let handled = match shared.backend.try_push_flow_encoded_sync(jobs, req_id, &mut buf) {
-                    Some(Ok(())) => { self.queue_payload(&buf); true }
-                    Some(Err(e)) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); true }
-                    None => false,
+                let outcome = match shared.backend.try_push_flow_encoded_sync(jobs, req_id, &mut buf) {
+                    Some(Ok(())) => { self.queue_payload(&buf); FastOutcome::Handled }
+                    Some(Err(e)) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); FastOutcome::Handled }
+                    None => FastOutcome::FallbackCharged,
                 };
                 self.pull_scratch = buf;
-                handled
+                outcome
             }
             FastFrame::FastPullBatch { queue, count, owner, lock_ttl_ms, tags, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
+                if shared.draining.load(Ordering::Acquire) {
+                    return FastOutcome::FallbackUncharged;
+                }
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                    return FastOutcome::Handled;
                 }
                 let target = mesh.owner_for_queue(queue);
                 let active = shared.active_conns.load(Ordering::Relaxed);
                 let contended = shared.backend.is_queue_shard_contended(queue);
                 if mesh.should_route_remote(worker_id, target, active, queue, contended)
                     && self.in_flight < MAX_IN_FLIGHT_PER_CONN
-                    && !shared.draining.load(Ordering::Acquire)
                 {
                     let msg = CoreMsg::PullBatch(Box::new(PullBatchMsg {
-                        from: worker_id,
-                        slot,
-                        generation: self.generation,
+                        from: worker_id, slot, generation: self.generation,
                         conn_dead: Arc::clone(&self.dead),
-                        queue: CompactStr::from_str_slice(queue),
-                        count,
-                        owner: owner.map(CompactStr::from_str_slice),
-                        lock_ttl_ms,
+                        queue: CompactStr::from_str_slice(queue), count,
+                        owner: owner.map(CompactStr::from_str_slice), lock_ttl_ms,
                         tags: tags.iter().map(|t| CompactStr::from_str_slice(t)).collect(),
                         client_id: CompactStr::from_str_slice(&self.client_id),
                         req_id: req_id.map(CompactStr::from_str_slice),
+                        _permit: Arc::clone(&self.in_flight_sem).try_acquire_owned().ok(),
                     }));
                     if mesh.try_send(worker_id, target, msg).is_ok() {
                         self.in_flight += 1;
-                        return true;
+                        return FastOutcome::Handled;
                     }
                 }
                 let has_owner = owner.is_some();
                 let opts = PullOptions {
-                    timeout_ms: 0,
-                    owner: owner.map(ToString::to_string),
-                    lock_ttl_ms,
+                    timeout_ms: 0, owner: owner.map(ToString::to_string), lock_ttl_ms,
                     tags: tags.into_iter().map(ToString::to_string).collect(),
-                    client_id: Some(self.client_id.clone()),
-                    ..PullOptions::default()
+                    client_id: Some(self.client_id.clone()), ..PullOptions::default()
                 };
                 let mut frame = std::mem::take(&mut self.pull_scratch);
                 frame.clear();
-                let res = shared.backend.try_pull_batch_encoded_sync(
+                let outcome = match shared.backend.try_pull_batch_encoded_sync(
                     queue, count, opts, has_owner, req_id, &mut frame,
-                );
-                let handled = match res {
-                    Some(Ok(())) => { self.queue_frame(&frame); true }
-                    Some(Err(e)) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); true }
-                    None => false,
+                ) {
+                    Some(Ok(())) => { self.queue_frame(&frame); FastOutcome::Handled }
+                    Some(Err(e)) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); FastOutcome::Handled }
+                    None => FastOutcome::FallbackCharged,
                 };
                 self.pull_scratch = frame;
-                handled
+                outcome
             }
             FastFrame::PlainAck { id, token, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
@@ -200,9 +188,9 @@ impl UringConn {
                         }
                         Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                     }
-                    return true;
+                    return FastOutcome::Handled;
                 }
-                false
+                FastOutcome::FallbackUncharged
             }
             FastFrame::PlainAckBatch { ids, tokens, results, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
@@ -221,9 +209,9 @@ impl UringConn {
                         from: worker_id, slot, generation: self.generation,
                         ids, tokens: owned_toks, results: owned_res, req_id: req_id.map(CompactStr::from_str_slice),
                     }) {
-                        Ok(()) => { self.in_flight += 1; return true; }
+                        Ok(()) => { self.in_flight += 1; return FastOutcome::Handled; }
                         Err(CoreMsg::AckBatch { ids, .. }) => ids,
-                        Err(_) => return false,
+                        Err(_) => return FastOutcome::FallbackUncharged,
                     }
                 } else { ids };
                 if let Some(res) = shared.backend.try_ack_batch_plain_sync(ids, tokens.as_deref(), results.as_deref()) {
@@ -237,15 +225,15 @@ impl UringConn {
                         }
                         Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                     }
-                    return true;
+                    return FastOutcome::Handled;
                 }
-                false
+                FastOutcome::FallbackUncharged
             }
             FastFrame::RelayPublish { namespace, topic, data, retain_ms, max_size, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                    return FastOutcome::Handled;
                 }
                 match shared.backend.relay().publish_fast(namespace, topic, CompactStr::from_str_slice(data), retain_ms, max_size) {
                     Ok((mid, nodes, endpoints)) => {
@@ -253,19 +241,16 @@ impl UringConn {
                     }
                     Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                 }
-                true
+                FastOutcome::Handled
             }
             FastFrame::RelayAck { namespace, node_id, up_to_seq, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
-                if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
-                    self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
-                }
+                // RelayAck is a settlement command (`is_settlement_command`), exempt from rate limiting.
                 match shared.backend.relay().ack(namespace, node_id, up_to_seq) {
                     Ok(acked) => { self.queue_relay_ack_direct(acked as u64, req_id); }
                     Err(e) => { self.queue_payload(&error_reply(e, req_id).into_msgpack()); }
                 }
-                true
+                FastOutcome::Handled
             }
             FastFrame::Ping { req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
@@ -274,19 +259,21 @@ impl UringConn {
                 } else {
                     self.queue_ping_direct(req_id);
                 }
-                true
+                FastOutcome::Handled
             }
             FastFrame::GetState { id, req_id } => {
                 self.flush_plain_fast(slot, worker_id, pending_plain, mesh, shared, now);
                 if !shared.rate_limiter.is_allowed_at(self.rl_shard, &self.client_id, now) {
                     self.queue_payload(&json_error("Rate limit exceeded", req_id).into_msgpack());
-                    return true;
+                    return FastOutcome::Handled;
                 }
-                let Some(st) = shared.backend.try_get_state_sync(&CompactJobId::from_str_smart(id)) else { return false; };
+                let Some(st) = shared.backend.try_get_state_sync(&CompactJobId::from_str_smart(id)) else {
+                    return FastOutcome::FallbackCharged;
+                };
                 self.queue_state_direct(id, st.as_str(), req_id);
-                true
+                FastOutcome::Handled
             }
-            FastFrame::Fallback => false,
+            FastFrame::Fallback => FastOutcome::FallbackUncharged,
         }
     }
 }

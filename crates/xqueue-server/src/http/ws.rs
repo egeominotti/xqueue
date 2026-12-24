@@ -108,11 +108,10 @@ async fn handle_ws_connection(
         loop {
             match ev_rx.recv().await {
                 Ok(ev) => {
-                    if let Some(ref q) = qf_ev {
-                        if &ev.queue != q {
+                    if let Some(ref q) = qf_ev
+                        && &ev.queue != q {
                             continue;
                         }
-                    }
                     let frame = {
                         let guard = subs_ev.lock();
                         match guard.as_ref() {
@@ -137,11 +136,10 @@ async fn handle_ws_connection(
                             }
                         }
                     };
-                    if let Some(txt) = frame {
-                        if out_ev.send(WsMessage::Text(txt.into())).is_err() {
+                    if let Some(txt) = frame
+                        && out_ev.send(WsMessage::Text(txt.into())).is_err() {
                             break;
                         }
-                    }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

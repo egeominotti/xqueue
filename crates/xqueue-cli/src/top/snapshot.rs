@@ -56,8 +56,8 @@ pub(super) async fn fetch_snapshot(tr: Option<&ClientTransport>, demo: bool) -> 
         ..Default::default()
     };
     if let Some(ClientTransport::Tcp(c)) = tr {
-        if let Ok(ov) = c.send(serde_json::json!({ "cmd": "DashboardOverview" })).await {
-            if let Some(d) = ov.get("data") {
+        if let Ok(ov) = c.send(serde_json::json!({ "cmd": "DashboardOverview" })).await
+            && let Some(d) = ov.get("data") {
                 snap.waiting = d.pointer("/stats/waiting").and_then(|v| v.as_u64()).unwrap_or(0);
                 snap.active = d.pointer("/stats/active").and_then(|v| v.as_u64()).unwrap_or(0);
                 snap.delayed = d.pointer("/stats/delayed").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -80,17 +80,14 @@ pub(super) async fn fetch_snapshot(tr: Option<&ClientTransport>, demo: bool) -> 
                     snap.nodes = ns.clone();
                 }
             }
-        }
-        if let Ok(qs) = c.send(serde_json::json!({ "cmd": "DashboardQueues" })).await {
-            if let Some(arr) = qs.pointer("/data/queues").and_then(|v| v.as_array()) {
+        if let Ok(qs) = c.send(serde_json::json!({ "cmd": "DashboardQueues" })).await
+            && let Some(arr) = qs.pointer("/data/queues").and_then(|v| v.as_array()) {
                 snap.queues = arr.clone();
             }
-        }
-        if let Ok(wh) = c.send(serde_json::json!({ "cmd": "ListWebhooks" })).await {
-            if let Some(arr) = wh.pointer("/data/webhooks").and_then(|v| v.as_array()) {
+        if let Ok(wh) = c.send(serde_json::json!({ "cmd": "ListWebhooks" })).await
+            && let Some(arr) = wh.pointer("/data/webhooks").and_then(|v| v.as_array()) {
                 snap.webhooks = arr.clone();
             }
-        }
     }
     snap
 }

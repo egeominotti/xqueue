@@ -206,11 +206,10 @@ where
             });
         }
         if !journal.replace_pending(run, call_id, &existing.token, &token)? {
-            if let Some(current) = journal.get_effect(run, call_id)? {
-                if current.status == "completed" {
+            if let Some(current) = journal.get_effect(run, call_id)?
+                && current.status == "completed" {
                     return completed_result(current);
                 }
-            }
             return Err(AgentJournalError::EffectUncertain {
                 idempotency_key: key,
                 call_id: call_id.to_string(),

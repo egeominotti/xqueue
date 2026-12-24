@@ -81,8 +81,8 @@ impl WorkflowEngine {
         self.store
             .save_signal(execution_id, event_name, &payload)
             .await?;
-        if let Some(mut exec) = self.store.get_execution(execution_id).await? {
-            if exec.state.is_live() {
+        if let Some(mut exec) = self.store.get_execution(execution_id).await?
+            && exec.state.is_live() {
                 exec.signals.insert(event_name.to_string(), payload);
                 if exec.waiting_for_signal.as_deref() == Some(event_name) {
                     exec.waiting_for_signal = None;
@@ -92,8 +92,11 @@ impl WorkflowEngine {
                     self.store.save_execution(&exec).await?;
                 }
             }
-        }
         self.drive_execution(execution_id).await
+    }
+
+    pub(super) fn mint_lease_owner(&self) -> String {
+        format!("{}:{}", self.owner_id, generate_uuid_v7_string())
     }
 
     /// Cancel a live (`running` / `waiting`) execution and optionally run reverse compensation
@@ -103,29 +106,43 @@ impl WorkflowEngine {
         execution_id: &str,
         options: CancelOptions,
     ) -> XResult<CancelResult> {
-        let mut exec = self
+        let lease_owner = self.mint_lease_owner();
+        if !self
             .store
-            .get_execution(execution_id)
+            .try_acquire_lease(execution_id, &lease_owner, 60_000)
             .await?
-            .ok_or_else(|| XQueueError::NotFound(format!("Execution '{execution_id}' not found")))?;
-        if !exec.state.is_live() {
-            return Ok(CancelResult {
-                cancelled: false,
-                state: exec.state,
-            });
+        {
+            return Err(XQueueError::Validation(format!(
+                "Execution '{execution_id}' is currently leased by another runner"
+            )));
         }
-        let reason = options
-            .reason
-            .unwrap_or_else(|| "Cancelled by caller".into());
-        exec.cancelled = true;
-        exec.error = Some(reason.clone());
-        exec.waiting_for_signal = None;
-        exec.waiting_since = None;
-        exec.wake_at = None;
-        exec.updated_at = now_ms();
+        let res = async {
+            let mut exec = self
+                .store
+                .get_execution(execution_id)
+                .await?
+                .ok_or_else(|| {
+                    XQueueError::NotFound(format!("Execution '{execution_id}' not found"))
+                })?;
+            if !exec.state.is_live() {
+                return Ok(CancelResult {
+                    cancelled: false,
+                    state: exec.state,
+                });
+            }
+            let reason = options
+                .reason
+                .unwrap_or_else(|| "Cancelled by caller".into());
+            exec.cancelled = true;
+            exec.error = Some(reason.clone());
+            exec.waiting_for_signal = None;
+            exec.waiting_since = None;
+            exec.wake_at = None;
+            exec.updated_at = now_ms();
 
-        if options.compensate {
-            if let Some(wf) = self.resolve_workflow(&exec) {
+            if options.compensate
+                && let Some(wf) = self.resolve_workflow(&exec)
+            {
                 let steps = self.store.get_steps(&exec.id).await?;
                 if !build_unwind_records(&exec, &steps, &wf).is_empty() {
                     exec.state = ExecutionState::Compensating;
@@ -138,20 +155,46 @@ impl WorkflowEngine {
                     });
                 }
             }
-        }
 
-        exec.state = ExecutionState::Cancelled;
-        exec.rollback_status = Some(RollbackStatus::NotApplicable);
-        self.store.save_execution(&exec).await?;
-        Ok(CancelResult {
-            cancelled: true,
-            state: exec.state,
-        })
+            exec.state = ExecutionState::Cancelled;
+            exec.rollback_status = Some(RollbackStatus::NotApplicable);
+            self.store.save_execution(&exec).await?;
+            Ok(CancelResult {
+                cancelled: true,
+                state: exec.state,
+            })
+        }
+        .await;
+        let _ = self.store.release_lease(execution_id, &lease_owner).await;
+        res
     }
 
     /// Resume a `Running`/`Waiting` execution, finish an interrupted rollback, or crash-recover,
     /// enforcing the SHA-256 `definitionHash` compatibility guard (with `{ legacy: true }` support).
     pub async fn drive_execution(
+        self: &Arc<Self>,
+        execution_id: &str,
+    ) -> XResult<WorkflowExecution> {
+        let lease_owner = self.mint_lease_owner();
+        if !self
+            .store
+            .try_acquire_lease(execution_id, &lease_owner, 60_000)
+            .await?
+        {
+            return self
+                .store
+                .get_execution(execution_id)
+                .await?
+                .ok_or_else(|| {
+                    XQueueError::NotFound(format!("Execution '{execution_id}' not found"))
+                });
+        }
+        let res = self.drive_execution_leased(execution_id).await;
+        let _ = self.store.release_lease(execution_id, &lease_owner).await;
+        res
+    }
+
+    async fn drive_execution_leased(
         self: &Arc<Self>,
         execution_id: &str,
     ) -> XResult<WorkflowExecution> {
@@ -179,22 +222,12 @@ impl WorkflowEngine {
             )));
         }
 
-        if !self
-            .store
-            .try_acquire_lease(execution_id, &self.owner_id, 60_000)
-            .await?
-        {
-            return Ok(exec);
-        }
-
         if exec.state == ExecutionState::Compensating || exec.needs_rollback() {
             let reason = exec
                 .error
                 .clone()
                 .unwrap_or_else(|| "recovered rollback".into());
-            let res = self.run_compensations(&mut exec, &wf, &reason, false).await;
-            let _ = self.store.release_lease(execution_id, &self.owner_id).await;
-            res?;
+            self.run_compensations(&mut exec, &wf, &reason, false).await?;
             return Ok(exec);
         }
 
@@ -240,8 +273,6 @@ impl WorkflowEngine {
                     .await?;
             }
         }
-
-        let _ = self.store.release_lease(execution_id, &self.owner_id).await;
         Ok(exec)
     }
 

@@ -222,8 +222,8 @@ impl PostgresEngine {
         Vec<RelayInboxEntry>,
         tokio::sync::broadcast::Receiver<RelayDeliveryEvent>,
     )> {
-        let initial = self.relay_read_inbox_impl(ns, node_id, after_seq, 0).await?;
         let rx = self.relay.subscribe_channel_only(ns, node_id);
+        let initial = self.relay_read_inbox_impl(ns, node_id, after_seq, 0).await?;
         Ok((initial, rx))
     }
 }

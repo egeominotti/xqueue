@@ -76,6 +76,13 @@ impl PostgresEngine {
                 existing.state = JobState::from_str_opt(&row.get::<_, String>(2));
                 return Ok(existing);
             }
+            let eid: String = row.get(0);
+            tx.execute(
+                "UPDATE xqueue_jobs SET unique_key = NULL, unique_expires_at = NULL WHERE namespace = $1 AND id = $2",
+                &[&self.config.namespace, &eid],
+            )
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
         }
 
         self.assert_dependencies_exist_tx(tx, &job.id, &job.depends_on, batch_ids)

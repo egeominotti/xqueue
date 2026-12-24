@@ -88,8 +88,8 @@ impl AgentJournal {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| AgentJournalError::Storage(e.to_string()))?;
 
-        if event.get("type").and_then(|v| v.as_str()) == Some("session") {
-            if let Some(sess) = event.get("sessionId").and_then(|v| v.as_str()) {
+        if event.get("type").and_then(|v| v.as_str()) == Some("session")
+            && let Some(sess) = event.get("sessionId").and_then(|v| v.as_str()) {
                 let valid_sess = validate_id(sess, "sessionId")?;
                 tx.execute(
                     "INSERT INTO sessions VALUES (?1, ?2, ?3)
@@ -98,7 +98,6 @@ impl AgentJournal {
                 )
                 .map_err(|e| AgentJournalError::Storage(e.to_string()))?;
             }
-        }
 
         tx.execute(
             "INSERT INTO events(execution_id, step_id, payload) VALUES (?1, ?2, ?3)",
@@ -233,11 +232,10 @@ pub fn consume_agent_turn(
             });
         }
         journal.append(&run.execution_id, &run.step_id, &ev)?;
-        if ev_type == "session" {
-            if let Some(s) = ev.get("sessionId").and_then(|v| v.as_str()) {
+        if ev_type == "session"
+            && let Some(s) = ev.get("sessionId").and_then(|v| v.as_str()) {
                 last_session = Some(s.to_string());
             }
-        }
     }
 
     let interrupted_ev = serde_json::json!({ "type": "failure", "code": "interrupted" });

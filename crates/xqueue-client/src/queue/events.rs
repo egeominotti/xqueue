@@ -26,18 +26,23 @@ impl QueueEvents {
         match &self.transport {
             ClientTransport::Embedded(b) => {
                 let mut live = b.events().subscribe();
-                if let Some(lid) = last_event_id {
-                    if lid != "$" {
+                if let Some(lid) = last_event_id
+                    && lid != "$" {
                         for ev in b.events().get_events_since(&self.queue, lid) {
                             let _ = tx.send(ev);
                         }
                     }
-                }
                 let q = self.queue.clone();
                 tokio::spawn(async move {
-                    while let Ok(ev) = live.recv().await {
-                        if ev.queue == q && tx.send(ev).is_err() {
-                            break;
+                    loop {
+                        match live.recv().await {
+                            Ok(ev) => {
+                                if ev.queue == q && tx.send(ev).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
                     }
                 });
@@ -51,15 +56,19 @@ impl QueueEvents {
                 c.send(cmd).await?;
                 let q = self.queue.clone();
                 tokio::spawn(async move {
-                    while let Ok(frame) = unsol.recv().await {
-                        if frame.frame_type == "event" {
-                            if let Some(ev_v) = frame.payload.get("event") {
-                                if let Ok(ev) = serde_json::from_value::<JobEvent>(ev_v.clone()) {
-                                    if ev.queue == q && tx.send(ev).is_err() {
-                                        break;
-                                    }
-                                }
-                            }
+                    loop {
+                        let frame = match unsol.recv().await {
+                            Ok(f) => f,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        };
+                        if frame.frame_type == "event"
+                            && let Some(ev_v) = frame.payload.get("event")
+                            && let Ok(ev) = serde_json::from_value::<JobEvent>(ev_v.clone())
+                            && ev.queue == q
+                            && tx.send(ev).is_err()
+                        {
+                            break;
                         }
                     }
                 });

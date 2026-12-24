@@ -45,6 +45,7 @@ mod push_ops;
 mod query_flow_ops;
 mod query_ops;
 mod queue_ctrl_ops;
+mod reclaim_ops;
 mod relay_backend_impl;
 mod relay_nodes_ops;
 mod relay_pubsub_ops;

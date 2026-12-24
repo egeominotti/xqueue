@@ -209,6 +209,7 @@ fn execute_single_remote(
                 tags,
                 client_id,
                 req_id,
+                _permit,
             } = *req;
             if conn_dead.load(Ordering::Acquire) {
                 return;
@@ -243,6 +244,7 @@ fn execute_single_remote(
                     let q_owned = queue.into_string();
                     let rid_owned = req_id.map(CompactStr::into_string);
                     shared.tokio_handle.spawn(async move {
+                        let _p = _permit;
                         let mut frame = Vec::with_capacity(64 + count * 192);
                         match backend.pull_batch(&q_owned, count, opts).await {
                             Ok(items) => {
@@ -250,7 +252,7 @@ fn execute_single_remote(
                             }
                             Err(e) => append_err_frame(&mut frame, e, rid_owned.as_deref()),
                         }
-                        mesh_c.send_reply(my_id, from, slot, generation, frame);
+                        mesh_c.send_reply_from_any_thread(from, slot, generation, frame);
                     });
                 }
             }

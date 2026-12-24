@@ -15,7 +15,7 @@ use xqueue_core::error::{XQueueError, XResult};
 
 pub(super) async fn connection_loop(
     opts: ConnectionOptions,
-    mut outbound_rx: mpsc::UnboundedReceiver<BytesMut>,
+    mut outbound_rx: mpsc::UnboundedReceiver<(String, BytesMut)>,
     pending: Arc<Mutex<AHashMap<String, oneshot::Sender<XResult<serde_json::Value>>>>>,
     unsolicited_tx: broadcast::Sender<UnsolicitedFrame>,
     connected: Arc<AtomicBool>,
@@ -47,8 +47,8 @@ pub(super) async fn connection_loop(
         };
 
         // Auth barrier before opening outbound pipeline
-        if let Some(ref tok) = opts.token {
-            if let Err(e) = send_sync_frame(
+        if let Some(ref tok) = opts.token
+            && let Err(e) = send_sync_frame(
                 &mut stream,
                 serde_json::json!({ "cmd": "Auth", "token": tok, "reqId": "__auth__" }),
             )
@@ -64,7 +64,6 @@ pub(super) async fn connection_loop(
                 tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                 continue;
             }
-        }
 
         // Negotiate Protocol v3 Hello
         let _ = send_sync_frame(
@@ -89,16 +88,27 @@ pub(super) async fn connection_loop(
                     return;
                 }
                 frame_opt = outbound_rx.recv() => {
-                    let Some(first) = frame_opt else {
+                    let Some((rid, first)) = frame_opt else {
                         connected.store(false, Ordering::Release);
                         return;
                     };
-                    let mut batch = first;
-                    while let Ok(more) = outbound_rx.try_recv() {
-                        batch.extend_from_slice(&more);
-                        if batch.len() >= 256 * 1024 {
-                            break;
+                    let mut batch = BytesMut::new();
+                    {
+                        let p = pending.lock();
+                        if p.contains_key(&rid) {
+                            batch.extend_from_slice(&first);
                         }
+                        while let Ok((more_rid, more)) = outbound_rx.try_recv() {
+                            if p.contains_key(&more_rid) {
+                                batch.extend_from_slice(&more);
+                                if batch.len() >= 256 * 1024 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if batch.is_empty() {
+                        continue;
                     }
                     if writer.write_all(&batch).await.is_err() || writer.flush().await.is_err() {
                         break;
@@ -109,6 +119,9 @@ pub(super) async fn connection_loop(
                         break;
                     }
                     let len = u32::from_be_bytes(len_buf) as usize;
+                    if len == 0 || len > xqueue_core::MAX_FRAME_SIZE {
+                        break;
+                    }
                     let mut payload = vec![0u8; len];
                     if reader.read_exact(&mut payload).await.is_err() {
                         break;
@@ -132,12 +145,14 @@ pub(super) async fn connection_loop(
         }
 
         connected.store(false, Ordering::Release);
-        // Fail any in-flight waiters from the dropped connection
+        // Fail any in-flight waiters from the dropped connection and purge their queued frames
+        // so timed-out/failed commands are never silently replayed on reconnect.
         {
             let mut p = pending.lock();
             for (_, tx) in p.drain() {
                 let _ = tx.send(Err(XQueueError::Internal("Connection lost".into())));
             }
+            while outbound_rx.try_recv().is_ok() {}
         }
 
         if !opts.auto_reconnect {

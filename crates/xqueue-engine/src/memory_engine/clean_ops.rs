@@ -22,6 +22,7 @@ impl ShardedMemoryEngine {
         match target {
             JobState::Completed => {
                 let qid = self.interner.intern_queue(queue);
+                let mut comp = self.completed_jobs.write();
                 let mut snaps = self.completed_job_snapshots.write();
                 let matching: Vec<CompactJobId> = snaps
                     .keys()
@@ -36,7 +37,6 @@ impl ShardedMemoryEngine {
                     })
                     .take(cap)
                     .collect();
-                let mut comp = self.completed_jobs.write();
                 let mut res = self.job_results.write();
                 let sidx = self.queue_shard_idx(queue);
                 let mut shard = self.shards[sidx].write();

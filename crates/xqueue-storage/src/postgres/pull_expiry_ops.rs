@@ -42,7 +42,8 @@ pub(crate) const BROKER_KEY_SHARE_SQL: &str =
 pub(crate) const QUEUE_STATE_SELECT_SQL: &str = "\
 SELECT paused, rate_limit, rate_count, rate_duration_ms, rate_window_started_at, \
        concurrency_limit, concurrency_expires_at, group_sequence, \
-       floor(extract(epoch from clock_timestamp()) * 1000)::bigint \
+       floor(extract(epoch from clock_timestamp()) * 1000)::bigint, \
+       rate_expires_at \
 FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2 FOR UPDATE";
 
 pub(crate) const BATCH_CLAIM_UPDATE_SQL: &str = "\
@@ -132,9 +133,13 @@ impl PostgresEngine {
             (Some(_), Some(exp)) if exp <= now => None,
             (c, _) => c,
         };
+        let rate_limit = match (qrow.get::<_, Option<i64>>(1), qrow.get::<_, Option<i64>>(9)) {
+            (Some(_), Some(exp)) if exp <= now => None,
+            (r, _) => r,
+        };
         Ok(QueueClaimState {
             paused: qrow.get(0),
-            rate_limit: qrow.get(1),
+            rate_limit,
             rate_count,
             rate_win_start,
             conc_limit,

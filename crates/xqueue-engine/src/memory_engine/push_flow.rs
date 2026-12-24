@@ -46,6 +46,11 @@ impl ShardedMemoryEngine {
         shard_indices.sort_unstable();
         shard_indices.dedup();
 
+        // Strict global lock order: dep_completions -> completed_jobs -> job_results -> shards[0..N].
+        let mut dep_c = self.dep_completions.write();
+        let comp = self.completed_jobs.read();
+        let res = self.job_results.read();
+
         let mut locked_shards: Vec<(usize, RwLockWriteGuard<'_, QueueShard>)> =
             Vec::with_capacity(shard_indices.len());
         for &sidx in &shard_indices {
@@ -60,54 +65,54 @@ impl ShardedMemoryEngine {
         let mut out_views = Vec::with_capacity(admitted_inputs.len() + dedup_snapshots.len());
 
         if !admitted_inputs.is_empty() {
-            self.assert_flow_ids_available(&admitted_inputs)?;
+            self.assert_flow_ids_available_locked(&admitted_inputs, &dep_c, &comp, &res)?;
             let id_set: AHashSet<CompactJobId> =
                 admitted_inputs.iter().map(|n| n.id.clone()).collect();
 
             let mut prepared: Vec<PreparedFlowNode> = Vec::with_capacity(admitted_inputs.len());
             let mut completion_pins = Vec::new();
-            {
-                let dep_c = self.dep_completions.read();
-                let comp = self.completed_jobs.read();
-                for node in admitted_inputs {
-                    let sidx = self.queue_shard_idx(&node.queue);
-                    let qid = self.interner.intern_queue(&node.queue);
-                    let group_max_size = node.input.group_max_size;
-                    let mut unmet = Vec::new();
-                    for dep in &node.input.depends_on {
-                        if id_set.contains(dep) || (!dep_c.contains(dep) && !comp.contains(dep)) {
-                            unmet.push(dep.clone());
-                        } else {
-                            completion_pins.push(dep.clone());
-                        }
-                    }
-                    let mut rec = JobRecord::from_input(
-                        node.id.clone(),
-                        qid,
-                        node.input,
-                        now,
-                        &self.interner,
-                    );
-                    rec.state = if !unmet.is_empty() {
-                        JobState::WaitingChildren
-                    } else if rec.run_at > now {
-                        JobState::Delayed
-                    } else if rec.priority > 0.0 && rec.group_sym_opt().is_none() {
-                        JobState::Prioritized
-                    } else {
-                        JobState::Waiting
-                    };
-                    let mut view = rec.to_job_view(&self.interner);
-                    view.state = Some(rec.state);
-                    prepared.push(PreparedFlowNode {
-                        sidx,
-                        queue: node.queue,
-                        rec,
-                        view,
-                        unmet,
-                        group_max_size,
-                    });
+            for node in admitted_inputs {
+                let sidx = self.queue_shard_idx(&node.queue);
+                let qid = self.interner.intern_queue(&node.queue);
+                let group_max_size = node.input.group_max_size;
+                if node.input.deferred_failure.is_some() {
+                    self.has_deferred_failure
+                        .store(true, std::sync::atomic::Ordering::Release);
                 }
+                let mut unmet = Vec::new();
+                for dep in &node.input.depends_on {
+                    if id_set.contains(dep) || (!dep_c.contains(dep) && !comp.contains(dep)) {
+                        unmet.push(dep.clone());
+                    } else {
+                        completion_pins.push(dep.clone());
+                    }
+                }
+                let mut rec = JobRecord::from_input(
+                    node.id.clone(),
+                    qid,
+                    node.input,
+                    now,
+                    &self.interner,
+                );
+                rec.state = if !unmet.is_empty() {
+                    JobState::WaitingChildren
+                } else if rec.run_at > now {
+                    JobState::Delayed
+                } else if rec.priority > 0.0 && rec.group_sym_opt().is_none() {
+                    JobState::Prioritized
+                } else {
+                    JobState::Waiting
+                };
+                let mut view = rec.to_job_view(&self.interner);
+                view.state = Some(rec.state);
+                prepared.push(PreparedFlowNode {
+                    sidx,
+                    queue: node.queue,
+                    rec,
+                    view,
+                    unmet,
+                    group_max_size,
+                });
             }
 
             // Enforce `groupMaxSize` across all non-waiting-children grouped nodes BEFORE committing!
@@ -144,11 +149,8 @@ impl ShardedMemoryEngine {
                     .insert_flow_atomic(&all_views, &completion_pins)?;
             }
 
-            if !completion_pins.is_empty() {
-                let mut dep_c = self.dep_completions.write();
-                for p in completion_pins {
-                    dep_c.pin(p);
-                }
+            for p in completion_pins {
+                dep_c.pin(p);
             }
 
             // Publish ALL nodes into RAM atomically while holding all shard locks!
@@ -208,6 +210,9 @@ impl ShardedMemoryEngine {
         }
 
         drop(locked_shards);
+        drop(res);
+        drop(comp);
+        drop(dep_c);
 
         for ev in dedup_events {
             self.emit_rich_event(JobEvent {

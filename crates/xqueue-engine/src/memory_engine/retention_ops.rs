@@ -125,13 +125,13 @@ impl ShardedMemoryEngine {
         };
 
         let qid = self.interner.intern_queue(queue);
-        let mut completed_in_queue: Vec<(CompactJobId, i64)> = {
+        let candidates: Vec<(CompactJobId, i64)> = {
             let snaps = self.completed_job_snapshots.read();
             snaps
                 .keys()
                 .filter_map(|id| {
                     let rec = snaps.peek(id)?;
-                    if rec.queue == qid && !self.has_live_dependency_consumers(id) {
+                    if rec.queue == qid {
                         Some((id.clone(), rec.completed_at().unwrap_or(rec.created_at)))
                     } else {
                         None
@@ -139,6 +139,10 @@ impl ShardedMemoryEngine {
                 })
                 .collect()
         };
+        let mut completed_in_queue: Vec<(CompactJobId, i64)> = candidates
+            .into_iter()
+            .filter(|(id, _)| !self.has_live_dependency_consumers(id))
+            .collect();
         // Oldest first with deterministic ID tie-breaker
         completed_in_queue.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 

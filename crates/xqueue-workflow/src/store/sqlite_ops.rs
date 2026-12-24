@@ -234,15 +234,25 @@ impl WorkflowStore for SqliteWorkflowStore {
     }
 
     async fn cleanup_older_than(&self, cutoff_ms: i64, archive_only: bool) -> XResult<usize> {
-        let conn = self.conn.lock();
-        let sql = if archive_only {
-            "UPDATE executions SET archived = 1 WHERE archived = 0 AND updated_at < ?1
-               AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))"
-        } else {
-            "DELETE FROM executions WHERE updated_at < ?1
-               AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))"
-        };
-        conn.execute(sql, params![cutoff_ms]).map_err(stor)
+        let mut conn = self.conn.lock();
+        if archive_only {
+            return conn
+                .execute(
+                    "UPDATE executions SET archived = 1 WHERE archived = 0 AND updated_at < ?1
+                       AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))",
+                    params![cutoff_ms],
+                )
+                .map_err(stor);
+        }
+        let tx = conn.transaction().map_err(stor)?;
+        let cond = "SELECT id FROM executions WHERE updated_at < ?1 \
+            AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))";
+        tx.execute(&format!("DELETE FROM step_records WHERE execution_id IN ({cond})"), params![cutoff_ms]).map_err(stor)?;
+        tx.execute(&format!("DELETE FROM signals WHERE execution_id IN ({cond})"), params![cutoff_ms]).map_err(stor)?;
+        tx.execute(&format!("DELETE FROM leases WHERE execution_id IN ({cond})"), params![cutoff_ms]).map_err(stor)?;
+        let n = tx.execute(&format!("DELETE FROM executions WHERE id IN ({cond})"), params![cutoff_ms]).map_err(stor)?;
+        tx.commit().map_err(stor)?;
+        Ok(n)
     }
 }
 

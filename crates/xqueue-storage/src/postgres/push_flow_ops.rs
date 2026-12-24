@@ -181,6 +181,13 @@ impl PostgresEngine {
                     dedup_jobs.push(job);
                     continue;
                 }
+                let eid: String = row.get(0);
+                tx.execute(
+                    "UPDATE xqueue_jobs SET unique_key = NULL, unique_expires_at = NULL WHERE namespace = $1 AND id = $2",
+                    &[&self.config.namespace, &eid],
+                )
+                .await
+                .map_err(|e| XQueueError::Storage(e.to_string()))?;
             }
             let bkey = (node.queue.clone(), key.to_string());
             if let Some(prior) = seen_batch.get(&bkey) {

@@ -49,13 +49,12 @@ pub fn process_rss_bytes() -> u64 {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-            if let Some(pages_str) = statm.split_whitespace().nth(1) {
-                if let Ok(pages) = pages_str.parse::<u64>() {
-                    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
-                    return pages.saturating_mul(page_size);
-                }
-            }
+        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm")
+            && let Some(pages_str) = statm.split_whitespace().nth(1)
+            && let Ok(pages) = pages_str.parse::<u64>()
+        {
+            let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+            return pages.saturating_mul(page_size);
         }
         0
     }

@@ -215,11 +215,10 @@ pub(super) fn build_events_sse_response(
                         if item.id <= last_sent_id {
                             continue;
                         }
-                        if let Some(ref q) = queue_filter {
-                            if &item.queue != q {
+                        if let Some(ref q) = queue_filter
+                            && &item.queue != q {
                                 continue;
                             }
-                        }
                         last_sent_id = item.id;
                         let sse_ev = SseEvent::default()
                             .id(item.id.to_string())

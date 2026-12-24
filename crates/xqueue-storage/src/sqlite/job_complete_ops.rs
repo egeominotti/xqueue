@@ -29,7 +29,7 @@ impl SqliteStore {
         remove_on_complete: bool,
         pin_dep_completion: bool,
     ) -> XResult<()> {
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let id_str = job_id.to_string_owned();
         let mut conn = self.conn.lock();
         let res = (|| -> rusqlite::Result<()> {
@@ -74,7 +74,7 @@ impl SqliteStore {
         if items.is_empty() {
             return Ok(());
         }
-        let _ = self.flush_buffer_now();
+        self.flush_buffer_now()?;
         let mut conn = self.conn.lock();
         let res = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;

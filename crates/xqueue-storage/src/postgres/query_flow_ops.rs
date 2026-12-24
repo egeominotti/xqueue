@@ -6,7 +6,7 @@ use ahash::AHashSet;
 use std::collections::HashMap;
 use xqueue_core::codec::msgpack_bytes_to_json;
 use xqueue_core::error::{XQueueError, XResult};
-use xqueue_core::{CompactJobId, QueueLimitsView};
+use xqueue_core::{CompactJobId, QueueLimitsView, now_ms};
 
 impl PostgresEngine {
     /// Read parent's `children_ids` / `depends_on` from `xqueue_jobs.payload` and query
@@ -120,21 +120,35 @@ impl PostgresEngine {
         queue: &str,
         _max_jobs: Option<u64>,
     ) -> XResult<QueueLimitsView> {
+        let now = now_ms();
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT rate_limit, concurrency_limit FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
+                "SELECT rate_limit, rate_expires_at, concurrency_limit, concurrency_expires_at
+                 FROM xqueue_queue_state WHERE namespace = $1 AND queue = $2",
                 &[&self.config.namespace, &queue],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(match row {
-            Some(r) => QueueLimitsView {
-                rate_limit: r.get::<_, Option<i64>>(0).map(|v| v as u64),
-                rate_limit_ttl: 0,
-                concurrency_limit: r.get::<_, Option<i32>>(1).map(|v| v as usize),
-                maxed: false,
-            },
+            Some(r) => {
+                let rate_exp: Option<i64> = r.get(1);
+                let rate_limit = r
+                    .get::<_, Option<i64>>(0)
+                    .filter(|_| rate_exp.is_none_or(|e| e > now))
+                    .map(|v| v as u64);
+                let conc_exp: Option<i64> = r.get(3);
+                let concurrency_limit = r
+                    .get::<_, Option<i32>>(2)
+                    .filter(|_| conc_exp.is_none_or(|e| e > now))
+                    .map(|v| v as usize);
+                QueueLimitsView {
+                    rate_limit,
+                    rate_limit_ttl: 0,
+                    concurrency_limit,
+                    maxed: false,
+                }
+            }
             None => QueueLimitsView::default(),
         })
     }
@@ -144,13 +158,15 @@ impl PostgresEngine {
         queue: &str,
         dedup_id: &str,
     ) -> XResult<Option<String>> {
+        let now = now_ms();
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
                 "SELECT id FROM xqueue_jobs
                  WHERE namespace = $1 AND queue = $2 AND unique_key = $3
+                   AND (unique_expires_at IS NULL OR unique_expires_at > $4)
                    AND state IN ('waiting','prioritized','delayed','waiting-children','active')",
-                &[&self.config.namespace, &queue, &dedup_id],
+                &[&self.config.namespace, &queue, &dedup_id, &now],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;

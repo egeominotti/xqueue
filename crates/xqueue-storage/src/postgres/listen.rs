@@ -187,7 +187,7 @@ impl PostgresEngine {
     }
 
     async fn heartbeat_and_reclaim_leases(&self) {
-        let Ok(client) = self.pool.get().await else {
+        let Ok(mut client) = self.pool.get().await else {
             let mut h = self.health.lock();
             h.error = Some("Internal server error".to_string());
             if h.since.is_none() {
@@ -204,38 +204,7 @@ impl PostgresEngine {
             )
             .await;
 
-        if let Ok(reclaimed) = client
-            .query(
-                "WITH expired AS (
-                    SELECT id, queue, attempts, max_attempts FROM xqueue_jobs
-                    WHERE namespace = $1 AND state = 'active'
-                      AND lease_until <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT
-                    FOR UPDATE SKIP LOCKED LIMIT 100
-                 ), updated AS (
-                    UPDATE xqueue_jobs j
-                    SET state = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'failed' ELSE 'waiting' END,
-                        attempts = j.attempts + 1, started_at = NULL,
-                        lease_owner = NULL, lease_broker_id = NULL, lease_broker_session_id = NULL,
-                        lease_token = NULL, lease_until = NULL, lease_duration_ms = NULL,
-                        error = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'Lease expired' ELSE j.error END,
-                        failure_reason = CASE WHEN j.attempts + 1 >= j.max_attempts THEN 'stalled' ELSE j.failure_reason END
-                    FROM expired e
-                    WHERE j.namespace = $1 AND j.id = e.id
-                    RETURNING j.queue, j.state
-                 )
-                 SELECT DISTINCT queue FROM updated WHERE state = 'waiting'",
-                &[&self.config.namespace],
-            )
-            .await
-        {
-            for row in reclaimed {
-                let q: String = row.get(0);
-                self.waiters.notify(&q, 8);
-                let _ = client
-                    .execute("SELECT pg_notify('xqueue_jobs_changed', $1)", &[&q])
-                    .await;
-            }
-        }
+        self.reclaim_expired_leases_tx(&mut client).await;
 
         let mut h = self.health.lock();
         if h.error.is_some() {

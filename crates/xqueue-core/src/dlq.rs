@@ -92,11 +92,12 @@ impl QueueDlq {
         }
 
         let mut evicted = None;
-        if self.config.max_entries > 0 && self.entries.len() >= self.config.max_entries {
-            if let Some(old) = self.entries.pop_front() {
-                evicted = Some(old.job.id);
-                self.rebuild_index();
-            }
+        if self.config.max_entries > 0
+            && self.entries.len() >= self.config.max_entries
+            && let Some(old) = self.entries.pop_front()
+        {
+            evicted = Some(old.job.id);
+            self.rebuild_index();
         }
         let idx = self.entries.len();
         self.by_id.insert(entry.job.id.clone(), idx);

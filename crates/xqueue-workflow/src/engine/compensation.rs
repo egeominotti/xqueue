@@ -21,33 +21,44 @@ impl WorkflowEngine {
         self: &Arc<Self>,
         execution_id: &str,
     ) -> XResult<WorkflowExecution> {
-        let mut exec = self
-            .store
-            .get_execution(execution_id)
-            .await?
-            .ok_or_else(|| XQueueError::NotFound(format!("Execution '{execution_id}' not found")))?;
-        if exec.state != ExecutionState::CompensationStuck {
+        let lease_owner = self.mint_lease_owner();
+        if !self.store.try_acquire_lease(execution_id, &lease_owner, 60_000).await? {
             return Err(XQueueError::Validation(format!(
-                "Execution '{execution_id}' is in state '{}', not 'compensation-stuck'",
-                exec.state.as_str()
+                "Execution '{execution_id}' is currently leased by another runner"
             )));
         }
-        let wf = self.resolve_workflow(&exec).ok_or_else(|| {
-            XQueueError::NotFound(format!("Workflow '{}' not registered", exec.workflow_name))
-        })?;
-        let cur_hash = wf.definition_hash();
-        if !exec.definition_hash.is_empty() && exec.definition_hash != cur_hash {
-            return Err(XQueueError::Validation(format!(
-                "Workflow '{}' definition hash mismatch (stored={}, registered={})",
-                wf.name, exec.definition_hash, cur_hash
-            )));
+        let res = async {
+            let mut exec = self
+                .store
+                .get_execution(execution_id)
+                .await?
+                .ok_or_else(|| XQueueError::NotFound(format!("Execution '{execution_id}' not found")))?;
+            if exec.state != ExecutionState::CompensationStuck {
+                return Err(XQueueError::Validation(format!(
+                    "Execution '{execution_id}' is in state '{}', not 'compensation-stuck'",
+                    exec.state.as_str()
+                )));
+            }
+            let wf = self.resolve_workflow(&exec).ok_or_else(|| {
+                XQueueError::NotFound(format!("Workflow '{}' not registered", exec.workflow_name))
+            })?;
+            let cur_hash = wf.definition_hash();
+            if !exec.definition_hash.is_empty() && exec.definition_hash != cur_hash {
+                return Err(XQueueError::Validation(format!(
+                    "Workflow '{}' definition hash mismatch (stored={}, registered={})",
+                    wf.name, exec.definition_hash, cur_hash
+                )));
+            }
+            let reason = exec
+                .error
+                .clone()
+                .unwrap_or_else(|| "compensation resumed".into());
+            self.run_compensations(&mut exec, &wf, &reason, true).await?;
+            Ok(exec)
         }
-        let reason = exec
-            .error
-            .clone()
-            .unwrap_or_else(|| "compensation resumed".into());
-        self.run_compensations(&mut exec, &wf, &reason, true).await?;
-        Ok(exec)
+        .await;
+        let _ = self.store.release_lease(execution_id, &lease_owner).await;
+        res
     }
 
     /// Operator escape hatch (`compensator.ts:207-232`): record `compensation-skipped` for every
@@ -57,52 +68,63 @@ impl WorkflowEngine {
         execution_id: &str,
         note: Option<String>,
     ) -> XResult<WorkflowExecution> {
-        let mut exec = self
-            .store
-            .get_execution(execution_id)
-            .await?
-            .ok_or_else(|| XQueueError::NotFound(format!("Execution '{execution_id}' not found")))?;
-        if exec.state != ExecutionState::CompensationStuck {
+        let lease_owner = self.mint_lease_owner();
+        if !self.store.try_acquire_lease(execution_id, &lease_owner, 60_000).await? {
             return Err(XQueueError::Validation(format!(
-                "Execution '{execution_id}' is not in 'compensation-stuck' state"
+                "Execution '{execution_id}' is currently leased by another runner"
             )));
         }
-        let wf = self.resolve_workflow(&exec).ok_or_else(|| {
-            XQueueError::NotFound(format!("Workflow '{}' not registered", exec.workflow_name))
-        })?;
-        let all_steps = self.store.get_steps(&exec.id).await?;
-        let existing_comps = index_comp_records(&all_steps);
-        let eligible = build_unwind_records(&exec, &all_steps, &wf);
-        let skip_reason = "unwind abandoned by operator".to_string();
-
-        for rec in &eligible {
-            let comp_key = comp_record_key(&exec.id, &rec.step_name, rec.occurrence);
-            if existing_comps.contains_key(&comp_key) || !owes_outcome(&wf, rec, None) {
-                continue;
+        let res = async {
+            let mut exec = self
+                .store
+                .get_execution(execution_id)
+                .await?
+                .ok_or_else(|| XQueueError::NotFound(format!("Execution '{execution_id}' not found")))?;
+            if exec.state != ExecutionState::CompensationStuck {
+                return Err(XQueueError::Validation(format!(
+                    "Execution '{execution_id}' is not in 'compensation-stuck' state"
+                )));
             }
-            self.record_comp_outcome(
-                &exec.id,
-                rec,
-                comp_key,
-                "compensation-skipped",
-                None,
-                Some(skip_reason.clone()),
-            )
-            .await?;
-        }
+            let wf = self.resolve_workflow(&exec).ok_or_else(|| {
+                XQueueError::NotFound(format!("Workflow '{}' not registered", exec.workflow_name))
+            })?;
+            let all_steps = self.store.get_steps(&exec.id).await?;
+            let existing_comps = index_comp_records(&all_steps);
+            let eligible = build_unwind_records(&exec, &all_steps, &wf);
+            let skip_reason = "unwind abandoned by operator".to_string();
 
-        exec.state = if exec.cancelled {
-            ExecutionState::Cancelled
-        } else {
-            ExecutionState::Failed
-        };
-        exec.rollback_status = Some(RollbackStatus::Stuck);
-        if let Some(n) = note {
-            exec.error = Some(n);
+            for rec in &eligible {
+                let comp_key = comp_record_key(&exec.id, &rec.step_name, rec.occurrence);
+                if existing_comps.contains_key(&comp_key) || !owes_outcome(&wf, rec, None) {
+                    continue;
+                }
+                self.record_comp_outcome(
+                    &exec.id,
+                    rec,
+                    comp_key,
+                    "compensation-skipped",
+                    None,
+                    Some(skip_reason.clone()),
+                )
+                .await?;
+            }
+
+            exec.state = if exec.cancelled {
+                ExecutionState::Cancelled
+            } else {
+                ExecutionState::Failed
+            };
+            exec.rollback_status = Some(RollbackStatus::Stuck);
+            if let Some(n) = note {
+                exec.error = Some(n);
+            }
+            exec.updated_at = now_ms();
+            self.store.save_execution(&exec).await?;
+            Ok(exec)
         }
-        exec.updated_at = now_ms();
-        self.store.save_execution(&exec).await?;
-        Ok(exec)
+        .await;
+        let _ = self.store.release_lease(execution_id, &lease_owner).await;
+        res
     }
 
     pub(super) fn run_compensations<'a>(

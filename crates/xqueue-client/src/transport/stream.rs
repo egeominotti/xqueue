@@ -91,10 +91,11 @@ pub(super) async fn open_stream(opts: &ConnectionOptions) -> XResult<ClientStrea
             ));
         }
     }
-    let addr = format!("{}:{}", opts.host, opts.port);
-    let tcp = TcpStream::connect(&addr)
+    let tcp = TcpStream::connect((opts.host.as_str(), opts.port))
         .await
-        .map_err(|e| XQueueError::Internal(format!("TCP connect {addr} failed: {e}")))?;
+        .map_err(|e| {
+            XQueueError::Internal(format!("TCP connect {}:{} failed: {e}", opts.host, opts.port))
+        })?;
     let _ = tcp.set_nodelay(true);
 
     if !opts.tls {
@@ -159,6 +160,15 @@ pub(super) async fn send_sync_frame(
         .await
         .map_err(|e| XQueueError::Internal(e.to_string()))?;
     let len = u32::from_be_bytes(lb) as usize;
+    if len == 0 {
+        return Err(XQueueError::InvalidFrame("Empty wire frame".into()));
+    }
+    if len > xqueue_core::MAX_FRAME_SIZE {
+        return Err(XQueueError::FrameTooLarge {
+            requested: len,
+            max: xqueue_core::MAX_FRAME_SIZE,
+        });
+    }
     let mut buf = vec![0u8; len];
     stream
         .read_exact(&mut buf)

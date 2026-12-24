@@ -95,17 +95,37 @@ impl ShardedMemoryEngine {
             ));
         };
 
-        let queue = entry.queue_name;
-        let sidx = self.queue_shard_idx(&queue);
-        let qid = self.interner.intern_queue(&queue);
-        let mut rec = entry.record;
-        let job_roc = rec.remove_on_complete_policy();
+        let job_roc = entry.record.remove_on_complete_policy();
         let eff_policy = xqueue_core::resolve_effective_keep_jobs(
             &job_roc,
             remove_on_complete_override.as_ref(),
         );
         let remove_immediately = eff_policy.removes_immediately();
 
+        let any_rev_deps =
+            self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
+        let has_dependents = any_rev_deps && self.any_shard_has_dependents(id);
+
+        // Persist completion BEFORE mutating RAM; restore active entry on storage failure!
+        if let Err(err) = self.persistence.mark_completed(
+            id,
+            &entry.queue_name,
+            now,
+            result_msgpack.as_deref(),
+            remove_immediately,
+            has_dependents,
+        ) {
+            self.processing_shards[pidx]
+                .write()
+                .active
+                .insert(id.clone(), entry);
+            return Err(err);
+        }
+
+        let queue = entry.queue_name;
+        let sidx = self.queue_shard_idx(&queue);
+        let qid = self.interner.intern_queue(&queue);
+        let mut rec = entry.record;
         let unique_key = rec
             .extras
             .as_deref()
@@ -116,20 +136,6 @@ impl ShardedMemoryEngine {
             rec.mark_completed_inline(now, &self.interner);
         }
         let repeat_view = repeat_cfg.is_some().then(|| rec.to_job_view(&self.interner));
-
-        let any_rev_deps =
-            self.reverse_dep_edges.load(std::sync::atomic::Ordering::Acquire) > 0;
-        let has_dependents = any_rev_deps && self.any_shard_has_dependents(id);
-
-        // Persist completion
-        self.persistence.mark_completed(
-            id,
-            &queue,
-            now,
-            result_msgpack.as_deref(),
-            remove_immediately,
-            has_dependents,
-        )?;
         let _ = self
             .persistence
             .record_metric_bucket(&queue, "completed", now / 60_000, now);

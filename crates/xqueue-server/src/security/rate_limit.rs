@@ -160,8 +160,12 @@ impl ProtocolRateLimiter {
     pub fn remove_client(&self, key: &str) {
         let norm_key = Self::normalize_key(key);
         let shard = xqueue_core::shard_index(norm_key, NUM_SHARDS);
-        let mut st = self.shards[shard].lock();
+        let st = &mut *self.shards[shard].lock();
         st.entries.remove(norm_key);
+        if st.insertion_order.len() > st.entries.len().saturating_add(self.max_clients_per_shard) {
+            let entries = &st.entries;
+            st.insertion_order.retain(|k| entries.contains_key(k));
+        }
     }
 
     fn sweep_expired(st: &mut RateLimiterShard, now: i64, window: i64) {
@@ -187,17 +191,15 @@ pub fn is_http_settlement_route(method: &str, path: &str) -> bool {
     ) {
         return true;
     }
-    if let Some(rest) = path.strip_prefix("/jobs/") {
-        if let Some((id, suffix)) = rest.split_once('/') {
+    if let Some(rest) = path.strip_prefix("/jobs/")
+        && let Some((id, suffix)) = rest.split_once('/') {
             return !id.is_empty()
                 && matches!(suffix, "ack" | "fail" | "heartbeat" | "extend-lock");
         }
-    }
-    if let Some(rest) = path.strip_prefix("/workers/") {
-        if let Some((id, suffix)) = rest.split_once('/') {
+    if let Some(rest) = path.strip_prefix("/workers/")
+        && let Some((id, suffix)) = rest.split_once('/') {
             return !id.is_empty() && suffix == "heartbeat";
         }
-    }
     false
 }
 

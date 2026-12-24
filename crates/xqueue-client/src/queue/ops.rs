@@ -81,10 +81,18 @@ impl Queue {
                 let jid = CompactJobId::from_str_smart(id);
                 Ok(b.get_job(&jid).await?.map(|j| job_to_json_value(&j)))
             }
-            ClientTransport::Tcp(c) => match c.send(serde_json::json!({ "cmd": "GetJob", "id": id })).await {
-                Ok(r) => Ok(r.get("job").cloned()),
-                Err(_) => Ok(None),
-            },
+            ClientTransport::Tcp(c) => {
+                match c.send(serde_json::json!({ "cmd": "GetJob", "id": id })).await {
+                    Ok(r) => Ok(r.get("job").cloned().filter(|v| !v.is_null())),
+                    Err(XQueueError::NotFound(_)) => Ok(None),
+                    Err(XQueueError::Validation(ref m))
+                        if m.to_ascii_lowercase().contains("not found") =>
+                    {
+                        Ok(None)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
         }
     }
 

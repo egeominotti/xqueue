@@ -225,11 +225,10 @@ impl CloudAgent {
                                 if let Some(jm) = v.get_mut("job").and_then(|j| j.as_object_mut()) {
                                     jm.remove("data");
                                 }
-                            } else if !red.is_empty() {
-                                if let Some(d) = v.pointer_mut("/job/data") {
+                            } else if !red.is_empty()
+                                && let Some(d) = v.pointer_mut("/job/data") {
                                     super::redact::redact_json_value(d, red);
                                 }
-                            }
                             v
                         })
                         .collect();

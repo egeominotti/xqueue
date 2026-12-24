@@ -71,8 +71,8 @@ pub(super) fn apply_env_config(cfg: &mut ServerConfig, problems: &mut Vec<String
         cfg.http_socket_path = Some(PathBuf::from(s));
     }
     for key in ["XQUEUE_AUTH_TOKENS", "AUTH_TOKENS"] {
-        if let Ok(raw) = std::env::var(key) {
-            if !raw.is_empty() {
+        if let Ok(raw) = std::env::var(key)
+            && !raw.is_empty() {
                 let tokens: Vec<String> = raw
                     .split(',')
                     .map(|s| s.trim().to_string())
@@ -87,7 +87,6 @@ pub(super) fn apply_env_config(cfg: &mut ServerConfig, problems: &mut Vec<String
                 }
                 break;
             }
-        }
     }
     if let Some(cors) = env_var_any(&["CORS_ALLOW_ORIGIN", "XQUEUE_CORS_ALLOW_ORIGIN"]) {
         cfg.cors_origins = Some(
@@ -145,7 +144,7 @@ pub(super) fn apply_env_config(cfg: &mut ServerConfig, problems: &mut Vec<String
         "XQUEUE_TCP_WORKERS",
         problems,
     ) {
-        cfg.tcp_workers = Some((n as usize).clamp(1, 128));
+        cfg.tcp_workers = Some((n as usize).clamp(1, 64));
     }
     if let Some(n) = parse_env_u64(&["SHUTDOWN_TIMEOUT_MS"], "SHUTDOWN_TIMEOUT_MS", problems) {
         cfg.shutdown_timeout_ms = n.max(500);

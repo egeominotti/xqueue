@@ -26,7 +26,7 @@ Back to [AGENTS.md](../AGENTS.md).
 
 ```text
 xqueue/
-├── Cargo.toml                  # Workspace root (Edition 2024, MSRV 1.85+)
+├── Cargo.toml                  # Workspace root (Edition 2024, MSRV 1.88+)
 ├── crates/
 │   ├── xqueue-core/            # Domain models, JobSlab, IndexedQuadHeap, GroupScheduler,
 │   │                           # limiters, DLQ, dedup, RelayStore, MessagePack v3 codec

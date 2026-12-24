@@ -179,12 +179,12 @@ impl ShardedMemoryEngine {
     }
 
     pub(crate) fn get_job_by_custom_id_impl(&self, custom_id: &str) -> XResult<Option<Job>> {
-        if let Some(mapped_id) = self
+        let mapped_id = self
             .custom_id_map
             .write()
             .get(&custom_id.to_string())
-            .cloned()
-        {
+            .cloned();
+        if let Some(mapped_id) = mapped_id {
             return self.get_job_impl(&mapped_id);
         }
         let target_id = CompactJobId::from_str_smart(custom_id);

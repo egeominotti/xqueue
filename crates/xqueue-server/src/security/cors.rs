@@ -91,11 +91,10 @@ impl CorsPolicy {
         let Some(orig) = req_origin.map(str::trim).filter(|s| !s.is_empty()) else {
             return (None, true);
         };
-        if let Some(norm) = normalize_origin(orig) {
-            if self.origins.contains(&norm) {
+        if let Some(norm) = normalize_origin(orig)
+            && self.origins.contains(&norm) {
                 return (Some(orig.to_string()), true);
             }
-        }
         (None, true)
     }
 

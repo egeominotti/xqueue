@@ -23,13 +23,14 @@ const { title = data.title, tagline } = data.hero ?? {};
     </div>
     <div class="xq-hero-act">
       <figure class="xq-install" data-install>
-        <figcaption>Install on Linux</figcaption>
+        <figcaption>Install on Linux or macOS</figcaption>
         <div class="xq-cmd">
           <code tabindex="0" aria-label="Install command">{site.linuxInstall}</code>
           <button type="button" class="xq-copy" data-copy>Copy</button>
         </div>
         <p class="xq-install-other">
-          On macOS or Windows, <a href={withBase('/installation/#build-from-source')}>build from source</a>.
+          On Windows use <a href={withBase('/installation/#windows')}>PowerShell</a>, or{' '}
+          <a href={withBase('/installation/#build-from-source')}>build from source</a>.
         </p>
         <span class="sr-only" role="status" data-copy-status></span>
       </figure>

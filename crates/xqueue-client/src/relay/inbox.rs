@@ -72,12 +72,18 @@ impl RelayClient {
                     }
                 }
                 tokio::spawn(async move {
-                    while let Ok(ev) = live.recv().await {
-                        if ev.entry.seq > last_seq {
-                            last_seq = ev.entry.seq;
-                            if tx.send(ev.entry.to_inbox_entry()).is_err() {
-                                break;
+                    loop {
+                        match live.recv().await {
+                            Ok(ev) => {
+                                if ev.entry.seq > last_seq {
+                                    last_seq = ev.entry.seq;
+                                    if tx.send(ev.entry.to_inbox_entry()).is_err() {
+                                        break;
+                                    }
+                                }
                             }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
                     }
                 });
@@ -94,7 +100,12 @@ impl RelayClient {
                 let ns = self.namespace.clone();
                 let nid = self.node_id.clone();
                 tokio::spawn(async move {
-                    while let Ok(frame) = unsol.recv().await {
+                    loop {
+                        let frame = match unsol.recv().await {
+                            Ok(f) => f,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        };
                         if frame.frame_type == "relayMessage"
                             && frame.payload.get("namespace").and_then(|v| v.as_str()) == Some(&ns)
                             && frame.payload.get("nodeId").and_then(|v| v.as_str()) == Some(&nid)

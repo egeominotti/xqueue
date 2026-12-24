@@ -146,11 +146,10 @@ pub(super) fn handle_subscribe_events(
                     if ev.queue != q_owned {
                         continue;
                     }
-                    if let Some(ref eid) = ev.event_id {
-                        if !seen.is_empty() && seen.remove(eid) {
+                    if let Some(ref eid) = ev.event_id
+                        && !seen.is_empty() && seen.remove(eid) {
                             continue;
                         }
-                    }
                     let matches = event_types
                         .as_ref()
                         .is_none_or(|f| f.contains(ev.event_type.as_str()));

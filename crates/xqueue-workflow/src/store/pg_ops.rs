@@ -251,17 +251,37 @@ impl WorkflowStore for PostgresWorkflowStore {
     }
 
     async fn cleanup_older_than(&self, cutoff_ms: i64, archive_only: bool) -> XResult<usize> {
-        let c = self.pool.get().await.map_err(stor)?;
-        let sql = if archive_only {
-            "UPDATE xqueue_wf_executions SET archived = TRUE
-             WHERE namespace = $1 AND archived = FALSE AND updated_at < $2
-               AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))"
-        } else {
-            "DELETE FROM xqueue_wf_executions
-             WHERE namespace = $1 AND updated_at < $2
-               AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))"
-        };
-        let n = c.execute(sql, &[&self.namespace, &cutoff_ms]).await.map_err(stor)?;
-        Ok(n as usize)
+        let mut c = self.pool.get().await.map_err(stor)?;
+        if archive_only {
+            let n = c
+                .execute(
+                    "UPDATE xqueue_wf_executions SET archived = TRUE
+                     WHERE namespace = $1 AND archived = FALSE AND updated_at < $2
+                       AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))",
+                    &[&self.namespace, &cutoff_ms],
+                )
+                .await
+                .map_err(stor)?;
+            return Ok(n as usize);
+        }
+        let tx = c.transaction().await.map_err(stor)?;
+        let rows = tx
+            .query(
+                "DELETE FROM xqueue_wf_executions
+                 WHERE namespace = $1 AND updated_at < $2
+                   AND (state = 'completed' OR (state IN ('failed','cancelled') AND rollback_status IS NOT NULL))
+                 RETURNING id",
+                &[&self.namespace, &cutoff_ms],
+            )
+            .await
+            .map_err(stor)?;
+        let ids: Vec<String> = rows.into_iter().map(|r| r.get(0)).collect();
+        if !ids.is_empty() {
+            tx.execute("DELETE FROM xqueue_wf_steps WHERE namespace = $1 AND execution_id = ANY($2)", &[&self.namespace, &ids]).await.map_err(stor)?;
+            tx.execute("DELETE FROM xqueue_wf_signals WHERE namespace = $1 AND execution_id = ANY($2)", &[&self.namespace, &ids]).await.map_err(stor)?;
+            tx.execute("DELETE FROM xqueue_wf_leases WHERE namespace = $1 AND execution_id = ANY($2)", &[&self.namespace, &ids]).await.map_err(stor)?;
+        }
+        tx.commit().await.map_err(stor)?;
+        Ok(ids.len())
     }
 }

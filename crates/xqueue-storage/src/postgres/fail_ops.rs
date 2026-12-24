@@ -55,7 +55,8 @@ impl PostgresEngine {
         let row = tx
             .query_opt(
                 "SELECT queue, payload, state, lease_token,
-                        floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+                        floor(extract(epoch from clock_timestamp()) * 1000)::bigint,
+                        attempts
                  FROM xqueue_jobs
                  WHERE namespace = $1 AND id = $2 FOR UPDATE",
                 &[&self.config.namespace, &id_s],
@@ -73,6 +74,7 @@ impl PostgresEngine {
         let state: String = row.get(2);
         let db_tok: Option<String> = row.get(3);
         let now: i64 = row.get::<_, Option<i64>>(4).unwrap_or_else(now_ms);
+        let db_attempts: i32 = row.get(5);
         if state != "active" {
             return Ok(TransitionOutcome::AlreadyFinalized);
         }
@@ -83,6 +85,7 @@ impl PostgresEngine {
         }
 
         let mut job = decode_pg_job(&payload)?;
+        job.attempts = db_attempts.max(0) as u32;
         if clear_deferred_failure {
             job.deferred_failure = None;
         }

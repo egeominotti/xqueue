@@ -21,6 +21,7 @@ pub(crate) struct WriteBufferState {
 pub(crate) fn spawn_flusher_thread(
     buffer: Arc<(Mutex<WriteBufferState>, Condvar)>,
     buffer_non_empty: Arc<AtomicBool>,
+    flush_mu: Arc<Mutex<()>>,
     conn: Arc<Mutex<Connection>>,
     health: Arc<Mutex<StorageHealthStatus>>,
     flush_ms: u64,
@@ -30,7 +31,7 @@ pub(crate) fn spawn_flusher_thread(
         .spawn(move || {
             let (lock, cv) = &*buffer;
             loop {
-                let batch: Vec<Job> = {
+                {
                     let mut st = lock.lock();
                     if st.pending.is_empty() && !st.closed {
                         cv.wait_for(&mut st, Duration::from_millis(flush_ms));
@@ -41,32 +42,50 @@ pub(crate) fn spawn_flusher_thread(
                     if st.pending.is_empty() {
                         continue;
                     }
-                    let drained: Vec<Job> = st.pending.drain(..).collect();
-                    buffer_non_empty.store(false, Ordering::Release);
-                    drained
+                }
+
+                // Hold `flush_mu` across drain + SQLite commit + transient re-prepend so
+                // concurrent `delete_job` / `S3BackupManager` never see an empty buffer mid-retry!
+                let sleep_backoff = {
+                    let _fg = flush_mu.lock();
+                    let batch: Vec<Job> = {
+                        let mut st = lock.lock();
+                        let drained: Vec<Job> = st.pending.drain(..).collect();
+                        buffer_non_empty.store(false, Ordering::Release);
+                        drained
+                    };
+                    if batch.is_empty() {
+                        None
+                    } else if let Err(err) = flush_batch_with_isolation(&conn, &batch, &health) {
+                        let mut st = lock.lock();
+                        st.retry_attempts += 1;
+                        if st.retry_attempts <= 10 {
+                            for j in batch.into_iter().rev() {
+                                st.pending.push_front(j);
+                            }
+                            buffer_non_empty.store(!st.pending.is_empty(), Ordering::Release);
+                            Some(
+                                (100u64.saturating_mul(1u64 << (st.retry_attempts - 1).min(9)))
+                                    .min(30_000),
+                            )
+                        } else {
+                            tracing::error!(
+                                "SQLite write buffer critical loss after 10 retries: {err}"
+                            );
+                            st.retry_attempts = 0;
+                            None
+                        }
+                    } else {
+                        lock.lock().retry_attempts = 0;
+                        None
+                    }
                 };
 
-                if let Err(err) = flush_batch_with_isolation(&conn, &batch, &health) {
+                if let Some(backoff_ms) = sleep_backoff {
                     let mut st = lock.lock();
-                    st.retry_attempts += 1;
-                    if st.retry_attempts <= 10 {
-                        // Re-prepend failed jobs for exponential retry backoff
-                        for j in batch.into_iter().rev() {
-                            st.pending.push_front(j);
-                        }
-                        buffer_non_empty.store(!st.pending.is_empty(), Ordering::Release);
-                        let backoff_ms =
-                            (100u64.saturating_mul(1u64 << (st.retry_attempts - 1).min(9)))
-                                .min(30_000);
+                    if !st.closed {
                         cv.wait_for(&mut st, Duration::from_millis(backoff_ms));
-                    } else {
-                        tracing::error!(
-                            "SQLite write buffer critical loss after 10 retries: {err}"
-                        );
-                        st.retry_attempts = 0;
                     }
-                } else {
-                    lock.lock().retry_attempts = 0;
                 }
             }
         })
@@ -75,6 +94,7 @@ pub(crate) fn spawn_flusher_thread(
 
 impl SqliteStore {
     pub(crate) fn flush_buffer_now(&self) -> XResult<()> {
+        let _fg = self.flush_mu.lock();
         let batch: Vec<Job> = {
             let mut st = self.buffer.0.lock();
             let drained: Vec<Job> = st.pending.drain(..).collect();
@@ -84,7 +104,15 @@ impl SqliteStore {
         if batch.is_empty() {
             return Ok(());
         }
-        flush_batch_with_isolation(&self.conn, &batch, &self.health)
+        if let Err(err) = flush_batch_with_isolation(&self.conn, &batch, &self.health) {
+            let mut st = self.buffer.0.lock();
+            for j in batch.into_iter().rev() {
+                st.pending.push_front(j);
+            }
+            self.buffer_non_empty.store(!st.pending.is_empty(), Ordering::Release);
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub(crate) fn remove_from_buffer(&self, id: &CompactJobId) {

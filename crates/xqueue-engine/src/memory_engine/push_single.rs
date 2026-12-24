@@ -194,7 +194,14 @@ impl ShardedMemoryEngine {
         let mut job_view = rec.to_job_view(&self.interner);
         job_view.state = Some(rec.state);
 
-        // 4. Acquire shard write lock -> check groupMaxSize -> commit persistence BEFORE RAM publication!
+        // 4. Acquire required outer locks BEFORE shard write lock (strict global lock order):
+        //    dep_completions -> completed_jobs -> completed_job_snapshots -> job_results -> shards[sidx]
+        let need_dep_w = retire_generation_id.is_some() || !completion_pins.is_empty();
+        let need_retire_w = retire_generation_id.is_some();
+        let mut dep_c_guard = need_dep_w.then(|| self.dep_completions.write());
+        let mut comp_guard = need_retire_w.then(|| self.completed_jobs.write());
+        let mut snaps_guard = need_retire_w.then(|| self.completed_job_snapshots.write());
+        let mut res_guard = need_retire_w.then(|| self.job_results.write());
         let mut shard = self.shards[sidx].write();
         let q = shard.get_or_create(queue, qid);
 
@@ -220,22 +227,25 @@ impl ShardedMemoryEngine {
         // Clean up retired terminal generation in RAM after storage commit
         if let Some(ref old_id) = retire_generation_id {
             q.dlq.remove(old_id);
-            self.completed_jobs.write().remove(old_id);
-            self.completed_job_snapshots.write().remove(old_id);
-            self.job_results.write().remove(old_id);
+            if let Some(ref mut g) = comp_guard { g.remove(old_id); }
+            if let Some(ref mut g) = snaps_guard { g.remove(old_id); }
+            if let Some(ref mut g) = res_guard { g.remove(old_id); }
             self.removed_results.lock().remove(old_id);
-            self.dep_completions.write().remove(old_id);
+            if let Some(ref mut g) = dep_c_guard { g.remove(old_id); }
             self.job_index.remove(old_id);
             self.streams.reopen_stream(&old_id.to_string_owned());
         }
 
         // Pin dependency completions that are referenced by this job
-        if !completion_pins.is_empty() {
-            let mut dep_c = self.dep_completions.write();
+        if let Some(ref mut dep_c) = dep_c_guard {
             for p in completion_pins {
                 dep_c.pin(p);
             }
         }
+        drop(res_guard);
+        drop(snaps_guard);
+        drop(comp_guard);
+        drop(dep_c_guard);
 
         // Publish to RAM
         if let Some(uk) = unique_key {

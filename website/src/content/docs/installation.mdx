@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install the binary on Linux or build it from source.
+description: Install the prebuilt binary on Linux, macOS, or Windows, or build it from source.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -9,28 +9,30 @@ import { site } from '../../data/site';
 export const systemd = site.linuxInstall.replace(/\| sh$/, '| sudo sh -s -- --systemd');
 export const versionOutput = `xqueue ${site.version} (protocol v3)`;
 
-Install the `xqueue` binary on Linux with one command, or build it from source on any platform.
+Install the prebuilt `xqueue` binary on Linux, macOS, or Windows with one command, or build it from source on any platform.
 
-## Linux
+## Linux & macOS
 
-<Code code={site.linuxInstall} lang="sh" title="Linux" />
+<Code code={site.linuxInstall} lang="sh" title="Linux & macOS" />
 
-The script downloads the release archive for your CPU (x64 or arm64) and C library (glibc or musl), checks its SHA-256 sum, and installs `xqueue` in `~/.xqueue/bin`. It adds that folder to your `PATH` in your shell's profile, such as `~/.bashrc`, and prints the command that reloads it. Pass options after `sh -s --`:
+The script downloads the release archive for your OS and CPU (Linux x64/arm64 glibc or musl, macOS arm64/x64), checks its SHA-256 sum, and installs `xqueue` in `~/.xqueue/bin`. It adds that folder to your `PATH` in your shell's profile (such as `~/.bashrc` or `~/.zshrc`) and prints the command that reloads it. Pass options after `sh -s --`:
 
 | Option | Effect |
 | :--- | :--- |
-| `--version 0.1.7` | Install that version instead of the latest. |
+| `--version 0.1.8` | Install that version instead of the latest. |
 | `--bin-dir <dir>` | Install somewhere else. |
 | `--no-modify-path` | Leave shell profiles alone. |
-| `--systemd` | Install a system service, see below. |
+| `--systemd` | Install a Linux system service, see below. |
 | `--uninstall` | Remove the binary. For a system service, run as root with `--systemd --uninstall`; your data and settings stay. |
 | `--dry-run` | Print what it would do and change nothing. |
 
 The script installs only `xqueue`. The [MCP server](/mcp/) binary, `xqueue-mcp`, is a separate archive on the [releases page](https://github.com/egeominotti/xqueue/releases).
 
-:::tip[macOS and Windows]
-Prebuilt archives for macOS (`darwin-arm64`, `darwin-x64`) and Windows (`windows-x64`, `windows-arm64`) are also published on the [releases page](https://github.com/egeominotti/xqueue/releases). On macOS use the same `install.sh`; on Windows run `irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1 | iex`, or [build from source](#build-from-source).
-:::
+## Windows
+
+<Code code={site.windowsInstall} lang="powershell" title="Windows PowerShell" />
+
+The PowerShell installer downloads the signed release archive for `windows-x64` or `windows-arm64`, verifies its SHA-256 checksum, installs `xqueue.exe` in `%USERPROFILE%\.xqueue\bin`, and updates your user `PATH`. Prebuilt archives for all targets are also published on the [releases page](https://github.com/egeominotti/xqueue/releases).
 
 ## systemd
 

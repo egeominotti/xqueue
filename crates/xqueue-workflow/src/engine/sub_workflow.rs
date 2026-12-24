@@ -25,14 +25,13 @@ impl WorkflowEngine {
         };
         let key = format!("{}:{rec_name}#{occ}:forward", state.exec.id);
         let prev = self.store.get_step_by_key(&state.exec.id, &key).await?;
-        if let Some(ref p) = prev {
-            if p.status == "completed" {
+        if let Some(ref p) = prev
+            && p.status == "completed" {
                 let val = p.result.clone().unwrap_or(serde_json::Value::Null);
                 state.exec.steps.insert(name.to_string(), val.clone());
                 state.exec.steps.insert(rec_name, val);
                 return Ok(NodeOutcome::Continue);
             }
-        }
 
         let dec_key = format!("subWorkflow:{name}#{occ}:input");
         let child_in = if let Some(saved) = state.exec.decisions.get(&dec_key) {

@@ -206,7 +206,7 @@ async fn dispatch_http(
         req = req.json(&payload);
     }
 
-    let resp = req
+    let mut resp = req
         .send()
         .await
         .map_err(|e| format!("HTTP request failed: {e}"))?;
@@ -217,14 +217,23 @@ async fn dispatch_http(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed reading body: {e}"))?;
-    if bytes.len() > MAX_HANDLER_RESPONSE_BYTES {
+    if resp.content_length().is_some_and(|n| n > MAX_HANDLER_RESPONSE_BYTES as u64) {
         return Err(format!(
             "HTTP response body exceeded {MAX_HANDLER_RESPONSE_BYTES} bytes"
         ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Failed reading body: {e}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_HANDLER_RESPONSE_BYTES {
+            return Err(format!(
+                "HTTP response body exceeded {MAX_HANDLER_RESPONSE_BYTES} bytes"
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let res_body: Value = if ct.contains("json") && !text.is_empty() {

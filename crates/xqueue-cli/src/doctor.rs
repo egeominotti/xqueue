@@ -124,8 +124,8 @@ pub async fn run_doctor(opts: DoctorOptions) -> i32 {
     }
 
     // 4. Deep synthetic round-trip check (`PUSH -> PULL -> ACK -> Obliterate`)
-    if opts.deep {
-        if let Some(ref tr) = transport_opt {
+    if opts.deep
+        && let Some(ref tr) = transport_opt {
             let probe_q = format!("__xqueue_doctor_{}", &xqueue_core::generate_uuid_v7_string()[..8]);
             let q = Queue::new(&probe_q, tr.clone());
             let roundtrip_ok = async {
@@ -170,7 +170,6 @@ pub async fn run_doctor(opts: DoctorOptions) -> i32 {
                 }
             }
         }
-    }
 
     if let Some(tr) = transport_opt {
         tr.close();

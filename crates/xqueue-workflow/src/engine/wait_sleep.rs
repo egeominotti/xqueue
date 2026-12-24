@@ -125,14 +125,13 @@ impl WorkflowEngine {
         let key = format!("{}:{name}#{occ}:sleep", state.exec.id);
         let now = now_ms();
         let prev = self.store.get_step_by_key(&state.exec.id, &key).await?;
-        if let Some(ref p) = prev {
-            if p.status == "completed" {
+        if let Some(ref p) = prev
+            && p.status == "completed" {
                 if let Some(ref val) = p.result {
                     state.exec.steps.insert(name.to_string(), val.clone());
                 }
                 return Ok(NodeOutcome::Continue);
             }
-        }
         let started_at = prev.as_ref().and_then(|p| p.started_at).unwrap_or(now);
         let wake_at = prev
             .as_ref()
@@ -153,14 +152,13 @@ impl WorkflowEngine {
         let occ = state.tracker.next_occ(name);
         let key = format!("{}:{name}#{occ}:sleep_until", state.exec.id);
         let prev = self.store.get_step_by_key(&state.exec.id, &key).await?;
-        if let Some(ref p) = prev {
-            if p.status == "completed" {
+        if let Some(ref p) = prev
+            && p.status == "completed" {
                 if let Some(ref val) = p.result {
                     state.exec.steps.insert(name.to_string(), val.clone());
                 }
                 return Ok(NodeOutcome::Continue);
             }
-        }
         let dec_key = format!("sleepUntil:{name}#{occ}");
         let wake_at = if let Some(ts) = state.exec.decisions.get(&dec_key).and_then(|v| v.as_i64())
         {

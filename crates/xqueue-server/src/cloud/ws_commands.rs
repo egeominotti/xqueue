@@ -91,22 +91,18 @@ impl CloudAgent {
                             msg = read.next() => {
                                 match msg {
                                     Some(Ok(WsMsg::Text(txt))) => {
-                                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                            if let Some(reply) = self.handle_cloud_ws_msg(&val).await {
-                                                if let Ok(frame) = encode_zstd_msgpack(&reply) {
+                                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt)
+                                            && let Some(reply) = self.handle_cloud_ws_msg(&val).await
+                                                && let Ok(frame) = encode_zstd_msgpack(&reply) {
                                                     let _ = write.send(WsMsg::Binary(frame.into())).await;
                                                 }
-                                            }
-                                        }
                                     }
                                     Some(Ok(WsMsg::Binary(bin))) => {
-                                        if let Ok(val) = decode_binary_frame(&bin) {
-                                            if let Some(reply) = self.handle_cloud_ws_msg(&val).await {
-                                                if let Ok(frame) = encode_zstd_msgpack(&reply) {
+                                        if let Ok(val) = decode_binary_frame(&bin)
+                                            && let Some(reply) = self.handle_cloud_ws_msg(&val).await
+                                                && let Ok(frame) = encode_zstd_msgpack(&reply) {
                                                     let _ = write.send(WsMsg::Binary(frame.into())).await;
                                                 }
-                                            }
-                                        }
                                     }
                                     Some(Ok(WsMsg::Ping(p))) => {
                                         let _ = write.send(WsMsg::Pong(p)).await;

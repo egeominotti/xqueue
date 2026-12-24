@@ -176,16 +176,23 @@ impl PostgresEngine {
         queue: &str,
         group_id: &str,
     ) -> XResult<Option<usize>> {
+        let now = now_ms();
         let client = self.get_conn().await?;
         let row = client
             .query_opt(
-                "SELECT concurrency_limit FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
+                "SELECT concurrency_limit, concurrency_expires_at FROM xqueue_group_state WHERE namespace = $1 AND queue = $2 AND group_id = $3",
                 &[&self.config.namespace, &queue, &group_id],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(row
-            .and_then(|r| r.get::<_, Option<i32>>(0))
+            .and_then(|r| {
+                let exp: Option<i64> = r.get(1);
+                if exp.is_some_and(|e| e <= now) {
+                    return None;
+                }
+                r.get::<_, Option<i32>>(0)
+            })
             .map(|v| v as usize))
     }
 

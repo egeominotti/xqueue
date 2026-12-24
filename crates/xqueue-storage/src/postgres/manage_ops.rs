@@ -1,17 +1,21 @@
 //! PostgreSQL job cancellation, mutation, promotion, and state movement operations.
 
 use super::PostgresEngine;
-use super::codec::encode_pg_job;
+use super::codec::{decode_pg_job, encode_pg_job};
 use xqueue_core::error::{ErrorCode, XQueueError, XResult};
 use xqueue_core::{CompactJobId, FieldsToUpdate, JobState, now_ms};
 
 impl PostgresEngine {
     pub(crate) async fn cancel_impl(&self, id: &CompactJobId) -> XResult<()> {
-        let client = self.get_conn().await?;
+        let mut client = self.get_conn().await?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
         let id_s = id.to_string_owned();
-        let row = client
+        let row = tx
             .query_opt(
-                "SELECT state FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
+                "SELECT state FROM xqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
                 &[&self.config.namespace, &id_s],
             )
             .await
@@ -28,13 +32,13 @@ impl PostgresEngine {
                 Some(ErrorCode::JobNotInState),
             ));
         }
-        client
-            .execute(
-                "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
-                &[&self.config.namespace, &id_s],
-            )
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM xqueue_jobs WHERE namespace = $1 AND id = $2",
+            &[&self.config.namespace, &id_s],
+        )
+        .await
+        .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -44,31 +48,40 @@ impl PostgresEngine {
         progress: u8,
         message: Option<String>,
     ) -> XResult<()> {
-        let Some(mut job) = self.get_job_impl(id).await? else {
+        let mut client = self.get_conn().await?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let id_s = id.to_string_owned();
+        let row = tx
+            .query_opt(
+                "SELECT state, payload FROM xqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
+                &[&self.config.namespace, &id_s],
+            )
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let Some(r) = row else {
             return Err(XQueueError::not_found("Job not found"));
         };
-        if job.state != Some(JobState::Active) {
+        let st: String = r.get(0);
+        if st != "active" {
             return Err(XQueueError::domain(
                 "Job is not active",
                 Some(ErrorCode::JobNotInState),
             ));
         }
+        let mut job = decode_pg_job(&r.get::<_, Vec<u8>>(1))?;
         job.progress = progress;
         job.progress_message = message;
         let payload = encode_pg_job(&job);
-        let client = self.get_conn().await?;
-        client
-            .execute(
-                "UPDATE xqueue_jobs SET payload = $1, last_heartbeat = $2 WHERE namespace = $3 AND id = $4",
-                &[
-                    &payload,
-                    &now_ms(),
-                    &self.config.namespace,
-                    &id.to_string_owned(),
-                ],
-            )
-            .await
-            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        tx.execute(
+            "UPDATE xqueue_jobs SET payload = $1, last_heartbeat = $2 WHERE namespace = $3 AND id = $4",
+            &[&payload, &now_ms(), &self.config.namespace, &id_s],
+        )
+        .await
+        .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -90,19 +103,32 @@ impl PostgresEngine {
     }
 
     pub(crate) async fn update_job_data_impl(&self, id: &CompactJobId, data_msgpack: Box<[u8]>) -> XResult<()> {
-        let Some(mut job) = self.get_job_impl(id).await? else {
-            return Err(XQueueError::not_found("Job not found"));
-        };
-        job.data_msgpack = data_msgpack;
-        let payload = encode_pg_job(&job);
-        let client = self.get_conn().await?;
-        client
-            .execute(
-                "UPDATE xqueue_jobs SET payload = $1 WHERE namespace = $2 AND id = $3",
-                &[&payload, &self.config.namespace, &id.to_string_owned()],
+        let mut client = self.get_conn().await?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let id_s = id.to_string_owned();
+        let row = tx
+            .query_opt(
+                "SELECT payload FROM xqueue_jobs WHERE namespace = $1 AND id = $2 FOR UPDATE",
+                &[&self.config.namespace, &id_s],
             )
             .await
             .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let Some(r) = row else {
+            return Err(XQueueError::not_found("Job not found"));
+        };
+        let mut job = decode_pg_job(&r.get::<_, Vec<u8>>(0))?;
+        job.data_msgpack = data_msgpack;
+        let payload = encode_pg_job(&job);
+        tx.execute(
+            "UPDATE xqueue_jobs SET payload = $1 WHERE namespace = $2 AND id = $3",
+            &[&payload, &self.config.namespace, &id_s],
+        )
+        .await
+        .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
         Ok(())
     }
 

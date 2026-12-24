@@ -243,4 +243,31 @@ impl JobRecord {
             error: None,
         });
     }
+
+    /// Undo `mark_pulled_inline` when a claimed batch must be rolled back (e.g. `FrameTooLarge`).
+    pub fn revert_pulled_inline(&mut self, now: i64, ungrouped: bool) {
+        self.state = if self.run_at > now {
+            JobState::Delayed
+        } else if self.priority > 0.0 && ungrouped {
+            JobState::Prioritized
+        } else {
+            JobState::Waiting
+        };
+        self.set_started_at(None);
+        self.processed_by_sym = UNLINKED;
+        if self.uses_inline_timeline() && self.attempts == 0 && self.attempts_started == 1 {
+            self.attempts_started = 0;
+            return;
+        }
+        if self.attempts_started > 0 && self.attempts_started < u16::MAX {
+            self.attempts_started -= 1;
+        } else if let Some(ex) = self.extras.as_mut() {
+            ex.attempts_started = ex.attempts_started.saturating_sub(1);
+        }
+        if let Some(ex) = self.extras.as_mut()
+            && ex.timeline.last().is_some_and(|e| e.state == "active" && e.timestamp == now)
+        {
+            ex.timeline.pop();
+        }
+    }
 }

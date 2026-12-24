@@ -13,6 +13,17 @@ use tokio::sync::{Semaphore, watch};
 use xqueue_core::error::XResult;
 use xqueue_core::now_ms;
 
+struct LeaseGuard {
+    leases: ActiveLeaseMap,
+    job_id: String,
+}
+
+impl Drop for LeaseGuard {
+    fn drop(&mut self) {
+        self.leases.lock().remove(&self.job_id);
+    }
+}
+
 /// Concurrent Worker handle supporting Embedded and TCP transports.
 pub struct Worker {
     worker_id: String,
@@ -140,9 +151,18 @@ impl Worker {
                     tokio::spawn(async move {
                         let _permit = permit;
                         let job_id = jctx.id.clone();
+                        let lease_guard = LeaseGuard {
+                            leases: leases_run,
+                            job_id: job_id.clone(),
+                        };
                         let attempts_made = jctx.attempts_made + 1;
-                        let outcome = (processor_run)(jctx).await;
-                        leases_run.lock().remove(&job_id);
+                        let outcome = match tokio::spawn(async move { (processor_run)(jctx).await })
+                            .await
+                        {
+                            Ok(res) => res,
+                            Err(_) => Err(WorkerError::retriable("Worker processor panicked")),
+                        };
+                        drop(lease_guard);
                         match outcome {
                             Ok(result) => {
                                 let _ = settle_ack(

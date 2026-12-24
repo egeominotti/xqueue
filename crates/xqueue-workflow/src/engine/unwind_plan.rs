@@ -189,11 +189,10 @@ pub(super) fn find_step_options(nodes: &[WorkflowNode], name: &str) -> Option<St
                         return Some(found);
                     }
                 }
-                if let Some(def) = default_path {
-                    if let Some(found) = find_step_options(def, name) {
+                if let Some(def) = default_path
+                    && let Some(found) = find_step_options(def, name) {
                         return Some(found);
                     }
-                }
             }
             WorkflowNode::DoUntil { body, .. }
             | WorkflowNode::DoWhile { body, .. }

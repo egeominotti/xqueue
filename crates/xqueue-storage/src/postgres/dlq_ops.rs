@@ -1,9 +1,9 @@
 //! PostgreSQL DLQ inspection, stats, retry, purge, removal, and retry_completed operations.
 
 use super::PostgresEngine;
-use super::codec::{decode_dlq_entry, decode_pg_job};
+use super::codec::{decode_dlq_entry, decode_pg_job, encode_pg_job};
 use xqueue_core::error::{XQueueError, XResult};
-use xqueue_core::{CompactJobId, DlqEntry, DlqFilter, DlqStats, FailureReason, now_ms};
+use xqueue_core::{CompactJobId, DlqEntry, DlqFilter, DlqStats, FailureReason, JobState, now_ms};
 
 impl PostgresEngine {
     async fn load_dlq_entries(&self, queue: &str, lim: i64) -> XResult<Vec<DlqEntry>> {
@@ -95,39 +95,62 @@ impl PostgresEngine {
         _filter: Option<DlqFilter>,
     ) -> XResult<usize> {
         let now = now_ms();
-        let client = self.get_conn().await?;
-        let n = if let Some(jid) = job_id {
-            client
-                .execute(
-                    "UPDATE xqueue_jobs
-                     SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
-                         attempts = 0, run_at = $1, error = NULL, dlq_entry = NULL
-                     WHERE namespace = $2 AND queue = $3 AND id = $4 AND state = 'failed'",
-                    &[&now, &self.config.namespace, &queue, &jid.to_string_owned()],
-                )
-                .await
-                .map_err(|e| XQueueError::Storage(e.to_string()))?
+        let mut client = self.get_conn().await?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let rows = if let Some(jid) = job_id {
+            tx.query(
+                "SELECT id, payload FROM xqueue_jobs
+                 WHERE namespace = $1 AND queue = $2 AND id = $3 AND state = 'failed' FOR UPDATE",
+                &[&self.config.namespace, &queue, &jid.to_string_owned()],
+            )
+            .await
         } else {
             let lim = count.unwrap_or(1000) as i64;
-            client
-                .execute(
-                    "WITH target AS (
-                        SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'failed'
-                        ORDER BY created_at ASC LIMIT $3
-                     )
-                     UPDATE xqueue_jobs j
-                     SET state = CASE WHEN j.priority > 0 AND j.group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
-                         attempts = 0, run_at = $4, error = NULL, dlq_entry = NULL
-                     FROM target t WHERE j.namespace = $1 AND j.id = t.id",
-                    &[&self.config.namespace, &queue, &lim, &now],
-                )
-                .await
-                .map_err(|e| XQueueError::Storage(e.to_string()))?
-        };
-        if n > 0 {
-            self.waiters.notify(queue, n as usize);
+            tx.query(
+                "SELECT id, payload FROM xqueue_jobs
+                 WHERE namespace = $1 AND queue = $2 AND state = 'failed'
+                 ORDER BY created_at ASC LIMIT $3 FOR UPDATE SKIP LOCKED",
+                &[&self.config.namespace, &queue, &lim],
+            )
+            .await
         }
-        Ok(n as usize)
+        .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let mut n = 0usize;
+        for r in rows {
+            let id_s: String = r.get(0);
+            let payload: Vec<u8> = r.get(1);
+            let mut job = decode_pg_job(&payload)?;
+            job.attempts = 0;
+            job.run_at = now;
+            job.started_at = None;
+            job.completed_at = None;
+            job.failed_reason = None;
+            let next_st = if job.priority > 0.0 && job.group_id.is_none() {
+                "prioritized"
+            } else {
+                "waiting"
+            };
+            job.state = JobState::from_str_opt(next_st);
+            let new_payload = encode_pg_job(&job);
+            tx.execute(
+                "UPDATE xqueue_jobs
+                 SET state = $1, payload = $2, attempts = 0, run_at = $3,
+                     started_at = NULL, completed_at = NULL, error = NULL, failure_reason = NULL, dlq_entry = NULL
+                 WHERE namespace = $4 AND id = $5",
+                &[&next_st, &new_payload, &now, &self.config.namespace, &id_s],
+            )
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            n += 1;
+        }
+        tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
+        if n > 0 {
+            self.waiters.notify(queue, n);
+        }
+        Ok(n)
     }
 
     pub(crate) async fn purge_dlq_impl(&self, queue: &str) -> XResult<usize> {
@@ -166,35 +189,59 @@ impl PostgresEngine {
         _timestamp: Option<i64>,
     ) -> XResult<usize> {
         let now = now_ms();
-        let client = self.get_conn().await?;
-        let n = if let Some(jid) = id {
-            client
-                .execute(
-                    "UPDATE xqueue_jobs
-                     SET state = CASE WHEN priority > 0 AND group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
-                         attempts = 0, run_at = $1, completed_at = NULL
-                     WHERE namespace = $2 AND queue = $3 AND id = $4 AND state = 'completed'",
-                    &[&now, &self.config.namespace, &queue, &jid.to_string_owned()],
-                )
-                .await
-                .map_err(|e| XQueueError::Storage(e.to_string()))?
+        let mut client = self.get_conn().await?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let rows = if let Some(jid) = id {
+            tx.query(
+                "SELECT id, payload FROM xqueue_jobs
+                 WHERE namespace = $1 AND queue = $2 AND id = $3 AND state = 'completed' FOR UPDATE",
+                &[&self.config.namespace, &queue, &jid.to_string_owned()],
+            )
+            .await
         } else {
             let lim = count.unwrap_or(100) as i64;
-            client
-                .execute(
-                    "WITH target AS (
-                        SELECT id FROM xqueue_jobs WHERE namespace = $1 AND queue = $2 AND state = 'completed'
-                        LIMIT $3
-                     )
-                     UPDATE xqueue_jobs j
-                     SET state = CASE WHEN j.priority > 0 AND j.group_id IS NULL THEN 'prioritized' ELSE 'waiting' END,
-                         attempts = 0, run_at = $4, completed_at = NULL
-                     FROM target t WHERE j.namespace = $1 AND j.id = t.id",
-                    &[&self.config.namespace, &queue, &lim, &now],
-                )
-                .await
-                .map_err(|e| XQueueError::Storage(e.to_string()))?
-        };
-        Ok(n as usize)
+            tx.query(
+                "SELECT id, payload FROM xqueue_jobs
+                 WHERE namespace = $1 AND queue = $2 AND state = 'completed'
+                 LIMIT $3 FOR UPDATE SKIP LOCKED",
+                &[&self.config.namespace, &queue, &lim],
+            )
+            .await
+        }
+        .map_err(|e| XQueueError::Storage(e.to_string()))?;
+        let mut n = 0usize;
+        for r in rows {
+            let id_s: String = r.get(0);
+            let payload: Vec<u8> = r.get(1);
+            let mut job = decode_pg_job(&payload)?;
+            job.attempts = 0;
+            job.run_at = now;
+            job.started_at = None;
+            job.completed_at = None;
+            let next_st = if job.priority > 0.0 && job.group_id.is_none() {
+                "prioritized"
+            } else {
+                "waiting"
+            };
+            job.state = JobState::from_str_opt(next_st);
+            let new_payload = encode_pg_job(&job);
+            tx.execute(
+                "UPDATE xqueue_jobs
+                 SET state = $1, payload = $2, attempts = 0, run_at = $3, started_at = NULL, completed_at = NULL
+                 WHERE namespace = $4 AND id = $5",
+                &[&next_st, &new_payload, &now, &self.config.namespace, &id_s],
+            )
+            .await
+            .map_err(|e| XQueueError::Storage(e.to_string()))?;
+            n += 1;
+        }
+        tx.commit().await.map_err(|e| XQueueError::Storage(e.to_string()))?;
+        if n > 0 {
+            self.waiters.notify(queue, n);
+        }
+        Ok(n)
     }
 }

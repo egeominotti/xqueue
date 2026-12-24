@@ -221,11 +221,10 @@ impl CloudAgent {
             if is_shutdown {
                 m.insert("shutdown".into(), serde_json::json!(true));
             }
-            if let Some(ev) = events {
-                if !ev.is_empty() {
+            if let Some(ev) = events
+                && !ev.is_empty() {
                     m.insert("events".into(), serde_json::Value::Array(ev));
                 }
-            }
         }
         snap
     }

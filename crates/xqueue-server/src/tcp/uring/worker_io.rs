@@ -9,6 +9,7 @@ use super::{URING_NEXT_CONN_ID, extract_peer_ip};
 use io_uring::{IoUring, cqueue, opcode, types};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use xqueue_core::{MAX_FRAME_SIZE, PRE_AUTH_MAX_FRAME_SIZE};
 
 impl WorkerState {
     pub(super) fn on_accept(&mut self, res: i32, ring: &mut IoUring) {
@@ -68,29 +69,16 @@ impl WorkerState {
     ) {
         let bid = cqueue::buffer_select(flags);
         let more = cqueue::more(flags);
-        let valid = self
-            .conns
-            .get(slot)
-            .and_then(Option::as_ref)
-            .is_some_and(|c| c.generation == generation);
-        if !valid {
-            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
-                br.recycle(b);
-            }
+        if !self.conns.get(slot).and_then(Option::as_ref).is_some_and(|c| c.generation == generation) {
+            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) { br.recycle(b); }
             return;
         }
         self.conns[slot].as_mut().unwrap().recv_inflight = more;
         if res <= 0 {
-            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
-                br.recycle(b);
-            }
+            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) { br.recycle(b); }
             if res == -libc::EAGAIN || res == -libc::EINTR || res == -libc::ENOBUFS {
-                let closing = self.conns[slot].as_ref().unwrap().closing;
-                if !closing {
-                    self.arm_recv(slot, ring);
-                } else {
-                    self.try_reap(slot);
-                }
+                if !self.conns[slot].as_ref().unwrap().closing { self.arm_recv(slot, ring); }
+                else { self.try_reap(slot); }
                 return;
             }
             self.conns[slot].as_mut().unwrap().write_pending.clear();
@@ -98,34 +86,46 @@ impl WorkerState {
             return;
         }
         let n = res as usize;
-        let worker_id = self.worker_id;
-        let mesh = Arc::clone(&self.mesh);
-        let bridge = self.bridge.clone();
-        let shared = Arc::clone(&self.shared);
+        if self.conns[slot].as_ref().unwrap().closing {
+            if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) { br.recycle(b); }
+            self.try_reap(slot);
+            return;
+        }
+        let (worker_id, mesh, bridge, shared) =
+            (self.worker_id, Arc::clone(&self.mesh), self.bridge.clone(), Arc::clone(&self.shared));
+        let mut overflow = false;
         if let (Some(b), Some(br)) = (bid, self.buf_ring.as_mut()) {
             if let Some(data) = br.slice(b, n) {
                 let conn = self.conns[slot].as_mut().unwrap();
-                if conn.read_buf.is_empty() && conn.can_parse_more() {
+                let cap = if conn.authenticated { MAX_FRAME_SIZE } else { PRE_AUTH_MAX_FRAME_SIZE } + 65_536;
+                if conn.read_buf.len().saturating_add(data.len()) > cap {
+                    overflow = true;
+                } else if conn.read_buf.is_empty() && conn.can_parse_more() {
                     let consumed = conn.drain_slice(data, slot, worker_id, &mesh, &shared, &bridge);
-                    if consumed < data.len() {
-                        conn.read_buf.extend_from_slice(&data[consumed..]);
-                    }
+                    if consumed < data.len() { conn.read_buf.extend_from_slice(&data[consumed..]); }
                 } else {
                     conn.read_buf.extend_from_slice(data);
-                    if conn.can_parse_more() {
-                        conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
-                    }
+                    if conn.can_parse_more() { conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge); }
                 }
             }
             br.recycle(b);
         } else {
             let conn = self.conns[slot].as_mut().unwrap();
-            if let Some(raw) = conn.recv_raw.as_deref() {
-                conn.read_buf.extend_from_slice(&raw[..n]);
+            let cap = if conn.authenticated { MAX_FRAME_SIZE } else { PRE_AUTH_MAX_FRAME_SIZE } + 65_536;
+            if conn.read_buf.len().saturating_add(n) > cap {
+                overflow = true;
+            } else {
+                if let Some(raw) = conn.recv_raw.as_deref() { conn.read_buf.extend_from_slice(&raw[..n]); }
+                if conn.can_parse_more() { conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge); }
             }
-            if conn.can_parse_more() {
-                conn.drain_frames(slot, worker_id, &mesh, &shared, &bridge);
-            }
+        }
+        if overflow {
+            let conn = self.conns[slot].as_mut().unwrap();
+            conn.write_pending.clear();
+            let fd = conn.fd;
+            unsafe { libc::shutdown(fd, libc::SHUT_RDWR); }
+            self.initiate_close(slot, false);
+            return;
         }
         let is_closing = self.conns[slot].as_ref().unwrap().closing;
         if is_closing {

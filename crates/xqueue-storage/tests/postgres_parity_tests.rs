@@ -153,5 +153,68 @@ async fn postgres_oracle_parity_flows_groups_locks_streams_dlq_and_relay() {
     eng.change_priority(&del_job.id, 0.0, None).await.unwrap();
     assert_eq!(eng.get_state(&del_job.id).await.unwrap(), JobState::Waiting);
 
+    // 10. Expired unique_key TTL clears old key cleanly instead of 23505 unique violation
+    let mut u1 = make_input("u1", serde_json::json!({"v": 1}));
+    u1.unique_key = Some("ttl-key".into());
+    u1.dedup = Some(xqueue_core::DeduplicationPolicy {
+        ttl: Some(40),
+        ..Default::default()
+    });
+    let j_u1 = eng.push("q-dedup", u1).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(
+        eng.get_deduplication_job_id("q-dedup", "ttl-key").await.unwrap(),
+        None,
+        "expired unique_key must not be returned by get_deduplication_job_id"
+    );
+    let mut u2 = make_input("u2", serde_json::json!({"v": 2}));
+    u2.unique_key = Some("ttl-key".into());
+    let j_u2 = eng.push("q-dedup", u2).await.unwrap();
+    assert_ne!(j_u1.id, j_u2.id, "expired unique_key must allow new job without 23505");
+
+    // 11. retry_dlq resets payload.attempts so retried job gets full retry budget (not instant fail!)
+    let mut r_in = make_input("retryable", serde_json::json!({}));
+    r_in.max_attempts = 2;
+    r_in.backoff = 0.0;
+    let r_job = eng.push("q-retry-dlq", r_in).await.unwrap();
+    for _ in 0..2 {
+        let (_, tok) = eng
+            .pull("q-retry-dlq", PullOptions { owner: Some("w".into()), ..Default::default() })
+            .await
+            .unwrap()
+            .unwrap();
+        eng.fail(&r_job.id, Some("boom".into()), tok.as_deref(), false, None, None, Some(0))
+            .await
+            .unwrap();
+    }
+    assert_eq!(eng.get_state(&r_job.id).await.unwrap(), JobState::Failed);
+    assert_eq!(eng.retry_dlq("q-retry-dlq", Some(&r_job.id), None, None).await.unwrap(), 1);
+    let (pulled_r, tok_r) = eng
+        .pull("q-retry-dlq", PullOptions { owner: Some("w".into()), ..Default::default() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pulled_r.attempts, 0, "retry_dlq must reset payload attempts to 0");
+    eng.fail(&r_job.id, Some("first-retry-fail".into()), tok_r.as_deref(), false, None, None, Some(0))
+        .await
+        .unwrap();
+    assert_ne!(
+        eng.get_state(&r_job.id).await.unwrap(),
+        JobState::Failed,
+        "job retried from DLQ with max_attempts=2 must NOT fail terminally on first failure"
+    );
+
+    // 12. Expired queue rate_limit and group concurrency TTL expire cleanly
+    eng.set_rate_limit("q-lim", 1, Some(60_000), Some(50)).await.unwrap();
+    eng.set_group_concurrency("q-lim", "g1", 1, Some(0.05)).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+    let qlims = eng.get_queue_limits("q-lim", None).await.unwrap();
+    assert_eq!(qlims.rate_limit, None, "expired rate_limit must read as None");
+    assert_eq!(
+        eng.get_group_concurrency("q-lim", "g1").await.unwrap(),
+        None,
+        "expired group concurrency must read as None"
+    );
+
     eng.shutdown().await.unwrap();
 }

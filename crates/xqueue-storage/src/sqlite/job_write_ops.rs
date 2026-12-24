@@ -25,6 +25,11 @@ impl SqliteStore {
                 return self.insert_durable_plain_group_commit(job);
             }
             // Immediate ACID write bypassing WriteBuffer (with retirement / completion pins)!
+            let _fg = self.flush_mu.lock();
+            if let Some(old_id) = retire_id {
+                self.remove_from_buffer(old_id);
+            }
+            self.remove_from_buffer(&job.id);
             let mut conn = self.conn.lock();
             let res = (|| -> rusqlite::Result<()> {
                 let tx =
@@ -57,10 +62,6 @@ impl SqliteStore {
                 tx.commit()
             })();
             drop(conn);
-            if let Some(old_id) = retire_id {
-                self.remove_from_buffer(old_id);
-            }
-            self.remove_from_buffer(&job.id);
             match res {
                 Ok(()) => {
                     self.clear_health();
@@ -148,6 +149,7 @@ impl SqliteStore {
     }
 
     pub(crate) fn replace_job_impl(&self, old_id: &CompactJobId, new_job: &Job) -> XResult<()> {
+        let _fg = self.flush_mu.lock();
         self.remove_from_buffer(old_id);
         let mut conn = self.conn.lock();
         let res = (|| -> rusqlite::Result<()> {

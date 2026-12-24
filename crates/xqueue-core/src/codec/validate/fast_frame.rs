@@ -253,6 +253,7 @@ pub fn try_scan_fast_frame<'a>(buf: &'a [u8]) -> FastFrame<'a> {
                 seen |= K_TIMEOUT;
                 let Some(v) = read_number_f64(buf, &mut pos) else { return FastFrame::Fallback };
                 let Ok(t) = clamp_duration_ms(v) else { return FastFrame::Fallback };
+                if t < 0 { return FastFrame::Fallback; }
                 timeout = Some(t);
             }
             b"lifo" => {

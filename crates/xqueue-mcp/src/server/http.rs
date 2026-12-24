@@ -58,10 +58,14 @@ impl McpHttpHandle {
 /// Start Streamable HTTP MCP server (`127.0.0.1:6791/mcp`).
 pub async fn start_http_mcp_server(ctx: Arc<McpContext>) -> XResult<McpHttpHandle> {
     ctx.config.validate()?;
-    let bind_addr = format!("{}:{}", ctx.config.host, ctx.config.port);
-    let listener = TcpListener::bind(&bind_addr)
+    let listener = TcpListener::bind((ctx.config.host.as_str(), ctx.config.port))
         .await
-        .map_err(|e| XQueueError::Internal(format!("MCP HTTP bind {bind_addr} failed: {e}")))?;
+        .map_err(|e| {
+            XQueueError::Internal(format!(
+                "MCP HTTP bind {}:{} failed: {e}",
+                ctx.config.host, ctx.config.port
+            ))
+        })?;
     let local_addr = listener
         .local_addr()
         .map_err(|e| XQueueError::Internal(e.to_string()))?;

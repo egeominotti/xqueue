@@ -155,15 +155,13 @@ pub(crate) fn start_uring_tcp_server(
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    // Cap default workers to 8 so high-core servers stay within one L3 CCD and keep idle RSS low.
-    let worker_count = cfg.tcp_workers.unwrap_or_else(|| cpus.clamp(1, 8));
+    let worker_count = cfg.tcp_workers.map(|w| w.clamp(1, 64)).unwrap_or_else(|| cpus.clamp(1, 8));
 
-    let bind_spec = format!("{}:{}", cfg.host, cfg.port);
-    let initial_addr = bind_spec
+    let initial_addr = (cfg.host.as_str(), cfg.port)
         .to_socket_addrs()
-        .map_err(|e| XQueueError::Internal(format!("Resolve {bind_spec} failed: {e}")))?
+        .map_err(|e| XQueueError::Internal(format!("Resolve {}:{} failed: {e}", cfg.host, cfg.port)))?
         .next()
-        .ok_or_else(|| XQueueError::Internal(format!("No socket address for {bind_spec}")))?;
+        .ok_or_else(|| XQueueError::Internal(format!("No socket address for {}:{}", cfg.host, cfg.port)))?;
 
     // 1. Quick probe to fail fast before binding sockets if kernel/seccomp disables io_uring.
     drop(
@@ -185,16 +183,13 @@ pub(crate) fn start_uring_tcp_server(
         })?);
     }
 
-    // 3. Create per-core eventfds and inboxes.
-    let mut eventfds = Vec::with_capacity(worker_count);
+    // 3. Create per-core eventfds (owned by `EventFdNotifier`) and inboxes.
     let mut notifiers = Vec::with_capacity(worker_count);
     let mut inboxes = Vec::with_capacity(worker_count);
     for _ in 0..worker_count {
         let efd = create_eventfd()
             .map_err(|e| XQueueError::Internal(format!("eventfd create failed: {e}")))?;
-        let raw_efd = efd.as_raw_fd();
-        eventfds.push(efd);
-        notifiers.push(Arc::new(EventFdNotifier::new(raw_efd)));
+        notifiers.push(Arc::new(EventFdNotifier::new(efd)));
         inboxes.push(Arc::new(Mutex::new(VecDeque::<BridgeEvent>::new())));
     }
 
@@ -222,11 +217,7 @@ pub(crate) fn start_uring_tcp_server(
     let mesh = Arc::new(CoreMesh::new(notifiers.clone()));
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<bool, String>>(worker_count);
     let mut threads = Vec::with_capacity(worker_count);
-    for (idx, (listener, (efd, inbox))) in listeners
-        .into_iter()
-        .zip(eventfds.into_iter().zip(inboxes))
-        .enumerate()
-    {
+    for (idx, (listener, inbox)) in listeners.into_iter().zip(inboxes).enumerate() {
         let shared_c = Arc::clone(&shared);
         let notifier_c = Arc::clone(&notifiers[idx]);
         let mesh_c = Arc::clone(&mesh);
@@ -236,7 +227,7 @@ pub(crate) fn start_uring_tcp_server(
             .name(format!("xq-uring-{idx}"))
             .spawn(move || {
                 pin_thread_to_core(core_id);
-                worker::run_worker(idx, listener, efd, inbox, notifier_c, mesh_c, shared_c, rtx);
+                worker::run_worker(idx, listener, inbox, notifier_c, mesh_c, shared_c, rtx);
             })
             .map_err(|e| XQueueError::Internal(format!("spawn uring worker failed: {e}")))?;
         threads.push(handle);

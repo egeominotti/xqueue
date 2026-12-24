@@ -151,7 +151,10 @@ export class Queue<T = unknown> {
     for (let i = 0; i < len; i++) {
       const entry = jobs[i];
       if (entry.opts === undefined) {
-        inputs[i] = { name: entry.name, data: entry.data };
+        inputs[i] =
+          entry.data === undefined
+            ? { name: entry.name }
+            : { name: entry.name, data: entry.data };
       } else {
         plainOnly = false;
         const opts = wireJobOptions(entry.opts, `jobs[${i}]: `);

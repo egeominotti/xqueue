@@ -33,11 +33,10 @@ async fn run_step_attempts(
             Ok(v) => return Ok(v),
             Err(e) => {
                 last_err = e;
-                if let Some(ref pred) = options.retry_if {
-                    if !(pred)(&last_err, attempt) {
+                if let Some(ref pred) = options.retry_if
+                    && !(pred)(&last_err, attempt) {
                         break;
                     }
-                }
                 if attempt < max_tries {
                     let delay = retry_backoff_delay_ms(attempt, options.backoff.as_ref());
                     if delay > 0 {
@@ -116,8 +115,8 @@ impl WorkflowEngine {
         let _ = state.tracker.next_node_idx();
         let occ = state.tracker.next_occ(name);
         let key = format!("{}:{name}#{occ}:forward", state.exec.id);
-        if let Some(prev) = self.store.get_step_by_key(&state.exec.id, &key).await? {
-            if prev.status == "completed" {
+        if let Some(prev) = self.store.get_step_by_key(&state.exec.id, &key).await?
+            && prev.status == "completed" {
                 let res = prev.result.unwrap_or(serde_json::Value::Null);
                 state.exec.steps.insert(name.to_string(), res.clone());
                 if frame.in_loop {
@@ -125,7 +124,6 @@ impl WorkflowEngine {
                 }
                 return Ok(NodeOutcome::Continue);
             }
-        }
 
         let sctx = state.step_context(frame.iteration, frame.item.clone(), key.clone());
         let loop_index = frame.item.as_ref().map(|_| frame.iteration);
@@ -182,13 +180,12 @@ impl WorkflowEngine {
         let mut meta = Vec::with_capacity(branches.len());
         for (bname, handler, opts) in branches {
             let key = format!("{}:{name}.{bname}#{occ}:forward", state.exec.id);
-            if let Some(prev) = self.store.get_step_by_key(&state.exec.id, &key).await? {
-                if prev.status == "completed" {
+            if let Some(prev) = self.store.get_step_by_key(&state.exec.id, &key).await?
+                && prev.status == "completed" {
                     let val = prev.result.unwrap_or(serde_json::Value::Null);
                     state.exec.steps.insert(bname.clone(), val);
                     continue;
                 }
-            }
             let sctx = state.step_context(frame.iteration, frame.item.clone(), key.clone());
             meta.push((bname.clone(), key, opts.compensate.is_some()));
             futs.push(run_step_attempts(bname, handler, opts, sctx));
@@ -250,15 +247,14 @@ impl WorkflowEngine {
         let _ = state.tracker.next_node_idx();
         let occ = state.tracker.next_occ(name);
         let key = format!("{}:{name}#{occ}:forward", state.exec.id);
-        if let Some(prev) = self.store.get_step_by_key(&state.exec.id, &key).await? {
-            if prev.status == "completed" {
+        if let Some(prev) = self.store.get_step_by_key(&state.exec.id, &key).await?
+            && prev.status == "completed" {
                 state
                     .exec
                     .steps
                     .insert(name.to_string(), prev.result.unwrap_or(serde_json::Value::Null));
                 return Ok(NodeOutcome::Continue);
             }
-        }
         let started = now_ms();
         let sctx = state.step_context(frame.iteration, frame.item.clone(), key.clone());
         match (transform)(sctx).await {

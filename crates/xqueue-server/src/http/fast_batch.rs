@@ -33,7 +33,7 @@ struct PlainJobSeed;
 impl<'de> DeserializeSeed<'de> for PlainJobSeed {
     type Value = PlainJobInput;
     fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<PlainJobInput, D::Error> {
-        de.deserialize_map(FastPushBodyVisitor)
+        de.deserialize_map(FastPushBodyVisitor { reject_unknown: true })
     }
 }
 
@@ -135,19 +135,20 @@ impl<'de> Visitor<'de> for PullBatchVisitor {
         f.write_str("pull-batch body")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut count = 1usize;
+        let mut count: Option<usize> = None;
         let mut owner: Option<String> = None;
         let mut lock_ttl_ms: Option<i64> = None;
         let mut tags: Vec<String> = Vec::new();
         while let Some(key) = map.next_key::<ZeroCopyStr<'de>>()? {
             match key.0.as_ref() {
                 "count" => {
-                    if let Some(c) = map.next_value::<Option<f64>>()? {
-                        if !c.is_finite() || c.fract() != 0.0 || c < 1.0 || c > MAX_PULLB_COUNT as f64 {
-                            return Err(de::Error::custom("fallback"));
-                        }
-                        count = c as usize;
+                    let Some(c) = map.next_value::<Option<f64>>()? else {
+                        return Err(de::Error::custom("fallback"));
+                    };
+                    if !c.is_finite() || c.fract() != 0.0 || c < 1.0 || c > MAX_PULLB_COUNT as f64 {
+                        return Err(de::Error::custom("fallback"));
                     }
+                    count = Some(c as usize);
                 }
                 "owner" => owner = map.next_value::<Option<String>>()?,
                 "lockTtl" => {
@@ -171,6 +172,7 @@ impl<'de> Visitor<'de> for PullBatchVisitor {
                 _ => return Err(de::Error::custom("fallback")),
             }
         }
+        let count = count.ok_or_else(|| de::Error::custom("fallback"))?;
         Ok(FastPullBody { count, owner, lock_ttl_ms, tags })
     }
 }
@@ -181,17 +183,15 @@ pub(super) fn try_fast_http_pull_batch(
     bytes: &[u8],
     req_origin: Option<&str>,
 ) -> Option<Response> {
-    if !state.backend.supports_sync_fast_path() {
+    if !state.backend.supports_sync_fast_path()
+        || bytes.is_empty()
+        || state.draining.load(std::sync::atomic::Ordering::Acquire)
+    {
         return None;
     }
-    let body = if bytes.is_empty() {
-        FastPullBody { count: 1, owner: None, lock_ttl_ms: None, tags: Vec::new() }
-    } else {
-        let mut de = serde_json::Deserializer::from_slice(bytes);
-        let parsed = de.deserialize_map(PullBatchVisitor).ok()?;
-        de.end().ok()?;
-        parsed
-    };
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let body = de.deserialize_map(PullBatchVisitor).ok()?;
+    de.end().ok()?;
     if validate_queue_name(queue).is_err() {
         return None;
     }

@@ -142,7 +142,10 @@ pub(super) fn parse_fast_headers<'a>(
         };
         rem = next_rem;
         let colon = raw_line.iter().position(|&b| b == b':')?;
-        let name = unsafe { ascii_str(&raw_line[..colon]) }.trim();
+        let name = unsafe { ascii_str(&raw_line[..colon]) };
+        if name.is_empty() || name.bytes().any(|b| b.is_ascii_whitespace()) {
+            return None;
+        }
         let val = unsafe { ascii_str(&raw_line[colon + 1..]) }.trim();
         if name.eq_ignore_ascii_case("content-length") {
             if content_length.is_some() {
@@ -154,14 +157,29 @@ pub(super) fn parse_fast_headers<'a>(
             }
             content_length = Some(cl);
         } else if name.eq_ignore_ascii_case("content-type") {
+            if content_type.is_some() {
+                return None;
+            }
             content_type = Some(val);
         } else if name.eq_ignore_ascii_case("host") {
+            if host.is_some() {
+                return None;
+            }
             host = Some(val);
         } else if name.eq_ignore_ascii_case("origin") {
+            if origin.is_some() {
+                return None;
+            }
             origin = Some(val);
         } else if name.eq_ignore_ascii_case("sec-fetch-site") {
+            if sec_fetch_site.is_some() {
+                return None;
+            }
             sec_fetch_site = Some(val);
         } else if name.eq_ignore_ascii_case("authorization") {
+            if authorization.is_some() {
+                return None;
+            }
             authorization = Some(val);
         } else if name.eq_ignore_ascii_case("connection") {
             if val.split(',').any(|t| t.trim().eq_ignore_ascii_case("close")) {
@@ -177,6 +195,7 @@ pub(super) fn parse_fast_headers<'a>(
     }
 
     let cl = content_length?;
+    let host = Some(host?);
     state
         .cors
         .check_browser_origin("POST", host, origin, sec_fetch_site, false)
@@ -229,21 +248,23 @@ pub(super) fn append_200_id(out: &mut Vec<u8>, id_str: &str, close: bool) {
     out.extend_from_slice(b"\"}");
 }
 
+const RATE_LIMIT_429_BODY: &[u8] = b"{\"ok\":false,\"error\":\"Rate limit exceeded\"}";
+const _: () = assert!(RATE_LIMIT_429_BODY.len() == 42);
+
 #[inline]
 pub(super) fn append_429(out: &mut Vec<u8>, close: bool) {
     out.extend_from_slice(
-        b"HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\naccess-control-allow-origin: *\r\ncontent-length: 40",
+        b"HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\naccess-control-allow-origin: *\r\ncontent-length: 42",
     );
     if close {
         out.extend_from_slice(b"\r\nconnection: close");
     }
-    out.extend_from_slice(b"\r\n\r\n{\"ok\":false,\"error\":\"Rate limit exceeded\"}");
+    out.extend_from_slice(b"\r\n\r\n");
+    out.extend_from_slice(RATE_LIMIT_429_BODY);
 }
 
 #[inline]
-pub(super) fn append_400_err(out: &mut Vec<u8>, msg: &str, close: bool) {
-    let body = serde_json::to_vec(&serde_json::json!({ "ok": false, "error": msg }))
-        .unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"Bad request\"}".to_vec());
+pub(super) fn append_400_json(out: &mut Vec<u8>, body: &[u8], close: bool) {
     out.extend_from_slice(
         b"HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\naccess-control-allow-origin: *\r\ncontent-length: ",
     );
@@ -252,5 +273,5 @@ pub(super) fn append_400_err(out: &mut Vec<u8>, msg: &str, close: bool) {
         out.extend_from_slice(b"\r\nconnection: close");
     }
     out.extend_from_slice(b"\r\n\r\n");
-    out.extend_from_slice(&body);
+    out.extend_from_slice(body);
 }

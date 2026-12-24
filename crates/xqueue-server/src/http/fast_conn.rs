@@ -3,7 +3,7 @@
 //! error, WebSocket, SSE, chunked body, or HTTP/2 connection.
 
 use super::fast_conn_io::{
-    FAST_PREFIX, MAX_FAST_HDR_BYTES, PrefixedIo, append_200_id, append_400_err, append_429,
+    FAST_PREFIX, MAX_FAST_HDR_BYTES, PrefixedIo, append_200_id, append_400_json, append_429,
     find_crlfcrlf, parse_fast_headers,
 };
 use super::fast_push::try_parse_plain_http_push;
@@ -156,7 +156,15 @@ pub(super) async fn serve_tcp_http_conn(
                 let queue = unsafe { std::str::from_utf8_unchecked(&read_buf[queue_start..queue_end]) };
                 match state.backend.try_push_plain_sync(queue, input) {
                     Some(Ok(id)) => id.with_str(|s| append_200_id(&mut write_buf, s, close)),
-                    Some(Err(e)) => append_400_err(&mut write_buf, &e.to_string(), close),
+                    Some(Err(e)) => {
+                        let body = serde_json::to_vec(
+                            &crate::tcp_dispatch::error_reply(e, None).into_json(),
+                        )
+                        .unwrap_or_else(|_| {
+                            b"{\"ok\":false,\"error\":\"Internal server error\"}".to_vec()
+                        });
+                        append_400_json(&mut write_buf, &body, close);
+                    }
                     None => {
                         handoff = true;
                         break;

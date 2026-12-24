@@ -158,7 +158,11 @@ pub(super) fn parse_plain_job_map(buf: &[u8], pos: &mut usize) -> Option<PlainJo
                 }
                 max_attempts = a.ceil().clamp(1.0, i32::MAX as f64) as u32;
             }
-            b"timeout" => timeout = Some(clamp_duration_ms(read_number_f64(buf, pos)?).ok()?),
+            b"timeout" => {
+                let t = clamp_duration_ms(read_number_f64(buf, pos)?).ok()?;
+                if t < 0 { return None; }
+                timeout = Some(t);
+            }
             b"lifo" => {
                 let tag = *buf.get(*pos)?;
                 *pos += 1;

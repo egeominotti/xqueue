@@ -19,7 +19,9 @@ use std::fmt;
 use xqueue_core::validation::{clamp_duration_ms, validate_queue_name};
 use xqueue_core::{CompactBytes, CompactStr, MAX_SAFE_INTEGER, PlainJobInput};
 
-pub(super) struct FastPushBodyVisitor;
+pub(super) struct FastPushBodyVisitor {
+    pub(super) reject_unknown: bool,
+}
 
 impl<'de> Visitor<'de> for FastPushBodyVisitor {
     type Value = PlainJobInput;
@@ -129,6 +131,9 @@ impl<'de> Visitor<'de> for FastPushBodyVisitor {
                     map.next_value_seed(NullOnlySeed)?;
                 }
                 _ => {
+                    if self.reject_unknown {
+                        return Err(de::Error::custom("fallback"));
+                    }
                     let _ = map.next_value::<IgnoredAny>()?;
                 }
             }
@@ -158,7 +163,9 @@ impl<'de> Visitor<'de> for FastPushBodyVisitor {
 #[inline]
 pub(super) fn try_parse_plain_http_push(bytes: &[u8]) -> Option<PlainJobInput> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
-    let input = de.deserialize_map(FastPushBodyVisitor).ok()?;
+    let input = de
+        .deserialize_map(FastPushBodyVisitor { reject_unknown: false })
+        .ok()?;
     de.end().ok()?;
     Some(input)
 }
@@ -198,9 +205,9 @@ fn try_fast_http_push_bytes(
                 .unwrap();
             Some(apply_cors_headers(resp, &state.cors, req_origin))
         }
-        Err(e) => Some(err_resp(
+        Err(e) => Some(cmd_json_resp(
+            crate::tcp_dispatch::error_reply(e, None).into_json(),
             StatusCode::BAD_REQUEST,
-            e.to_string(),
             &state.cors,
             req_origin,
         )),

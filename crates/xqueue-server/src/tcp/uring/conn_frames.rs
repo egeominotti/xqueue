@@ -4,6 +4,7 @@
 use super::UringShared;
 use super::bridge::{SubBridge, WorkerBridge, spawn_async_command, spawn_subscription_command};
 use super::conn::{MAX_FAILED_AUTH_ATTEMPTS, MAX_REQ_ID_LENGTH, UringConn};
+use super::conn_fast::FastOutcome;
 use super::mesh::CoreMesh;
 use crate::security::is_settlement_command;
 use crate::tcp::writer::is_subscription_command;
@@ -87,13 +88,15 @@ impl UringConn {
             let payload = &data[cursor + 4..cursor + 4 + frame_len];
             cursor += 4 + frame_len;
 
-            if self.authenticated
-                && sync_fast
-                && self.try_handle_fast_frame(
+            let mut already_charged = false;
+            if self.authenticated && sync_fast {
+                match self.try_handle_fast_frame(
                     slot, worker_id, payload, &mut pending_plain, mesh, shared, bridge, now,
-                )
-            {
-                continue;
+                ) {
+                    FastOutcome::Handled => continue,
+                    FastOutcome::FallbackCharged => already_charged = true,
+                    FastOutcome::FallbackUncharged => {}
+                }
             }
             self.flush_plain_fast(slot, worker_id, &mut pending_plain, mesh, shared, now);
 
@@ -130,7 +133,7 @@ impl UringConn {
                 .filter(|s| s.len() <= MAX_REQ_ID_LENGTH)
                 .map(ToString::to_string);
 
-            let is_exempt = self.authenticated && is_settlement_command(&cmd_name);
+            let is_exempt = already_charged || (self.authenticated && is_settlement_command(&cmd_name));
             let rl_allowed = is_exempt || {
                 let rl_key = rl_key_for(self.authenticated, &self.client_id, &self.peer_ip, &mut preauth_rl_key);
                 shared.rate_limiter.is_allowed(rl_key)

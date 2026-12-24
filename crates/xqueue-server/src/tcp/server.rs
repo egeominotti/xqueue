@@ -169,10 +169,9 @@ pub async fn start_tcp_server(
         }
     }
 
-    let bind_addr = format!("{}:{}", cfg.host, cfg.port);
-    let listener = TcpListener::bind(&bind_addr)
+    let listener = TcpListener::bind((cfg.host.as_str(), cfg.port))
         .await
-        .map_err(|e| XQueueError::Internal(format!("TCP bind {bind_addr} failed: {e}")))?;
+        .map_err(|e| XQueueError::Internal(format!("TCP bind {}:{} failed: {e}", cfg.host, cfg.port)))?;
     let local_addr = listener.local_addr().ok();
 
     let accept_task = tokio::spawn(async move {

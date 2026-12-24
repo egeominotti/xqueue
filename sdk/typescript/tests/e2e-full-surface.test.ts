@@ -89,7 +89,7 @@ describe('xqueue-client full SDK surface E2E', () => {
   });
 
   test('SDK metadata, BrokerAdmin full monitoring/cron/webhook/dashboard surface & telemetry hooks', async () => {
-    expect(__version__).toBe('0.1.7');
+    expect(__version__).toBe('0.1.8');
     const telemetry: TelemetryEvent[] = [];
     const admin = new BrokerAdmin({
       ...conn,
@@ -100,7 +100,7 @@ describe('xqueue-client full SDK surface E2E', () => {
       await admin.waitUntilReady();
       const hello = await admin.hello();
       expect(hello.protocolVersion).toBe(3);
-      expect(hello.version).toBe('0.1.7');
+      expect(hello.version).toBe('0.1.8');
 
       const job = await q.add('inspect', { a: 1 }, { jobId: 'adm-cid-1' });
       await q.addJobLog(job.id, 'line-1', 'info');

@@ -8,23 +8,29 @@ use bytes::BytesMut;
 use parking_lot::Mutex;
 use rmpv::Value;
 use std::collections::VecDeque;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::watch;
 use xqueue_core::codec::encode_frame;
 
-/// Coalesced `eventfd` signaler so bursts of async completions issue at most one kernel write.
+/// Coalesced `eventfd` signaler owning its `OwnedFd` so late async wakes during shutdown
+/// or init-failure teardown can never write to a closed/reused file descriptor.
 pub(super) struct EventFdNotifier {
-    fd: i32,
+    fd: OwnedFd,
     pending: AtomicBool,
 }
 
 impl EventFdNotifier {
-    pub(super) fn new(fd: i32) -> Self {
+    pub(super) fn new(fd: OwnedFd) -> Self {
         Self {
             fd,
             pending: AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn as_raw_fd(&self) -> i32 {
+        self.fd.as_raw_fd()
     }
 
     pub(super) fn wake(&self) {
@@ -37,7 +43,7 @@ impl EventFdNotifier {
         let val: u64 = 1;
         unsafe {
             let _ = libc::write(
-                self.fd,
+                self.fd.as_raw_fd(),
                 (&val as *const u64).cast::<libc::c_void>(),
                 std::mem::size_of::<u64>(),
             );

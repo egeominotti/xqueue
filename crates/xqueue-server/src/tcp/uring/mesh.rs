@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
-use xqueue_core::{CompactBytes, CompactJobId, CompactStr, PlainJobInput, shard_index};
+use xqueue_core::{CompactBytes, CompactJobId, CompactStr, PlainJobInput, shard_count, shard_index};
 
 #[repr(align(64))]
 struct CachePaddedBool(AtomicBool);
@@ -40,6 +40,7 @@ pub(super) struct PullBatchMsg {
     pub(super) tags: Vec<CompactStr>,
     pub(super) client_id: CompactStr,
     pub(super) req_id: Option<CompactStr>,
+    pub(super) _permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 pub(super) enum CoreMsg {
@@ -78,6 +79,7 @@ pub(super) enum CoreMsg {
 
 pub(super) struct CoreMesh {
     pub(super) worker_count: usize,
+    shard_count: usize,
     queues: Vec<Vec<SpscQueue<CoreMsg>>>,
     overflow: Vec<Mutex<VecDeque<CoreMsg>>>,
     has_overflow: Vec<AtomicBool>,
@@ -91,6 +93,8 @@ pub(super) struct CoreMesh {
 impl CoreMesh {
     pub(super) fn new(notifiers: Vec<Arc<EventFdNotifier>>) -> Self {
         let n = notifiers.len();
+        assert!(n <= 64, "CoreMesh supports at most 64 workers (got {n})");
+        let sc = shard_count().clamp(1, 64);
         let mut queues = Vec::with_capacity(n);
         let mut overflow = Vec::with_capacity(n);
         let mut has_overflow = Vec::with_capacity(n);
@@ -109,6 +113,7 @@ impl CoreMesh {
         }
         Self {
             worker_count: n,
+            shard_count: sc,
             queues,
             overflow,
             has_overflow,
@@ -122,12 +127,12 @@ impl CoreMesh {
 
     #[inline]
     pub(super) fn owner_for_queue(&self, queue: &str) -> usize {
-        shard_index(queue, 64) % self.worker_count
+        shard_index(queue, self.shard_count) % self.worker_count
     }
 
     #[inline]
     pub(super) fn owner_for_id(&self, id: &CompactJobId) -> usize {
-        id.shard_for(64) % self.worker_count
+        id.shard_for(self.shard_count) % self.worker_count
     }
 
     /// Adaptive Dragonfly/Seastar queue-affinity policy:
@@ -147,7 +152,7 @@ impl CoreMesh {
         if target == worker_id || active_conns <= 2 {
             return false;
         }
-        let st = &self.shard_state[shard_index(queue, 64)];
+        let st = &self.shard_state[shard_index(queue, self.shard_count)];
         let rem = st.hot.load(Ordering::Relaxed);
         if rem > 0 {
             st.hot.store(rem - 1, Ordering::Relaxed);
@@ -179,7 +184,7 @@ impl CoreMesh {
         if target == worker_id || active_conns <= 2 {
             return false;
         }
-        let st = &self.proc_state[id.shard_for(64)];
+        let st = &self.proc_state[id.shard_for(self.shard_count)];
         let rem = st.hot.load(Ordering::Relaxed);
         if rem > 0 {
             st.hot.store(rem - 1, Ordering::Relaxed);
@@ -241,32 +246,34 @@ impl CoreMesh {
 
     #[inline]
     pub(super) fn drain_overflow(&self, dst: usize) -> VecDeque<CoreMsg> {
-        if !self.has_overflow[dst].swap(false, Ordering::AcqRel) {
+        if !self.has_overflow[dst].load(Ordering::Acquire) {
             return VecDeque::new();
         }
-        std::mem::take(&mut *self.overflow[dst].lock())
+        let mut ov = self.overflow[dst].lock();
+        self.has_overflow[dst].store(false, Ordering::Release);
+        std::mem::take(&mut *ov)
     }
 
-    pub(super) fn send_reply(
-        &self,
-        from: usize,
-        to: usize,
-        slot: usize,
-        generation: u32,
-        frame: Vec<u8>,
-    ) {
-        let msg = CoreMsg::ReplyFrame {
-            slot,
-            generation,
-            frame,
-        };
-        if let Err(returned) = self.try_send(from, to, msg) {
-            self.overflow[to].lock().push_back(returned);
+    pub(super) fn send_reply_from_any_thread(&self, to: usize, slot: usize, generation: u32, frame: Vec<u8>) {
+        self.push_overflow(to, CoreMsg::ReplyFrame { slot, generation, frame });
+    }
+
+    fn push_overflow(&self, to: usize, msg: CoreMsg) {
+        {
+            let mut ov = self.overflow[to].lock();
+            ov.push_back(msg);
             self.has_overflow[to].store(true, Ordering::Release);
-            fence(Ordering::SeqCst);
-            if self.sleeping[to].0.load(Ordering::Acquire) {
-                self.notifiers[to].wake();
-            }
+        }
+        fence(Ordering::SeqCst);
+        if self.sleeping[to].0.load(Ordering::Acquire) {
+            self.notifiers[to].wake();
+        }
+    }
+
+    pub(super) fn send_reply(&self, from: usize, to: usize, slot: usize, generation: u32, frame: Vec<u8>) {
+        let msg = CoreMsg::ReplyFrame { slot, generation, frame };
+        if let Err(returned) = self.try_send(from, to, msg) {
+            self.push_overflow(to, returned);
         }
     }
 }
