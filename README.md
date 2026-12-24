@@ -21,20 +21,21 @@
 
 ## Benchmarks
 
-Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3` + PGO `v0.1.3` release binary):
+Measured on Linux KVM (Debian 13, 32 vCPU, `x86-64-v3`, `v0.1.6` Wave 5 profiling suite):
 
 | Benchmark | Result |
 | :--- | :--- |
-| Release archive size | 5.0 MB (`darwin-arm64`), 5.4 to 6.0 MB (`linux`); `xqueue-mcp` 2.5 to 2.8 MB |
-| Idle RAM | 28.25 MiB (`io_uring`), 19.61 MiB (`tokio`) |
-| Serial push (10k) | 21,129 jobs/s (p50 0.045 ms, p99 0.068 ms) |
-| Pipelined push x48 (50k) | 279,985 jobs/s (p50 0.139 ms) |
-| Multi-connection push 32x16 (64k) | 333,343 jobs/s (`tokio`), 262,639 jobs/s (`io_uring`) |
-| Bulk push x100 (100k) | 1,206,619 jobs/s |
-| Bulk enqueue (1M jobs) | 2,702,986 jobs/s (`io_uring`); 430.22 MiB RSS (~431 B/job on `tokio`) |
-| Full drain 4 workers (50k) | 366,903 jobs/s (`tokio`), 361,718 jobs/s (`io_uring`) |
-| Durable SQLite WAL | 11,110 jobs/s serial, 19,598 jobs/s concurrent x16 (ACID group commit) |
-| PostgreSQL 19 HA | 6,310 jobs/s concurrent x16, 38,215 jobs/s bulk x100, 20,621 jobs/s drain 4w (31.22 MiB idle RSS) |
+| Release archive size | 5.0–5.4 MB (`darwin`), 5.5–6.1 MB (`linux`); `xqueue-mcp` 2.5–2.8 MB |
+| Idle RAM | 24.3 MiB (`tokio`), 35.3 MiB (`io_uring`) |
+| Pipelined push x48 (100k) | 283,604 jobs/s (p50 0.140 ms, p99 0.920 ms) |
+| Multi-connection push 32x16 (100k) | 347,781 jobs/s (`io_uring`, 0.49 allocs/op), 353,152 jobs/s (`tokio` 8q) |
+| Bulk push x100 (200k) | 724,044 jobs/s (wire), 651,490 jobs/s (`xqueue-client` `Queue.addBulk`) |
+| Bulk enqueue (1M jobs) | 2,654,403 jobs/s (`io_uring`); 300.2 MiB RSS (~290 B/job on `tokio`) |
+| Full drain 4 workers (100k) | 304,304 jobs/s (wire), 277,466 jobs/s (groups + tags), 188,073 jobs/s (TS SDK `Worker`) |
+| HTTP REST | 90,314 jobs/s single push, 408,196 ops/s batch drain (`1.48 allocs/op`) |
+| Relay pub/sub fanout (30k) | 156,382 msg/s wildcard, 147,601 msg/s exact (`4.1 allocs/op`) |
+| SQLite WAL | 58,497 ops/s buffered drain (p99 13.9 ms), 19,144 jobs/s durable x16 (ACID group commit) |
+| PostgreSQL 19 HA | 8,999 ops/s concurrent push + drain (p99 3.26 ms) |
 
 ## Install
 

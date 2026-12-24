@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
+#[cfg(unix)]
+use tokio::net::UnixListener;
 use tokio::sync::{Semaphore, watch};
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_engine::backend::{BrokerBackend, PrometheusBackupMetrics};
@@ -123,52 +125,48 @@ pub async fn start_tcp_server(
     let auth_timeout_ms = cfg.auth_timeout_ms;
 
     if let Some(ref sock_path) = cfg.socket_path {
-        if sock_path.exists() {
-            let _ = std::fs::remove_file(sock_path);
-        }
-        if let Some(parent) = sock_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let listener = UnixListener::bind(sock_path)
-            .map_err(|e| XQueueError::Internal(format!("Unix TCP bind failed: {e}")))?;
-        let sock_clone = sock_path.clone();
-        let accept_task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = stop_rx.changed() => break,
-                    res = listener.accept() => {
-                        let Ok((stream, _)) = res else { continue };
-                        let Ok(permit) = max_conns.clone().try_acquire_owned() else {
-                            drop(stream);
-                            continue;
-                        };
-                        let peer = "unix".to_string();
-                        spawn_conn(
-                            stream,
-                            peer,
-                            permit,
-                            Arc::clone(&backend),
-                            Arc::clone(&counters),
-                            Arc::clone(&draining),
-                            Arc::clone(&backup_metrics),
-                            Arc::clone(&auth),
-                            Arc::clone(&rate_limiter),
-                            auth_timeout_ms,
-                            stop_rx.clone(),
-                        );
+        #[cfg(unix)]
+        {
+            if sock_path.exists() {
+                let _ = std::fs::remove_file(sock_path);
+            }
+            if let Some(parent) = sock_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let listener = UnixListener::bind(sock_path)
+                .map_err(|e| XQueueError::Internal(format!("Unix TCP bind failed: {e}")))?;
+            let sock_clone = sock_path.clone();
+            let accept_task = tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = stop_rx.changed() => break,
+                        res = listener.accept() => {
+                            let Ok((stream, _)) = res else { continue };
+                            let Ok(permit) = max_conns.clone().try_acquire_owned() else { continue };
+                            spawn_conn(
+                                stream, "unix".to_string(), permit,
+                                Arc::clone(&backend), Arc::clone(&counters), Arc::clone(&draining),
+                                Arc::clone(&backup_metrics), Arc::clone(&auth),
+                                Arc::clone(&rate_limiter), auth_timeout_ms, stop_rx.clone(),
+                            );
+                        }
                     }
                 }
-            }
-        });
-        return Ok(TcpServerHandle {
-            local_addr: None,
-            socket_path: Some(sock_clone),
-            io_label: "tokio".to_string(),
-            inner: TcpServerInner::Tokio {
-                stop_tx,
-                accept_task,
-            },
-        });
+            });
+            return Ok(TcpServerHandle {
+                local_addr: None,
+                socket_path: Some(sock_clone),
+                io_label: "tokio".to_string(),
+                inner: TcpServerInner::Tokio { stop_tx, accept_task },
+            });
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = sock_path;
+            return Err(XQueueError::Validation(
+                "Unix domain sockets are not supported on this platform".into(),
+            ));
+        }
     }
 
     let bind_addr = format!("{}:{}", cfg.host, cfg.port);

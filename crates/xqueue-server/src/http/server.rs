@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
+#[cfg(unix)]
+use tokio::net::UnixListener;
 use tokio::sync::watch;
 use xqueue_core::error::{XQueueError, XResult};
 use xqueue_core::now_ms;
@@ -114,27 +116,37 @@ pub async fn start_http_server(
         .with_state(state.clone());
 
     if let Some(ref sock_path) = cfg.socket_path {
-        if sock_path.exists() {
-            let _ = std::fs::remove_file(sock_path);
-        }
-        if let Some(parent) = sock_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let listener = UnixListener::bind(sock_path)
-            .map_err(|e| XQueueError::Internal(format!("Unix HTTP bind failed: {e}")))?;
-        let sock_clone = sock_path.clone();
-        let task = tokio::spawn(async move {
-            let server = axum::serve(listener, app).with_graceful_shutdown(async move {
-                let _ = stop_rx.changed().await;
+        #[cfg(unix)]
+        {
+            if sock_path.exists() {
+                let _ = std::fs::remove_file(sock_path);
+            }
+            if let Some(parent) = sock_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let listener = UnixListener::bind(sock_path)
+                .map_err(|e| XQueueError::Internal(format!("Unix HTTP bind failed: {e}")))?;
+            let sock_clone = sock_path.clone();
+            let task = tokio::spawn(async move {
+                let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+                    let _ = stop_rx.changed().await;
+                });
+                let _ = server.await;
             });
-            let _ = server.await;
-        });
-        return Ok(HttpServerHandle {
-            local_addr: None,
-            socket_path: Some(sock_clone),
-            stop_tx,
-            task,
-        });
+            return Ok(HttpServerHandle {
+                local_addr: None,
+                socket_path: Some(sock_clone),
+                stop_tx,
+                task,
+            });
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = sock_path;
+            return Err(XQueueError::Validation(
+                "Unix domain sockets are not supported on this platform".into(),
+            ));
+        }
     }
 
     let bind_addr = format!("{}:{}", cfg.host, cfg.port);

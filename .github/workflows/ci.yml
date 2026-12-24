@@ -73,3 +73,32 @@ jobs:
         env:
           XQUEUE_TEST_POSTGRES_URL: postgres://xqueue:xqueue@127.0.0.1:5432/xqueue
         run: cargo test --workspace
+
+      - name: Build xqueue binary & run TypeScript SDK E2E tests
+        run: |
+          cargo build --bin xqueue
+          (cd sdk/typescript && XQUEUE_BIN="$PWD/../../target/debug/xqueue" bun test)
+
+  windows-check:
+    name: Windows Clippy & Build Check
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ github.sha }}" || git fetch --depth=1 origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-ci
+
+      - name: Clippy Windows (-D warnings)
+        run: cargo clippy --workspace --bins --lib -- -D warnings

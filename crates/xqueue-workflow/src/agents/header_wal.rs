@@ -6,8 +6,37 @@ use super::types::{
 use rusqlite::Connection;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+fn open_read_nofollow(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Refusing to follow symlink for agent journal",
+            ));
+        }
+        OpenOptions::new().read(true).open(path)
+    }
+}
+
+fn create_new_private(path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    opts.open(path)
+}
 
 const AGENT_JOURNAL_SCHEMA: &str = "
 CREATE TABLE sessions (
@@ -41,10 +70,7 @@ CREATE TABLE effects (
 /// Fail-closed raw OS-level validation of SQLite main header + committed page-1 WAL frames
 /// BEFORE SQLite is allowed to open or recover the file (matches `journal-database.ts`).
 pub(super) fn validate_header_and_wal(path: &Path) -> AgentResult<()> {
-    let mut f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
+    let mut f = open_read_nofollow(path)
         .map_err(|e| AgentJournalError::InvalidFile(format!("Cannot open journal file: {e}")))?;
 
     let mut header = [0u8; 100];
@@ -71,11 +97,7 @@ pub(super) fn validate_header_and_wal(path: &Path) -> AgentResult<()> {
 
     // Validate WAL committed page-1 frames if `{path}-wal` exists
     let wal_path = Path::new(&format!("{}-wal", path.display())).to_path_buf();
-    let wal_file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&wal_path)
-    {
+    let wal_file = match open_read_nofollow(&wal_path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(AgentJournalError::InvalidFile(e.to_string())),
@@ -159,12 +181,7 @@ fn validate_wal_file(mut wal: File) -> AgentResult<()> {
 
 /// Create (if absent), fail-closed validate header/WAL, verify schema, and open SQLite connection.
 pub(super) fn open_journal_connection(path: &Path) -> AgentResult<Connection> {
-    let created = match OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-    {
+    let created = match create_new_private(path) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(e) => return Err(AgentJournalError::Storage(e.to_string())),

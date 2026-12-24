@@ -5,7 +5,9 @@ use super::options::ConnectionOptions;
 use rustls_pki_types::ServerName;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use xqueue_core::codec::{
     decode_wire_value, encode_frame, encode_js_safe_value, json_to_rmpv, rmpv_to_json,
 };
@@ -14,6 +16,7 @@ use xqueue_core::error::{XQueueError, XResult};
 pub(super) enum ClientStream {
     Plain(TcpStream),
     Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
+    #[cfg(unix)]
     Unix(UnixStream),
 }
 
@@ -26,6 +29,7 @@ impl AsyncRead for ClientStream {
         match &mut *self {
             Self::Plain(s) => std::pin::Pin::new(s).poll_read(cx, buf),
             Self::Tls(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            #[cfg(unix)]
             Self::Unix(s) => std::pin::Pin::new(s).poll_read(cx, buf),
         }
     }
@@ -40,6 +44,7 @@ impl AsyncWrite for ClientStream {
         match &mut *self {
             Self::Plain(s) => std::pin::Pin::new(s).poll_write(cx, buf),
             Self::Tls(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            #[cfg(unix)]
             Self::Unix(s) => std::pin::Pin::new(s).poll_write(cx, buf),
         }
     }
@@ -51,6 +56,7 @@ impl AsyncWrite for ClientStream {
         match &mut *self {
             Self::Plain(s) => std::pin::Pin::new(s).poll_flush(cx),
             Self::Tls(s) => std::pin::Pin::new(s).poll_flush(cx),
+            #[cfg(unix)]
             Self::Unix(s) => std::pin::Pin::new(s).poll_flush(cx),
         }
     }
@@ -62,6 +68,7 @@ impl AsyncWrite for ClientStream {
         match &mut *self {
             Self::Plain(s) => std::pin::Pin::new(s).poll_shutdown(cx),
             Self::Tls(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            #[cfg(unix)]
             Self::Unix(s) => std::pin::Pin::new(s).poll_shutdown(cx),
         }
     }
@@ -69,10 +76,20 @@ impl AsyncWrite for ClientStream {
 
 pub(super) async fn open_stream(opts: &ConnectionOptions) -> XResult<ClientStream> {
     if let Some(ref sp) = opts.socket_path {
-        let s = UnixStream::connect(sp)
-            .await
-            .map_err(|e| XQueueError::Internal(format!("Unix connect failed: {e}")))?;
-        return Ok(ClientStream::Unix(s));
+        #[cfg(unix)]
+        {
+            let s = UnixStream::connect(sp)
+                .await
+                .map_err(|e| XQueueError::Internal(format!("Unix connect failed: {e}")))?;
+            return Ok(ClientStream::Unix(s));
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = sp;
+            return Err(XQueueError::Validation(
+                "Unix domain sockets are not supported on this platform".into(),
+            ));
+        }
     }
     let addr = format!("{}:{}", opts.host, opts.port);
     let tcp = TcpStream::connect(&addr)
