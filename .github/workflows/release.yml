@@ -102,10 +102,14 @@ jobs:
           RUSTFLAGS: "-C force-unwind-tables=no ${{ matrix.rustflags }}"
         run: cargo zigbuild --release --target ${{ matrix.zig_target || matrix.target }} --bin xqueue --bin xqueue-mcp
 
-      - name: Build release binaries (native)
-        if: ${{ !matrix.use_zigbuild }}
+      - name: Build release binaries (macOS)
+        if: ${{ !matrix.use_zigbuild && matrix.ext != 'zip' }}
         env:
-          RUSTFLAGS: ${{ matrix.ext == 'zip' && '' || '-C force-unwind-tables=no' }}
+          RUSTFLAGS: "-C force-unwind-tables=no"
+        run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
+
+      - name: Build release binaries (Windows)
+        if: ${{ matrix.ext == 'zip' }}
         run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
 
       - name: Package tar.gz archives
