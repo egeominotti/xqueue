@@ -47,16 +47,6 @@ jobs:
             asset_suffix: linux-arm64-musl
             ext: tar.gz
             use_zigbuild: true
-          - os: macos-15-intel
-            target: aarch64-apple-darwin
-            asset_suffix: darwin-arm64
-            ext: tar.gz
-            use_zigbuild: false
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            asset_suffix: darwin-x64
-            ext: tar.gz
-            use_zigbuild: false
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset_suffix: windows-x64
@@ -102,13 +92,6 @@ jobs:
           RUSTFLAGS: "-C force-unwind-tables=no ${{ matrix.rustflags }}"
         run: cargo zigbuild --release --target ${{ matrix.zig_target || matrix.target }} --bin xqueue --bin xqueue-mcp
 
-      - name: Build release binaries (macOS)
-        if: ${{ !matrix.use_zigbuild && matrix.ext != 'zip' }}
-        env:
-          RUSTFLAGS: "-C force-unwind-tables=no"
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
-
       - name: Build release binaries (Windows)
         if: ${{ matrix.ext == 'zip' }}
         run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
@@ -142,9 +125,58 @@ jobs:
           name: dist-${{ matrix.asset_suffix }}
           path: dist/*
 
+  build-darwin:
+    name: Build darwin (arm64 + x64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ github.sha }}" || git fetch --depth=1 origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: darwin-universal
+
+      - name: Build and package macOS arm64 + x64 binaries
+        shell: bash
+        env:
+          RUSTFLAGS: "-C force-unwind-tables=no"
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage
+          for pair in "aarch64-apple-darwin:darwin-arm64" "x86_64-apple-darwin:darwin-x64"; do
+            target="${pair%%:*}"
+            suffix="${pair##*:}"
+            cargo build --release --target "$target" --bin xqueue --bin xqueue-mcp
+            cp "target/$target/release/xqueue" "stage/xqueue-$suffix"
+            cp "target/$target/release/xqueue-mcp" "stage/xqueue-mcp-$suffix"
+            chmod 0755 "stage/xqueue-$suffix" "stage/xqueue-mcp-$suffix"
+            if [ "$suffix" = "darwin-arm64" ]; then
+              "stage/xqueue-$suffix" version
+              "stage/xqueue-mcp-$suffix" --version
+            fi
+            tar -C stage -cf - "xqueue-$suffix" | gzip -9n > "dist/xqueue-$suffix.tar.gz"
+            tar -C stage -cf - "xqueue-mcp-$suffix" | gzip -9n > "dist/xqueue-mcp-$suffix.tar.gz"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin
+          path: dist/*
+
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-darwin]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (SHA-256)
