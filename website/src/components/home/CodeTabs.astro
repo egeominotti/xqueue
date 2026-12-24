@@ -9,6 +9,7 @@ import http from '@examples/http.sh?raw';
 import cli from '@examples/quickstart.sh?raw';
 import ts from '@examples/quickstart.ts?raw';
 import Sample from '../Sample.astro';
+import { withBase } from '../../lib/url';
 
 const panels = [
   { id: 'ts', label: 'TypeScript', file: 'quickstart.ts', lang: 'ts', code: ts },
@@ -23,7 +24,7 @@ const panels = [
     <h2 id="xq-code-title">Push a job and process it</h2>
     <p>
       Start a broker with <code>xqueue start</code>, then run one of these. The clients are not on npm or
-      crates.io yet: <a href="/sdks/">set up an SDK</a> first.
+      crates.io yet: <a href={withBase('/sdks/')}>set up an SDK</a> first.
     </p>
   </div>
   <div class="xq-tabs">

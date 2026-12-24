@@ -4,6 +4,7 @@
  * headline and tagline come from the `hero` frontmatter of index.mdx.
  */
 import { site } from '../../data/site';
+import { withBase } from '../../lib/url';
 import Capabilities from './Capabilities.astro';
 import CodeTabs from './CodeTabs.astro';
 import Metrics from './Metrics.astro';
@@ -28,14 +29,14 @@ const { title = data.title, tagline } = data.hero ?? {};
           <button type="button" class="xq-copy" data-copy>Copy</button>
         </div>
         <p class="xq-install-other">
-          On macOS or Windows, <a href="/installation/#build-from-source">build from source</a>.
+          On macOS or Windows, <a href={withBase('/installation/#build-from-source')}>build from source</a>.
         </p>
         <span class="sr-only" role="status" data-copy-status></span>
       </figure>
       <script is:inline>
         document.currentScript.previousElementSibling.dataset.enhanced = '';
       </script>
-      <a class="xq-start" href="/quickstart/">Read the quickstart</a>
+      <a class="xq-start" href={withBase('/quickstart/')}>Read the quickstart</a>
     </div>
     <RingDiagram />
   </section>
@@ -44,7 +45,7 @@ const { title = data.title, tagline } = data.hero ?? {};
   <Metrics />
   <StoragePath />
   <footer class="xq-foot">
-    <a href="/quickstart/">Docs</a>
+    <a href={withBase('/quickstart/')}>Docs</a>
     <a href={site.repo}>GitHub</a>
     <span>v{site.version}</span>
     <span>MIT license</span>

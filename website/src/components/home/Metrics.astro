@@ -1,6 +1,7 @@
 ---
 /** Four headline numbers from benchmarks.json, which the foundation test keeps equal to the README. */
 import benchmarks from '../../data/benchmarks.json';
+import { withBase } from '../../lib/url';
 ---
 
 <section class="xq-section" aria-labelledby="xq-metrics-title">
@@ -17,7 +18,7 @@ import benchmarks from '../../data/benchmarks.json';
       }
     </dl>
     <p class="xq-note">
-      Test machine: {benchmarks.environment}. <a href="/benchmarks/">See all benchmarks</a>
+      Test machine: {benchmarks.environment}. <a href={withBase('/benchmarks/')}>See all benchmarks</a>
     </p>
   </div>
 </section>

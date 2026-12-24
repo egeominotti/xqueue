@@ -2,14 +2,20 @@ import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import linksValidator from 'starlight-links-validator';
+import { rehypeBasePath } from './src/lib/rehype-base-path.mjs';
 import { rehypeWholeWords } from './src/lib/rehype-whole-words.mjs';
+
+const siteUrl = process.env.SITE_URL || undefined;
+const siteBase = process.env.SITE_BASE || undefined;
+const siteUrlSlash = siteUrl ? (siteUrl.endsWith('/') ? siteUrl : `${siteUrl}/`) : undefined;
 
 export default defineConfig({
   // Canonical tags and the sitemap exist only when the public URL is known.
-  site: process.env.SITE_URL || undefined,
+  site: siteUrl,
+  base: siteBase,
   trailingSlash: 'always',
   devToolbar: { enabled: false },
-  markdown: { processor: unified({ gfm: true, rehypePlugins: [rehypeWholeWords] }) },
+  markdown: { processor: unified({ gfm: true, rehypePlugins: [rehypeWholeWords, [rehypeBasePath, siteBase]] }) },
   vite: { server: { fs: { allow: ['..'] } } },
   integrations: [
     starlight({
@@ -32,11 +38,11 @@ export default defineConfig({
       },
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', content: '#09090B' } },
-        ...(process.env.SITE_URL
+        ...(siteUrlSlash
           ? [
               {
                 tag: 'meta',
-                attrs: { property: 'og:image', content: new URL('/og.png', process.env.SITE_URL).href },
+                attrs: { property: 'og:image', content: new URL('og.png', siteUrlSlash).href },
               },
             ]
           : []),

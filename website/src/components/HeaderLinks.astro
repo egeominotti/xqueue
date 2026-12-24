@@ -1,9 +1,10 @@
 ---
 /** Header links: Docs and GitHub. Replaces Starlight's social icons. */
 import { site } from '../data/site';
+import { withBase } from '../lib/url';
 ---
 
-<a href="/quickstart/">Docs</a>
+<a href={withBase('/quickstart/')}>Docs</a>
 <a href={site.repo}>GitHub</a>
 
 <style>

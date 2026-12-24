@@ -1,5 +1,7 @@
 ---
 /** The three storage engines. Variables checked in crates/xqueue-server/src/config/{env,types}.rs. */
+import { withBase } from '../../lib/url';
+
 const engines = [
   {
     name: 'Memory',
@@ -33,6 +35,6 @@ const engines = [
         ))
       }
     </ul>
-    <p class="xq-note"><a href="/storage/">Compare the storage drivers</a></p>
+    <p class="xq-note"><a href={withBase('/storage/')}>Compare the storage drivers</a></p>
   </div>
 </section>

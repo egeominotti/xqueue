@@ -1,5 +1,7 @@
 ---
 /** What the broker does, one row per docs page. The whole row is the link. */
+import { withBase } from '../../lib/url';
+
 const capabilities = [
   { name: 'Queues', href: '/queues/', text: 'Add jobs with a priority, a delay, a deduplication key, or a rate limit.' },
   { name: 'Workers', href: '/workers/', text: 'Run your function on each job. Failed jobs retry, then move to a dead letter queue.' },
@@ -16,7 +18,7 @@ const capabilities = [
     {
       capabilities.map(({ name, href, text }) => (
         <li>
-          <h3><a href={href}>{name}</a></h3>
+          <h3><a href={withBase(href)}>{name}</a></h3>
           <p>{text}</p>
         </li>
       ))

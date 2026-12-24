@@ -1,81 +1,81 @@
 {
-  "environment": "Linux KVM (Debian 13, 32 vCPU, x86-64-v3 + PGO v0.1.2 release binary)",
+  "environment": "Linux KVM (Debian 13, 32 vCPU, x86-64-v3, v0.1.6 Wave 5 profiling suite)",
   "rows": [
+    {
+      "id": "archive-size",
+      "benchmark": "Release archive size",
+      "result": "5.0–5.4 MB (`darwin`), 5.5–6.1 MB (`linux`); `xqueue-mcp` 2.5–2.8 MB"
+    },
     {
       "id": "idle-ram",
       "benchmark": "Idle RAM",
-      "result": "26.67 MiB (`io_uring`), 18.84 MiB (`tokio`)"
-    },
-    {
-      "id": "serial-push",
-      "benchmark": "Serial push (10k)",
-      "result": "21,174 jobs/s (p50 0.044 ms, p99 0.067 ms)"
+      "result": "24.3 MiB (`tokio`), 35.3 MiB (`io_uring`)"
     },
     {
       "id": "pipelined-push",
-      "benchmark": "Pipelined push x48 (50k)",
-      "result": "309,909 jobs/s (p50 0.133 ms, p99 0.884 ms)"
+      "benchmark": "Pipelined push x48 (100k)",
+      "result": "283,604 jobs/s (p50 0.140 ms, p99 0.920 ms)"
     },
     {
       "id": "multi-connection-push",
-      "benchmark": "Multi-connection push 32x16 (64k)",
-      "result": "336,244 jobs/s (`tokio`), 258,476 jobs/s (`io_uring`)"
+      "benchmark": "Multi-connection push 32x16 (100k)",
+      "result": "347,781 jobs/s (`io_uring`, 0.49 allocs/op), 353,152 jobs/s (`tokio` 8q)"
     },
     {
       "id": "bulk-push",
-      "benchmark": "Bulk push x100 (100k)",
-      "result": "1,229,022 jobs/s"
+      "benchmark": "Bulk push x100 (200k)",
+      "result": "724,044 jobs/s (wire), 651,490 jobs/s (`xqueue-client` `Queue.addBulk`)"
     },
     {
       "id": "bulk-enqueue",
       "benchmark": "Bulk enqueue (1M jobs)",
-      "result": "3,241,641 jobs/s (`io_uring`); 410.48 MiB RSS (~411 B/job on `tokio`)"
+      "result": "2,654,403 jobs/s (`io_uring`); 300.2 MiB RSS (~290 B/job on `tokio`)"
     },
     {
       "id": "full-drain",
-      "benchmark": "Full drain 4 workers (50k)",
-      "result": "356,110 jobs/s"
+      "benchmark": "Full drain 4 workers (100k)",
+      "result": "304,304 jobs/s (wire), 277,466 jobs/s (groups + tags), 188,073 jobs/s (TS SDK `Worker`)"
     },
     {
-      "id": "http-push",
-      "benchmark": "HTTP REST push x16 (10k)",
-      "result": "136,163 req/s (p50 0.102 ms, p99 0.253 ms)"
+      "id": "http-rest",
+      "benchmark": "HTTP REST",
+      "result": "90,314 jobs/s single push, 408,196 ops/s batch drain (`1.48 allocs/op`)"
     },
     {
       "id": "relay",
-      "benchmark": "Native Relay pub/sub (20k live fan-out)",
-      "result": "118,664 msgs/s (20,000/20,000 lossless)"
+      "benchmark": "Relay pub/sub fanout (30k)",
+      "result": "156,382 msg/s wildcard, 147,601 msg/s exact (`4.1 allocs/op`)"
     },
     {
       "id": "sqlite",
-      "benchmark": "Durable SQLite WAL (2k)",
-      "result": "11,566 jobs/s (`io_uring`, 45.63 MiB), 10,260 jobs/s (`tokio`, 38.01 MiB)"
+      "benchmark": "SQLite WAL",
+      "result": "58,497 ops/s buffered drain (p99 13.9 ms), 19,144 jobs/s durable x16 (ACID group commit)"
     },
     {
       "id": "postgres",
-      "benchmark": "PostgreSQL 19 HA bulk x100 / drain 4w",
-      "result": "33,348 jobs/s bulk, 13,227 jobs/s drain (29.61 MiB idle RSS)"
+      "benchmark": "PostgreSQL 19 HA",
+      "result": "8,999 ops/s concurrent push + drain (p99 3.26 ms)"
     }
   ],
   "headline": [
     {
-      "value": "1,229,022",
-      "label": "jobs/s, bulk push",
-      "rowId": "bulk-push"
+      "value": "2,654,403",
+      "label": "jobs/s, 1M bulk enqueue",
+      "rowId": "bulk-enqueue"
     },
     {
-      "value": "0.067 ms",
-      "label": "p99, serial push",
-      "rowId": "serial-push"
+      "value": "408,196",
+      "label": "ops/s, HTTP batch drain",
+      "rowId": "http-rest"
     },
     {
-      "value": "26.67 MiB",
+      "value": "24.3 MiB",
       "label": "idle RAM",
       "rowId": "idle-ram"
     },
     {
-      "value": "11,566",
-      "label": "jobs/s, durable SQLite",
+      "value": "58,497",
+      "label": "ops/s, SQLite WAL drain",
       "rowId": "sqlite"
     }
   ]

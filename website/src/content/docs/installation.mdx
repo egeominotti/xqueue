@@ -19,7 +19,7 @@ The script downloads the release archive for your CPU (x64 or arm64) and C libra
 
 | Option | Effect |
 | :--- | :--- |
-| `--version 0.1.2` | Install that version instead of the latest. |
+| `--version 0.1.7` | Install that version instead of the latest. |
 | `--bin-dir <dir>` | Install somewhere else. |
 | `--no-modify-path` | Leave shell profiles alone. |
 | `--systemd` | Install a system service, see below. |
@@ -28,8 +28,8 @@ The script downloads the release archive for your CPU (x64 or arm64) and C libra
 
 The script installs only `xqueue`. The [MCP server](/mcp/) binary, `xqueue-mcp`, is a separate archive on the [releases page](https://github.com/egeominotti/xqueue/releases).
 
-:::caution[macOS and Windows]
-Releases contain Linux archives only. On macOS and Windows, [build from source](#build-from-source).
+:::tip[macOS and Windows]
+Prebuilt archives for macOS (`darwin-arm64`, `darwin-x64`) and Windows (`windows-x64`, `windows-arm64`) are also published on the [releases page](https://github.com/egeominotti/xqueue/releases). On macOS use the same `install.sh`; on Windows run `irm https://raw.githubusercontent.com/egeominotti/xqueue/main/install.ps1 | iex`, or [build from source](#build-from-source).
 :::
 
 ## systemd
