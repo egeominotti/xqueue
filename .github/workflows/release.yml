@@ -105,7 +105,7 @@ jobs:
       - name: Build release binaries (native)
         if: ${{ !matrix.use_zigbuild }}
         env:
-          RUSTFLAGS: "-C force-unwind-tables=no"
+          RUSTFLAGS: ${{ matrix.ext == 'zip' && '' || '-C force-unwind-tables=no' }}
         run: cargo build --release --target ${{ matrix.target }} --bin xqueue --bin xqueue-mcp
 
       - name: Package tar.gz archives
